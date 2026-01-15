@@ -434,9 +434,13 @@ struct RecordingCardConnectTask: QueueableTask {
             throw TaskError.networkError("无效的设备ID")
         }
         onProgress(0.3)
-        try await MainActor.run {
-            Task {
-                try await BluetoothManager.shared.connect(to: BluetoothDevice(id: uuid, name: deviceName, rssi: 0))
+        // 在后台线程启动连接，不阻塞主线程
+        let name = deviceName
+        Task.detached {
+            await MainActor.run {
+                Task {
+                    try? await BluetoothManager.shared.connect(to: BluetoothDevice(id: uuid, name: name, rssi: 0))
+                }
             }
         }
         onProgress(1.0)
@@ -465,9 +469,12 @@ struct RecordingCardFileListTask: QueueableTask {
     func execute(onProgress: @escaping @Sendable (Double) -> Void) async throws {
         onProgress(0.1)
         onProgress(0.3)
-        try await MainActor.run {
-            Task {
-                try await BluetoothManager.shared.fetchFullFileList()
+        // 在后台线程启动文件列表获取，不阻塞主线程
+        Task.detached {
+            await MainActor.run {
+                Task {
+                    try? await BluetoothManager.shared.fetchFullFileList()
+                }
             }
         }
         onProgress(1.0)
@@ -500,20 +507,19 @@ struct RecordingCardSyncTask: QueueableTask {
     func execute(onProgress: @escaping @Sendable (Double) -> Void) async throws {
         onProgress(0.1)
         
-        // 在主线程获取数据
-        let filesToSync = await MainActor.run {
-            let remoteFiles = BluetoothManager.shared.remoteFiles
-            return remoteFiles.filter { fileIds.contains($0.id) }
-        }
-        
-        guard !filesToSync.isEmpty else {
-            onProgress(1.0)
-            return
-        }
+        // 获取文件ID列表的本地副本
+        let ids = fileIds
         
         onProgress(0.3)
-        await MainActor.run {
-            RecordingCardSyncService.shared.startSync(files: filesToSync)
+        // 在后台线程启动同步，不阻塞主线程
+        Task.detached {
+            await MainActor.run {
+                let remoteFiles = BluetoothManager.shared.remoteFiles
+                let filesToSync = remoteFiles.filter { ids.contains($0.id) }
+                if !filesToSync.isEmpty {
+                    RecordingCardSyncService.shared.startSync(files: filesToSync)
+                }
+            }
         }
         onProgress(1.0)
     }
