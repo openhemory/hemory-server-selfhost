@@ -12,11 +12,10 @@ struct RecordingCardFilesView: View {
     var safeAreaTop: CGFloat = 0
     
     @ObservedObject private var bluetoothManager = BluetoothManager.shared
+    @ObservedObject private var syncService = RecordingCardSyncService.shared
     @State private var showSettings = false
     @State private var isRefreshing = false
     @State private var selectedFiles: Set<String> = []
-    @State private var isSyncing = false
-    @State private var syncProgress: Double = 0
     
     private var connectedDevice: BluetoothDevice? {
         bluetoothManager.connectedDevice
@@ -47,7 +46,7 @@ struct RecordingCardFilesView: View {
             }
             
             // 同步进度遮罩
-            if isSyncing {
+            if syncService.isSyncing {
                 syncingOverlay
             }
         }
@@ -489,25 +488,85 @@ struct RecordingCardFilesView: View {
             Color.black.opacity(0.7).ignoresSafeArea()
             
             VStack(spacing: HemorySpacing.lg) {
+                // 进度环
                 ZStack {
                     Circle()
                         .stroke(Color.hemoryGray700, lineWidth: 4)
                         .frame(width: 80, height: 80)
                     
                     Circle()
-                        .trim(from: 0, to: syncProgress)
+                        .trim(from: 0, to: syncService.currentProgress?.overallProgress ?? 0)
                         .stroke(Color.hemoryBlue, style: StrokeStyle(lineWidth: 4, lineCap: .round))
                         .frame(width: 80, height: 80)
                         .rotationEffect(.degrees(-90))
                     
-                    Text("\(Int(syncProgress * 100))%")
+                    Text("\(Int((syncService.currentProgress?.overallProgress ?? 0) * 100))%")
                         .font(HemoryFont.headline())
                         .foregroundColor(.white)
                 }
                 
-                Text("正在同步文件...")
-                    .font(HemoryFont.body())
-                    .foregroundColor(.hemoryGray300)
+                // 当前文件信息
+                if let progress = syncService.currentProgress {
+                    VStack(spacing: 4) {
+                        Text("正在同步 \(progress.currentFileIndex)/\(progress.totalFiles)")
+                            .font(HemoryFont.body())
+                            .foregroundColor(.white)
+                        
+                        Text(progress.currentFileName)
+                            .font(HemoryFont.small())
+                            .foregroundColor(.hemoryGray400)
+                            .lineLimit(1)
+                        
+                        Text(progress.speedString)
+                            .font(HemoryFont.caption())
+                            .foregroundColor(.hemoryGray500)
+                    }
+                } else {
+                    Text("正在同步文件...")
+                        .font(HemoryFont.body())
+                        .foregroundColor(.hemoryGray300)
+                }
+                
+                // WiFi 加速按钮
+                HStack(spacing: HemorySpacing.md) {
+                    Button {
+                        Task {
+                            if syncService.isWiFiMode {
+                                try? await syncService.disableWiFiMode()
+                            } else {
+                                try? await syncService.enableWiFiMode()
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: syncService.isWiFiMode ? "wifi" : "wifi.slash")
+                                .font(.system(size: 14))
+                            Text(syncService.isWiFiMode ? "WiFi 加速中" : "WiFi 加速")
+                                .font(HemoryFont.small())
+                        }
+                        .foregroundColor(syncService.isWiFiMode ? .hemoryGreen : .hemoryGray300)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(syncService.isWiFiMode ? Color.hemoryGreen.opacity(0.2) : Color.white.opacity(0.1))
+                        .clipShape(Capsule())
+                    }
+                    
+                    Button {
+                        syncService.stopSync()
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 14))
+                            Text("取消")
+                                .font(HemoryFont.small())
+                        }
+                        .foregroundColor(.hemoryRed)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(Color.hemoryRed.opacity(0.2))
+                        .clipShape(Capsule())
+                    }
+                }
             }
             .padding(HemorySpacing.xl)
             .background(Color.hemoryCard)
@@ -541,34 +600,15 @@ struct RecordingCardFilesView: View {
         let filesToSync = files.filter { selectedFiles.contains($0.id) && !$0.isDownloaded }
         guard !filesToSync.isEmpty else { return }
         
-        isSyncing = true
-        syncProgress = 0
-        
-        Task {
-            for (index, file) in filesToSync.enumerated() {
-                do {
-                    _ = try await bluetoothManager.downloadFile(file) { progress in
-                        let baseProgress = Double(index) / Double(filesToSync.count)
-                        let fileProgress = progress / Double(filesToSync.count)
-                        syncProgress = baseProgress + fileProgress
-                    }
-                } catch {
-                    BluetoothLogManager.shared.error("Failed to sync file: \(error.localizedDescription)")
-                }
-            }
-            
-            selectedFiles.removeAll()
-            isSyncing = false
-            refreshFileList()
-        }
+        syncService.startSync(files: filesToSync)
+        selectedFiles.removeAll()
     }
     
     private func syncAllFiles() {
         let filesToSync = files.filter { !$0.isDownloaded }
         guard !filesToSync.isEmpty else { return }
         
-        selectedFiles = Set(filesToSync.map { $0.id })
-        syncSelectedFiles()
+        syncService.startSync(files: filesToSync)
     }
     
     // MARK: - Helpers

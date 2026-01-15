@@ -261,27 +261,139 @@ class BluetoothManager: NSObject, ObservableObject {
         return remoteFiles
     }
     
-    func downloadFile(_ file: RemoteAudioFile, progressHandler: ((Double) -> Void)? = nil) async throws -> URL {
-        logManager.info("Downloading file: \(file.filename)")
+    /// 下载文件 (0x04 命令，参考 hearme 实现)
+    func downloadFile(_ file: RemoteAudioFile, progressHandler: @escaping (Double, String) -> Void) async throws -> URL {
+        guard let commandChar = commandCharacteristic,
+              let fileChar = fileCharacteristic,
+              let peripheral = connectedPeripheral else {
+            throw BluetoothError.notConnected
+        }
         
+        logManager.info("📥 Downloading file: \(file.filename)")
+        
+        // 重置下载状态
+        downloadBuffer = Data()
+        expectedFileSize = file.size
+        currentDownloadFilename = file.filename
+        downloadProgress = 0
+        shouldCancelDownload = false
+        
+        return try await withCheckedThrowingContinuation { continuation in
+            self.downloadContinuation = continuation
+            var isCompleted = false
+            let startTime = Date()
+            var lastDataTime = Date()
+            var timeoutTask: Task<Void, Never>?
+            
+            // 超时检查函数
+            func scheduleTimeout() {
+                timeoutTask?.cancel()
+                timeoutTask = Task { @MainActor in
+                    try? await Task.sleep(for: .seconds(300)) // 5分钟超时
+                    if !isCompleted {
+                        self.logManager.error("Download timeout")
+                        self.downloadContinuation?.resume(throwing: BluetoothError.connectionTimeout)
+                        self.downloadContinuation = nil
+                    }
+                }
+            }
+            
+            // 设置文件数据接收回调
+            self.fileDataHandler = { [weak self] data in
+                guard let self = self, !isCompleted else { return }
+                
+                // 检查是否取消
+                if self.shouldCancelDownload {
+                    isCompleted = true
+                    timeoutTask?.cancel()
+                    self.downloadContinuation?.resume(throwing: BluetoothError.transferInterrupted)
+                    self.downloadContinuation = nil
+                    return
+                }
+                
+                lastDataTime = Date()
+                scheduleTimeout()
+                
+                // 检查完成标记 (0x04 0x02)
+                if data.count >= 2 && data[0] == 0x04 && data[1] == 0x02 {
+                    self.logManager.info("✅ Download complete: \(self.downloadBuffer.count) bytes")
+                    isCompleted = true
+                    timeoutTask?.cancel()
+                    
+                    // 保存文件
+                    do {
+                        let fileURL = try self.saveDownloadedFile()
+                        self.downloadContinuation?.resume(returning: fileURL)
+                    } catch {
+                        self.downloadContinuation?.resume(throwing: error)
+                    }
+                    self.downloadContinuation = nil
+                    return
+                }
+                
+                // 累积数据
+                self.downloadBuffer.append(data)
+                
+                // 计算进度和速度
+                let elapsed = Date().timeIntervalSince(startTime)
+                let speed = elapsed > 0 ? Double(self.downloadBuffer.count) / elapsed / 1024.0 : 0.0
+                let speedString = String(format: "%.1f KB/s", speed)
+                let bytesReceived = Double(self.downloadBuffer.count)
+                
+                progressHandler(bytesReceived, speedString)
+            }
+            
+            // 发送下载命令: [0x04, nameLength, ...filename]
+            let fileNameData = file.filename.data(using: .utf8) ?? Data()
+            let nameLength = UInt8(min(fileNameData.count, 255))
+            var command = Data([0x04, nameLength])
+            command.append(fileNameData)
+            
+            peripheral.writeValue(command, for: commandChar, type: .withResponse)
+            logManager.info("📤 Sent download command for: \(file.filename)")
+            
+            scheduleTimeout()
+        }
+    }
+    
+    // 文件数据接收回调
+    private var fileDataHandler: ((Data) -> Void)?
+    private var shouldCancelDownload = false
+    
+    /// 取消当前下载
+    func cancelDownload() {
+        shouldCancelDownload = true
+        logManager.info("Download cancelled by user")
+    }
+    
+    /// 启用设备 WiFi 热点 (0xF3 0x01)
+    func enableDeviceWiFi() async throws {
         guard let commandChar = commandCharacteristic,
               let peripheral = connectedPeripheral else {
             throw BluetoothError.notConnected
         }
         
-        downloadBuffer = Data()
-        expectedFileSize = file.size
-        currentDownloadFilename = file.filename
-        downloadProgress = 0
-        
-        return try await withCheckedThrowingContinuation { continuation in
-            self.downloadContinuation = continuation
-            
-        // 发送下载命令 (0x04)
-        var command = Data([0x04, UInt8(min(file.id.count, 255))])
-        command.append(file.id.data(using: .utf8) ?? Data())
+        logManager.info("📶 Enabling WiFi on device...")
+        let command = Data([0xF3, 0x01])
         peripheral.writeValue(command, for: commandChar, type: .withResponse)
+        
+        try await Task.sleep(for: .seconds(2))
+        logManager.info("WiFi enable command sent")
+    }
+    
+    /// 禁用设备 WiFi (0xF3 0x00)
+    func disableDeviceWiFi() async throws {
+        guard let commandChar = commandCharacteristic,
+              let peripheral = connectedPeripheral else {
+            throw BluetoothError.notConnected
         }
+        
+        logManager.info("📶 Disabling WiFi on device...")
+        let command = Data([0xF3, 0x00])
+        peripheral.writeValue(command, for: commandChar, type: .withResponse)
+        
+        try await Task.sleep(for: .seconds(1))
+        logManager.info("WiFi disable command sent")
     }
     
     func getDeviceStatus() async throws -> (battery: Int, storageUsed: Int, storageTotal: Int) {
@@ -825,17 +937,23 @@ extension BluetoothManager: CBPeripheralDelegate {
     }
     
     private func handleFileData(_ data: Data) {
-        downloadBuffer.append(data)
-        downloadProgress = Double(downloadBuffer.count) / Double(expectedFileSize)
-        
-        if downloadBuffer.count >= expectedFileSize {
-            do {
-                let fileURL = try saveDownloadedFile()
-                downloadContinuation?.resume(returning: fileURL)
-            } catch {
-                downloadContinuation?.resume(throwing: error)
+        // 使用新的文件数据处理回调
+        if let handler = fileDataHandler {
+            handler(data)
+        } else {
+            // 旧的处理逻辑（兼容）
+            downloadBuffer.append(data)
+            downloadProgress = Double(downloadBuffer.count) / Double(expectedFileSize)
+            
+            if downloadBuffer.count >= expectedFileSize {
+                do {
+                    let fileURL = try saveDownloadedFile()
+                    downloadContinuation?.resume(returning: fileURL)
+                } catch {
+                    downloadContinuation?.resume(throwing: error)
+                }
+                downloadContinuation = nil
             }
-            downloadContinuation = nil
         }
     }
 }
