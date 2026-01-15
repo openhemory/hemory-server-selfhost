@@ -8,20 +8,12 @@
 import Foundation
 import os.log
 
-final class BackgroundURLSessionManager: NSObject, Sendable {
+final class BackgroundURLSessionManager: NSObject, @unchecked Sendable {
     static let shared = BackgroundURLSessionManager()
     
     private let logger = Logger(subsystem: "app.hemory", category: "BackgroundURLSession")
     
-    private lazy var backgroundSession: URLSession = {
-        let config = URLSessionConfiguration.background(
-            withIdentifier: "com.hemory.backgroundTransfer"
-        )
-        config.isDiscretionary = true
-        config.sessionSendsLaunchEvents = true
-        config.allowsCellularAccess = false
-        return URLSession(configuration: config, delegate: self, delegateQueue: nil)
-    }()
+    private var backgroundSession: URLSession!
     
     private let completionHandlers = CompletionHandlerStorage()
     private let uploadProgressHandlers = ProgressHandlerStorage()
@@ -29,6 +21,13 @@ final class BackgroundURLSessionManager: NSObject, Sendable {
     
     private override init() {
         super.init()
+        let config = URLSessionConfiguration.background(
+            withIdentifier: "com.hemory.backgroundTransfer"
+        )
+        config.isDiscretionary = true
+        config.sessionSendsLaunchEvents = true
+        config.allowsCellularAccess = false
+        backgroundSession = URLSession(configuration: config, delegate: self, delegateQueue: nil)
     }
     
     // MARK: - 上传文件
