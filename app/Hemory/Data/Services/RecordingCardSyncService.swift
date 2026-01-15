@@ -46,12 +46,16 @@ enum SyncTaskState: Equatable {
     case cancelled
 }
 
-struct SyncTask: Identifiable {
+struct SyncTask: Identifiable, Equatable {
     let id: String
     let file: RemoteAudioFile
     var state: SyncTaskState = .pending
     var bytesDownloaded: Int64 = 0
     var localPath: URL?
+    
+    static func == (lhs: SyncTask, rhs: SyncTask) -> Bool {
+        lhs.id == rhs.id && lhs.state == rhs.state && lhs.bytesDownloaded == rhs.bytesDownloaded
+    }
 }
 
 // MARK: - 同步服务
@@ -199,6 +203,9 @@ class RecordingCardSyncService: ObservableObject {
                 updateTaskState(id: task.id, state: .completed)
                 updateTaskLocalPath(id: task.id, path: localURL)
                 logManager.info("File synced: \(task.file.filename)")
+                
+                // 立即刷新文件列表状态
+                _ = bluetoothManager.getMergedFileList()
             } catch {
                 if shouldCancel {
                     updateTaskState(id: task.id, state: .cancelled)

@@ -60,6 +60,10 @@ struct RecordingCardFilesView: View {
         .onChange(of: bluetoothManager.remoteFiles) { _ in
             updateMergedFiles()
         }
+        .onChange(of: syncService.syncTasks) { _ in
+            // 同步任务状态变化时刷新文件列表
+            updateMergedFiles()
+        }
     }
     
     // MARK: - Background
