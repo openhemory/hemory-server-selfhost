@@ -15,6 +15,7 @@ struct MainView: View {
     @State private var isRecording = false
     @State private var showSettings = false
     @State private var showCalendar = false
+    @State private var showDebugPanel = false
     
     // 全局状态
     @State private var globalStatus: GlobalStatus = .idle
@@ -117,8 +118,27 @@ struct MainView: View {
                 if showAskAI {
                     AskAIModal(isPresented: $showAskAI, screenHeight: screenHeight)
                 }
+                
+                // Debug Panel (bottom)
+                #if DEBUG
+                if showDebugPanel {
+                    VStack {
+                        Spacer()
+                        TaskQueueDebugView(isPresented: $showDebugPanel)
+                            .padding(.bottom, 80 + safeArea.bottom)
+                    }
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+                #endif
             }
             .ignoresSafeArea()
+            #if DEBUG
+            .onShake {
+                withAnimation(.spring(response: 0.3)) {
+                    showDebugPanel.toggle()
+                }
+            }
+            #endif
         }
     }
     

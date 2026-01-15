@@ -6,9 +6,11 @@
 //
 
 import SwiftUI
+import UIKit
 
 @main
 struct HemoryApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
     @StateObject private var appState = AppState()
     
     var body: some Scene {
@@ -17,6 +19,34 @@ struct HemoryApp: App {
                 .environmentObject(appState)
                 .preferredColorScheme(.dark)
         }
+    }
+}
+
+// MARK: - AppDelegate
+
+class AppDelegate: NSObject, UIApplicationDelegate {
+    
+    func application(
+        _ application: UIApplication,
+        didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
+    ) -> Bool {
+        BackgroundTaskManager.shared.registerBackgroundTasks()
+        return true
+    }
+    
+    func applicationDidEnterBackground(_ application: UIApplication) {
+        BackgroundTaskManager.shared.handleAppDidEnterBackground()
+    }
+    
+    func application(
+        _ application: UIApplication,
+        handleEventsForBackgroundURLSession identifier: String,
+        completionHandler: @escaping () -> Void
+    ) {
+        BackgroundURLSessionManager.shared.handleEventsForBackgroundURLSession(
+            identifier: identifier,
+            completionHandler: completionHandler
+        )
     }
 }
 

@@ -39,6 +39,11 @@
 		A10000010000000000000034 /* LocalStorageService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000034 /* LocalStorageService.swift */; };
 		A10000010000000000000035 /* OpusProcessorWrapper.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000035 /* OpusProcessorWrapper.swift */; };
 		A10000010000000000000036 /* RecordingDeviceService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000036 /* RecordingDeviceService.swift */; };
+		A10000010000000000000060 /* TaskQueue.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000060 /* TaskQueue.swift */; };
+		A10000010000000000000061 /* BackgroundTaskManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000061 /* BackgroundTaskManager.swift */; };
+		A10000010000000000000062 /* BackgroundURLSessionManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000062 /* BackgroundURLSessionManager.swift */; };
+		A10000010000000000000063 /* TaskQueueDebugView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000063 /* TaskQueueDebugView.swift */; };
+		A10000010000000000000064 /* ShakeGesture.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000064 /* ShakeGesture.swift */; };
 		A10000010000000000000040 /* libopus.a in Frameworks */ = {isa = PBXBuildFile; fileRef = A20000010000000000000040 /* libopus.a */; };
 		A10000010000000000000041 /* libopus_processor.a in Frameworks */ = {isa = PBXBuildFile; fileRef = A20000010000000000000041 /* libopus_processor.a */; };
 		A10000010000000000000042 /* libaily_kissfft_rms_filter-lib.a in Frameworks */ = {isa = PBXBuildFile; fileRef = A20000010000000000000042 /* libaily_kissfft_rms_filter-lib.a */; };
@@ -92,6 +97,11 @@
 		A20000010000000000000034 /* LocalStorageService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalStorageService.swift; sourceTree = "<group>"; };
 		A20000010000000000000035 /* OpusProcessorWrapper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpusProcessorWrapper.swift; sourceTree = "<group>"; };
 		A20000010000000000000036 /* RecordingDeviceService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingDeviceService.swift; sourceTree = "<group>"; };
+		A20000010000000000000060 /* TaskQueue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskQueue.swift; sourceTree = "<group>"; };
+		A20000010000000000000061 /* BackgroundTaskManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundTaskManager.swift; sourceTree = "<group>"; };
+		A20000010000000000000062 /* BackgroundURLSessionManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundURLSessionManager.swift; sourceTree = "<group>"; };
+		A20000010000000000000063 /* TaskQueueDebugView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskQueueDebugView.swift; sourceTree = "<group>"; };
+		A20000010000000000000064 /* ShakeGesture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShakeGesture.swift; sourceTree = "<group>"; };
 		A20000010000000000000037 /* Hemory-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "Hemory-Bridging-Header.h"; sourceTree = "<group>"; };
 		A20000010000000000000038 /* opus_processor.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = opus_processor.h; sourceTree = "<group>"; };
 		A20000010000000000000040 /* libopus.a */ = {isa = PBXFileReference; lastKnownFileType = archive.ar; path = libopus.a; sourceTree = "<group>"; };
@@ -202,6 +212,7 @@
 			isa = PBXGroup;
 			children = (
 				A20000010000000000000014 /* EnvironmentConfig.swift */,
+				A20000010000000000000064 /* ShakeGesture.swift */,
 			);
 			path = Config;
 			sourceTree = "<group>";
@@ -209,6 +220,7 @@
 		A40000010000000000000009 /* Services */ = {
 			isa = PBXGroup;
 			children = (
+				A40000010000000000000014 /* TaskQueue */,
 				A20000010000000000000012 /* AuthManager.swift */,
 				A20000010000000000000013 /* KeychainService.swift */,
 				A20000010000000000000020 /* BluetoothManager.swift */,
@@ -255,6 +267,7 @@
 				A20000010000000000000050 /* DetailView.swift */,
 				A20000010000000000000053 /* TopicView.swift */,
 				A20000010000000000000054 /* SettingsView.swift */,
+				A20000010000000000000063 /* TaskQueueDebugView.swift */,
 				7585FE0CC0C6D8A0171A1ECF /* TopicDetailView.swift */,
 			);
 			path = Views;
@@ -279,6 +292,16 @@
 				A20000010000000000000055 /* GlobalStatusBar.swift */,
 			);
 			path = Theme;
+			sourceTree = "<group>";
+		};
+		A40000010000000000000014 /* TaskQueue */ = {
+			isa = PBXGroup;
+			children = (
+				A20000010000000000000060 /* TaskQueue.swift */,
+				A20000010000000000000061 /* BackgroundTaskManager.swift */,
+				A20000010000000000000062 /* BackgroundURLSessionManager.swift */,
+			);
+			path = TaskQueue;
 			sourceTree = "<group>";
 		};
 		A40000010000000000000099 /* Products */ = {
@@ -446,6 +469,11 @@
 				A10000010000000000000034 /* LocalStorageService.swift in Sources */,
 				A10000010000000000000035 /* OpusProcessorWrapper.swift in Sources */,
 				A10000010000000000000036 /* RecordingDeviceService.swift in Sources */,
+				A10000010000000000000060 /* TaskQueue.swift in Sources */,
+				A10000010000000000000061 /* BackgroundTaskManager.swift in Sources */,
+				A10000010000000000000062 /* BackgroundURLSessionManager.swift in Sources */,
+				A10000010000000000000063 /* TaskQueueDebugView.swift in Sources */,
+				A10000010000000000000064 /* ShakeGesture.swift in Sources */,
 				F50A66EB3AA8DF74CE0B372C /* TopicDetailView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
