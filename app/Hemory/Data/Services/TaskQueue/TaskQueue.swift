@@ -10,6 +10,9 @@ enum TaskType: String, Codable, Sendable {
     case cloudUpload            // 上传云服务
     case cloudDownload          // 下载云数据
     case llmRequest             // 大模型请求
+    case recordingCardConnect   // 录音卡连接
+    case recordingCardFileList  // 录音卡文件列表
+    case recordingCardSync      // 录音卡文件同步
 }
 
 // MARK: - 任务状态
@@ -165,6 +168,15 @@ struct AnyQueueableTask: Codable, Identifiable, Sendable {
             return task
         case .llmRequest:
             guard let task = decode(as: LLMRequestTask.self) else { throw TaskError.decodingFailed }
+            return task
+        case .recordingCardConnect:
+            guard let task = decode(as: RecordingCardConnectTask.self) else { throw TaskError.decodingFailed }
+            return task
+        case .recordingCardFileList:
+            guard let task = decode(as: RecordingCardFileListTask.self) else { throw TaskError.decodingFailed }
+            return task
+        case .recordingCardSync:
+            guard let task = decode(as: RecordingCardSyncTask.self) else { throw TaskError.decodingFailed }
             return task
         }
     }
@@ -389,6 +401,110 @@ struct LLMRequestTask: QueueableTask {
     func execute(onProgress: @escaping @Sendable (Double) -> Void) async throws {
         onProgress(0.1)
         // TODO: 集成 AgentService
+        onProgress(1.0)
+    }
+}
+
+// MARK: - 录音卡连接任务
+
+struct RecordingCardConnectTask: QueueableTask {
+    var base: BaseTaskData
+    let deviceId: String
+    let deviceName: String
+
+    var id: UUID { base.id }
+    var type: TaskType { .recordingCardConnect }
+    var priority: TaskPriority { base.priority }
+    var status: TaskStatus { get { base.status } set { base.status = newValue } }
+    var progress: Double { get { base.progress } set { base.progress = newValue } }
+    var retryCount: Int { get { base.retryCount } set { base.retryCount = newValue } }
+    var maxRetries: Int { base.maxRetries }
+    var createdAt: Date { base.createdAt }
+    var errorMessage: String? { get { base.errorMessage } set { base.errorMessage = newValue } }
+
+    init(deviceId: String, deviceName: String, priority: TaskPriority = .normal) {
+        self.base = BaseTaskData(priority: priority)
+        self.deviceId = deviceId
+        self.deviceName = deviceName
+    }
+
+    func execute(onProgress: @escaping @Sendable (Double) -> Void) async throws {
+        onProgress(0.1)
+        let manager = await BluetoothManager.shared
+        guard let uuid = UUID(uuidString: deviceId) else {
+            throw TaskError.networkError("无效的设备ID")
+        }
+        onProgress(0.3)
+        try await manager.connect(to: BluetoothDevice(id: uuid, name: deviceName, rssi: 0))
+        onProgress(1.0)
+    }
+}
+
+// MARK: - 录音卡文件列表任务
+
+struct RecordingCardFileListTask: QueueableTask {
+    var base: BaseTaskData
+
+    var id: UUID { base.id }
+    var type: TaskType { .recordingCardFileList }
+    var priority: TaskPriority { base.priority }
+    var status: TaskStatus { get { base.status } set { base.status = newValue } }
+    var progress: Double { get { base.progress } set { base.progress = newValue } }
+    var retryCount: Int { get { base.retryCount } set { base.retryCount = newValue } }
+    var maxRetries: Int { base.maxRetries }
+    var createdAt: Date { base.createdAt }
+    var errorMessage: String? { get { base.errorMessage } set { base.errorMessage = newValue } }
+
+    init(priority: TaskPriority = .normal) {
+        self.base = BaseTaskData(priority: priority)
+    }
+
+    func execute(onProgress: @escaping @Sendable (Double) -> Void) async throws {
+        onProgress(0.1)
+        let manager = await BluetoothManager.shared
+        onProgress(0.3)
+        _ = try await manager.fetchFullFileList()
+        onProgress(1.0)
+    }
+}
+
+// MARK: - 录音卡文件同步任务
+
+struct RecordingCardSyncTask: QueueableTask {
+    var base: BaseTaskData
+    let fileIds: [String]
+    let fileNames: [String]
+
+    var id: UUID { base.id }
+    var type: TaskType { .recordingCardSync }
+    var priority: TaskPriority { base.priority }
+    var status: TaskStatus { get { base.status } set { base.status = newValue } }
+    var progress: Double { get { base.progress } set { base.progress = newValue } }
+    var retryCount: Int { get { base.retryCount } set { base.retryCount = newValue } }
+    var maxRetries: Int { base.maxRetries }
+    var createdAt: Date { base.createdAt }
+    var errorMessage: String? { get { base.errorMessage } set { base.errorMessage = newValue } }
+
+    init(fileIds: [String], fileNames: [String], priority: TaskPriority = .normal) {
+        self.base = BaseTaskData(priority: priority)
+        self.fileIds = fileIds
+        self.fileNames = fileNames
+    }
+
+    func execute(onProgress: @escaping @Sendable (Double) -> Void) async throws {
+        onProgress(0.1)
+        let manager = await BluetoothManager.shared
+        let remoteFiles = await manager.remoteFiles
+        
+        // 筛选要同步的文件
+        let filesToSync = remoteFiles.filter { fileIds.contains($0.id) }
+        guard !filesToSync.isEmpty else {
+            onProgress(1.0)
+            return
+        }
+        
+        let syncService = await RecordingCardSyncService.shared
+        await syncService.startSync(files: filesToSync)
         onProgress(1.0)
     }
 }

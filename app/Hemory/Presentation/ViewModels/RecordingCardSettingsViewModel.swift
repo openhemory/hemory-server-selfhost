@@ -74,13 +74,17 @@ class RecordingCardSettingsViewModel: ObservableObject {
     func connect(to device: BluetoothDevice) {
         isConnecting = true
         
+        // 使用任务队列连接设备，优先级为 normal (1)
+        let task = RecordingCardConnectTask(
+            deviceId: device.id.uuidString,
+            deviceName: device.name,
+            priority: .normal
+        )
+        
         Task {
-            do {
-                try await BluetoothManager.shared.connect(to: device)
-                _ = try await BluetoothManager.shared.getDeviceStatus()
-            } catch {
-                errorMessage = error.localizedDescription
-            }
+            await TaskQueueService.shared.enqueue(task)
+            // 等待连接完成
+            try? await Task.sleep(for: .seconds(5))
             isConnecting = false
         }
     }

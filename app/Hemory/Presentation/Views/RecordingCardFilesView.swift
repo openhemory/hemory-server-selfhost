@@ -577,13 +577,12 @@ struct RecordingCardFilesView: View {
     // MARK: - Actions
     private func refreshFileList() {
         isRefreshing = true
+        // 使用任务队列获取文件列表，优先级为 normal (1)
+        let task = RecordingCardFileListTask(priority: .normal)
         Task {
-            do {
-                // 使用 fetchFullFileList (0xB1 命令) 获取完整文件列表
-                _ = try await bluetoothManager.fetchFullFileList()
-            } catch {
-                BluetoothLogManager.shared.error("Failed to fetch file list: \(error.localizedDescription)")
-            }
+            await TaskQueueService.shared.enqueue(task)
+            // 等待一段时间后刷新状态
+            try? await Task.sleep(for: .seconds(3))
             isRefreshing = false
         }
     }
@@ -600,7 +599,15 @@ struct RecordingCardFilesView: View {
         let filesToSync = files.filter { selectedFiles.contains($0.id) && !$0.isDownloaded }
         guard !filesToSync.isEmpty else { return }
         
-        syncService.startSync(files: filesToSync)
+        // 使用任务队列同步文件，优先级为 normal (1)
+        let task = RecordingCardSyncTask(
+            fileIds: filesToSync.map { $0.id },
+            fileNames: filesToSync.map { $0.filename },
+            priority: .normal
+        )
+        Task {
+            await TaskQueueService.shared.enqueue(task)
+        }
         selectedFiles.removeAll()
     }
     
@@ -608,7 +615,15 @@ struct RecordingCardFilesView: View {
         let filesToSync = files.filter { !$0.isDownloaded }
         guard !filesToSync.isEmpty else { return }
         
-        syncService.startSync(files: filesToSync)
+        // 使用任务队列同步所有文件，优先级为 normal (1)
+        let task = RecordingCardSyncTask(
+            fileIds: filesToSync.map { $0.id },
+            fileNames: filesToSync.map { $0.filename },
+            priority: .normal
+        )
+        Task {
+            await TaskQueueService.shared.enqueue(task)
+        }
     }
     
     // MARK: - Helpers

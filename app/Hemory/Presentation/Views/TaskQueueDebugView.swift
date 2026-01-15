@@ -342,6 +342,9 @@ struct TaskQueueDebugView: View {
         case .cloudUpload: return "arrow.up.circle"
         case .cloudDownload: return "arrow.down.circle"
         case .llmRequest: return "sparkles"
+        case .recordingCardConnect: return "antenna.radiowaves.left.and.right"
+        case .recordingCardFileList: return "list.bullet"
+        case .recordingCardSync: return "arrow.triangle.2.circlepath"
         }
     }
     
@@ -354,6 +357,9 @@ struct TaskQueueDebugView: View {
         case .cloudUpload: return "Cloud Upload"
         case .cloudDownload: return "Cloud Download"
         case .llmRequest: return "LLM Request"
+        case .recordingCardConnect: return "录音卡连接"
+        case .recordingCardFileList: return "录音卡文件列表"
+        case .recordingCardSync: return "录音卡同步"
         }
     }
     
