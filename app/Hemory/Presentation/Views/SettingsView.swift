@@ -13,6 +13,8 @@ struct SettingsView: View {
     var syncStatus: SyncStatus = .synced
     var conflictCount: Int = 0
     
+    @State private var showRecordingCardSettings = false
+    
     enum SyncStatus {
         case synced, syncing, conflict, error
         
@@ -147,12 +149,16 @@ struct SettingsView: View {
             
             CardView(padding: 0) {
                 VStack(spacing: 0) {
-                    SettingsRow(
-                        icon: "mic.fill",
-                        iconColor: .hemoryBlue,
-                        title: "蓝牙录音卡",
-                        subtitle: "已连接 · 电量 85%"
-                    )
+                    Button {
+                        showRecordingCardSettings = true
+                    } label: {
+                        SettingsRow(
+                            icon: "mic.fill",
+                            iconColor: .hemoryBlue,
+                            title: "蓝牙录音卡",
+                            subtitle: "已连接 · 电量 85%"
+                        )
+                    }
                     
                     Divider().background(Color.hemoryGray800).padding(.horizontal, HemorySpacing.md)
                     
@@ -173,6 +179,9 @@ struct SettingsView: View {
                     )
                 }
             }
+        }
+        .fullScreenCover(isPresented: $showRecordingCardSettings) {
+            RecordingCardSettingsView(isPresented: $showRecordingCardSettings, safeAreaTop: safeAreaTop)
         }
     }
     

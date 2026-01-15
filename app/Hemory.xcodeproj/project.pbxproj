@@ -53,6 +53,8 @@
 		A10000010000000000000053 /* TopicView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000053 /* TopicView.swift */; };
 		A10000010000000000000054 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000054 /* SettingsView.swift */; };
 		A10000010000000000000055 /* GlobalStatusBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000055 /* GlobalStatusBar.swift */; };
+		A10000010000000000000070 /* RecordingCardSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000070 /* RecordingCardSettingsView.swift */; };
+		A10000010000000000000071 /* RecordingCardSettingsViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000071 /* RecordingCardSettingsViewModel.swift */; };
 		B10000010000000000000001 /* HemoryWatchApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000010000000000000001 /* HemoryWatchApp.swift */; };
 		B10000010000000000000002 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000010000000000000002 /* ContentView.swift */; };
 		B10000010000000000000003 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B20000010000000000000003 /* Assets.xcassets */; };
@@ -113,6 +115,8 @@
 		A20000010000000000000053 /* TopicView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TopicView.swift; sourceTree = "<group>"; };
 		A20000010000000000000054 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		A20000010000000000000055 /* GlobalStatusBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlobalStatusBar.swift; sourceTree = "<group>"; };
+		A20000010000000000000070 /* RecordingCardSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingCardSettingsView.swift; sourceTree = "<group>"; };
+		A20000010000000000000071 /* RecordingCardSettingsViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingCardSettingsViewModel.swift; sourceTree = "<group>"; };
 		B20000010000000000000000 /* Hemory Watch App.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Hemory Watch App.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		B20000010000000000000001 /* HemoryWatchApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HemoryWatchApp.swift; sourceTree = "<group>"; };
 		B20000010000000000000002 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
@@ -195,6 +199,7 @@
 			isa = PBXGroup;
 			children = (
 				A40000010000000000000011 /* Views */,
+				A40000010000000000000015 /* ViewModels */,
 				A40000010000000000000013 /* Theme */,
 			);
 			path = Presentation;
@@ -267,6 +272,7 @@
 				A20000010000000000000050 /* DetailView.swift */,
 				A20000010000000000000053 /* TopicView.swift */,
 				A20000010000000000000054 /* SettingsView.swift */,
+				A20000010000000000000070 /* RecordingCardSettingsView.swift */,
 				A20000010000000000000063 /* TaskQueueDebugView.swift */,
 				7585FE0CC0C6D8A0171A1ECF /* TopicDetailView.swift */,
 			);
@@ -292,6 +298,14 @@
 				A20000010000000000000055 /* GlobalStatusBar.swift */,
 			);
 			path = Theme;
+			sourceTree = "<group>";
+		};
+		A40000010000000000000015 /* ViewModels */ = {
+			isa = PBXGroup;
+			children = (
+				A20000010000000000000071 /* RecordingCardSettingsViewModel.swift */,
+			);
+			path = ViewModels;
 			sourceTree = "<group>";
 		};
 		A40000010000000000000014 /* TaskQueue */ = {
@@ -445,6 +459,8 @@
 				A10000010000000000000052 /* Components.swift in Sources */,
 				A10000010000000000000053 /* TopicView.swift in Sources */,
 				A10000010000000000000054 /* SettingsView.swift in Sources */,
+				A10000010000000000000070 /* RecordingCardSettingsView.swift in Sources */,
+				A10000010000000000000071 /* RecordingCardSettingsViewModel.swift in Sources */,
 				A10000010000000000000055 /* GlobalStatusBar.swift in Sources */,
 				A10000010000000000000009 /* User.swift in Sources */,
 				A10000010000000000000010 /* Conversation.swift in Sources */,
