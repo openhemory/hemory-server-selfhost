@@ -11,6 +11,7 @@ struct SidebarView: View {
     @Binding var isPresented: Bool
     var onOpenSettings: () -> Void = {}
     @State private var selectedDevice: String = "card"
+    @State private var showRecordingCardFiles = false
     
     var body: some View {
         ZStack(alignment: .leading) {
@@ -143,6 +144,7 @@ struct SidebarView: View {
             
             DeviceRow(name: "录音卡", icon: "mic.fill", isSelected: selectedDevice == "card") {
                 selectedDevice = "card"
+                showRecordingCardFiles = true
             }
             DeviceRow(name: "手机", icon: "iphone", isSelected: selectedDevice == "phone") {
                 selectedDevice = "phone"
@@ -152,6 +154,9 @@ struct SidebarView: View {
             }
         }
         .padding(.bottom, HemorySpacing.md)
+        .fullScreenCover(isPresented: $showRecordingCardFiles) {
+            RecordingCardFilesView(isPresented: $showRecordingCardFiles)
+        }
     }
     
     // MARK: - Menu Section
