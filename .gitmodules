@@ -1,0 +1,3 @@
+[submodule "hemory_ui"]
+	path = hemory_ui
+	url = https://github.com/tonypapapa/hemory.git
