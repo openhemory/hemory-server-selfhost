@@ -430,12 +430,15 @@ struct RecordingCardConnectTask: QueueableTask {
 
     func execute(onProgress: @escaping @Sendable (Double) -> Void) async throws {
         onProgress(0.1)
-        let manager = await BluetoothManager.shared
         guard let uuid = UUID(uuidString: deviceId) else {
             throw TaskError.networkError("无效的设备ID")
         }
         onProgress(0.3)
-        try await manager.connect(to: BluetoothDevice(id: uuid, name: deviceName, rssi: 0))
+        try await MainActor.run {
+            Task {
+                try await BluetoothManager.shared.connect(to: BluetoothDevice(id: uuid, name: deviceName, rssi: 0))
+            }
+        }
         onProgress(1.0)
     }
 }
@@ -461,9 +464,12 @@ struct RecordingCardFileListTask: QueueableTask {
 
     func execute(onProgress: @escaping @Sendable (Double) -> Void) async throws {
         onProgress(0.1)
-        let manager = await BluetoothManager.shared
         onProgress(0.3)
-        _ = try await manager.fetchFullFileList()
+        try await MainActor.run {
+            Task {
+                try await BluetoothManager.shared.fetchFullFileList()
+            }
+        }
         onProgress(1.0)
     }
 }
@@ -493,18 +499,22 @@ struct RecordingCardSyncTask: QueueableTask {
 
     func execute(onProgress: @escaping @Sendable (Double) -> Void) async throws {
         onProgress(0.1)
-        let manager = await BluetoothManager.shared
-        let remoteFiles = await manager.remoteFiles
         
-        // 筛选要同步的文件
-        let filesToSync = remoteFiles.filter { fileIds.contains($0.id) }
+        // 在主线程获取数据
+        let filesToSync = await MainActor.run {
+            let remoteFiles = BluetoothManager.shared.remoteFiles
+            return remoteFiles.filter { fileIds.contains($0.id) }
+        }
+        
         guard !filesToSync.isEmpty else {
             onProgress(1.0)
             return
         }
         
-        let syncService = await RecordingCardSyncService.shared
-        await syncService.startSync(files: filesToSync)
+        onProgress(0.3)
+        await MainActor.run {
+            RecordingCardSyncService.shared.startSync(files: filesToSync)
+        }
         onProgress(1.0)
     }
 }
