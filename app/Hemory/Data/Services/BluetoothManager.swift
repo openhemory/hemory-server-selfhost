@@ -219,12 +219,21 @@ class BluetoothManager: NSObject, ObservableObject {
         // 发送获取电量命令 (0xE1)
         let batteryCommand = Data([0xE1])
         peripheral.writeValue(batteryCommand, for: commandChar, type: .withResponse)
+        logger.info("Sent battery command: 0xE1")
         
         try await Task.sleep(for: .milliseconds(500))
         
         // 发送获取存储空间命令 (0xE8)
         let storageCommand = Data([0xE8])
         peripheral.writeValue(storageCommand, for: commandChar, type: .withResponse)
+        logger.info("Sent storage command: 0xE8")
+        
+        try await Task.sleep(for: .milliseconds(500))
+        
+        // 发送获取固件版本命令 (0xE3)
+        let firmwareCommand = Data([0xE3])
+        peripheral.writeValue(firmwareCommand, for: commandChar, type: .withResponse)
+        logger.info("Sent firmware version command: 0xE3")
         
         try await Task.sleep(for: .milliseconds(500))
         
@@ -233,6 +242,44 @@ class BluetoothManager: NSObject, ObservableObject {
             connectedDevice?.storageUsed ?? 0,
             connectedDevice?.storageTotal ?? 0
         )
+    }
+    
+    /// 同步设备时间 (0xE5)
+    func syncDeviceTime() async throws {
+        guard let commandChar = commandCharacteristic,
+              let peripheral = connectedPeripheral else {
+            throw BluetoothError.notConnected
+        }
+        
+        // 获取当前时间戳（秒）
+        let timestamp = UInt32(Date().timeIntervalSince1970)
+        
+        // 构建时间同步命令: 0xE5 + 4字节时间戳（大端序）
+        var command = Data([0xE5])
+        command.append(UInt8((timestamp >> 24) & 0xFF))
+        command.append(UInt8((timestamp >> 16) & 0xFF))
+        command.append(UInt8((timestamp >> 8) & 0xFF))
+        command.append(UInt8(timestamp & 0xFF))
+        
+        peripheral.writeValue(command, for: commandChar, type: .withResponse)
+        logger.info("Sent time sync command: \(command.map { String(format: "%02x", $0) }.joined(separator: " "))")
+    }
+    
+    /// 获取完整文件列表 (0xB1)
+    func fetchFullFileList() async throws -> [RemoteAudioFile] {
+        guard let commandChar = commandCharacteristic,
+              let peripheral = connectedPeripheral else {
+            throw BluetoothError.notConnected
+        }
+        
+        // 发送获取文件列表命令 (0xB1)
+        let command = Data([0xB1])
+        peripheral.writeValue(command, for: commandChar, type: .withResponse)
+        logger.info("Sent file list command: 0xB1")
+        
+        // 等待响应
+        try await Task.sleep(for: .seconds(2))
+        return remoteFiles
     }
     
     // MARK: - Private Helpers
@@ -439,6 +486,12 @@ extension BluetoothManager: CBPeripheralDelegate {
                     break
                 }
             }
+            
+            // 发现所有特征后，自动同步时间
+            if commandCharacteristic != nil && responseCharacteristic != nil {
+                logger.info("All characteristics discovered, syncing device time...")
+                try? await syncDeviceTime()
+            }
         }
     }
     
@@ -475,11 +528,31 @@ extension BluetoothManager: CBPeripheralDelegate {
                 }
                 logger.info("Battery level: \(batteryLevel)%")
             }
+        case 0xE3: // 固件版本响应
+            if data.count >= 10 {
+                // 版本格式: 0xE3 + 9字节版本字符串
+                let versionBytes = data.subdata(in: 1..<10)
+                // 将0替换为'0'的ASCII码（48）
+                let processedBytes = versionBytes.map { $0 == 0 ? UInt8(0x30) : $0 }
+                if let version = String(data: Data(processedBytes), encoding: .utf8)?.trimmingCharacters(in: .whitespaces) {
+                    if var device = connectedDevice {
+                        device.firmwareVersion = version
+                        connectedDevice = device
+                    }
+                    logger.info("Firmware version: \(version)")
+                }
+            }
+        case 0xE5: // 时间同步响应
+            if data.count >= 2 && data[1] == 0x01 {
+                logger.info("Time sync successful")
+            } else {
+                logger.warning("Time sync failed")
+            }
         case 0xE8: // 存储空间响应
             if data.count >= 2 {
                 let dataLength = Int(data[1])
-                if data.count >= 2 + dataLength, dataLength > 0 {
-                    let spaceBytes = data.subdata(in: 3..<(2 + dataLength))
+                if data.count >= 3 + dataLength, dataLength > 0 {
+                    let spaceBytes = data.subdata(in: 3..<(3 + dataLength - 1))
                     if let spaceInfo = String(data: spaceBytes, encoding: .utf8) {
                         logger.info("Storage info: \(spaceInfo)")
                         // 解析格式: "usedKB/totalKB"
@@ -496,7 +569,9 @@ extension BluetoothManager: CBPeripheralDelegate {
                     }
                 }
             }
-        case 0x03: // 文件列表响应
+        case 0xB1: // 完整文件列表响应
+            parseFullFileListResponse(data)
+        case 0x03: // 简单文件列表响应
             parseFileListResponse(data)
         default:
             logger.debug("Received response: \(data.map { String(format: "%02x", $0) }.joined(separator: " "))")
@@ -510,6 +585,70 @@ extension BluetoothManager: CBPeripheralDelegate {
         logger.info("File count: \(fileCount)")
         
         // TODO: 解析文件列表详情
+    }
+    
+    /// 解析完整文件列表响应 (0xB1)
+    private func parseFullFileListResponse(_ data: Data) {
+        guard data.count >= 2, data[0] == 0xB1 else { return }
+        
+        let fileCount = Int(data[1])
+        if fileCount == 0 || fileCount == 255 {
+            logger.info("No files on device")
+            remoteFiles = []
+            return
+        }
+        
+        var files: [RemoteAudioFile] = []
+        var offset = 2
+        
+        for _ in 0..<fileCount {
+            guard offset + 4 <= data.count else { break }
+            
+            let index = Int(data[offset])
+            let duration = (Int(data[offset + 1]) << 8) + Int(data[offset + 2])
+            let nameLength = Int(data[offset + 3])
+            
+            guard offset + 4 + nameLength <= data.count else { break }
+            
+            let fileNameBytes = data.subdata(in: (offset + 4)..<(offset + 4 + nameLength))
+            guard let fileName = String(data: fileNameBytes, encoding: .utf8) else {
+                offset += 4 + nameLength
+                continue
+            }
+            
+            // 跳过无效文件名
+            if fileName.isEmpty || fileName.count < 15 || !fileName.contains("_") {
+                offset += 4 + nameLength
+                continue
+            }
+            
+            // 只处理 .asr 文件
+            if fileName.lowercased().hasSuffix(".asr") {
+                let file = RemoteAudioFile(
+                    id: "\(index)",
+                    filename: fileName,
+                    size: duration * 4096, // 估算大小
+                    duration: duration,
+                    createdAt: parseFileNameToDate(fileName) ?? Date()
+                )
+                files.append(file)
+            }
+            
+            offset += 4 + nameLength
+        }
+        
+        remoteFiles = files
+        logger.info("Parsed \(files.count) files from device")
+    }
+    
+    /// 从文件名解析日期 (格式: YYYYMMDD_HHMMSS.asr)
+    private func parseFileNameToDate(_ fileName: String) -> Date? {
+        let baseName = fileName.replacingOccurrences(of: ".asr", with: "")
+        guard baseName.count >= 15 else { return nil }
+        
+        let dateFormatter = DateFormatter()
+        dateFormatter.dateFormat = "yyyyMMdd_HHmmss"
+        return dateFormatter.date(from: String(baseName.prefix(15)))
     }
     
     private func handleFileData(_ data: Data) {
