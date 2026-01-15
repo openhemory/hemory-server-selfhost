@@ -339,36 +339,48 @@ class BluetoothManager: NSObject, ObservableObject {
         logManager.info("Sent time sync command: \(command.map { String(format: "%02x", $0) }.joined(separator: " "))")
     }
     
-    /// 获取完整文件列表 (0xB1)
+    /// 获取完整文件列表 (0x03 命令，参考 hearme 实现)
     func fetchFullFileList() async throws -> [RemoteAudioFile] {
         guard let commandChar = commandCharacteristic,
               let peripheral = connectedPeripheral else {
             throw BluetoothError.notConnected
         }
         
-        // 清空之前的文件列表，准备接收新数据
-        remoteFiles.removeAll()
+        // 清空状态
+        fileListBuffer.removeAll()
+        fileListAccumulatedSecondByte = 0
+        isWaitingForNextPacket = false
         pendingFileListPages.removeAll()
         
-        // 发送获取文件列表命令 (0xB1)
-        let command = Data([0xB1])
+        logManager.info("📂 Requesting file list with 0x03 command...")
+        
+        // 发送获取文件列表命令 (0x03)
+        let command = Data([0x03])
         peripheral.writeValue(command, for: commandChar, type: .withResponse)
-        logManager.info("Sent file list command: 0xB1")
         
-        // 等待多页响应（最多等待5秒，每500ms检查一次）
-        for _ in 0..<10 {
-            try await Task.sleep(for: .milliseconds(500))
-            // 如果已经收到文件，继续等待可能的后续页
+        return try await withCheckedThrowingContinuation { continuation in
+            self.fileListContinuation = continuation
+            
+            // 15秒超时
+            Task {
+                try? await Task.sleep(for: .seconds(15))
+                if self.fileListContinuation != nil {
+                    self.logManager.error("File list request timeout")
+                    self.fileListContinuation?.resume(throwing: BluetoothError.connectionTimeout)
+                    self.fileListContinuation = nil
+                }
+            }
         }
-        
-        // 合并所有页的文件
-        remoteFiles = pendingFileListPages
-        logManager.info("Total files fetched: \(remoteFiles.count)")
-        return remoteFiles
     }
     
     // 用于存储多页文件列表
     private var pendingFileListPages: [RemoteAudioFile] = []
+    
+    // 文件列表多包处理状态
+    private var fileListBuffer: Data = Data()
+    private var fileListAccumulatedSecondByte: UInt8 = 0
+    private var isWaitingForNextPacket: Bool = false
+    private var fileListContinuation: CheckedContinuation<[RemoteAudioFile], Error>?
     
     // MARK: - Private Helpers
     
@@ -664,10 +676,8 @@ extension BluetoothManager: CBPeripheralDelegate {
                     }
                 }
             }
-        case 0xB1: // 完整文件列表响应
-            parseFullFileListResponse(data)
-        case 0x03: // 简单文件列表响应
-            parseFileListResponse(data)
+        case 0x03: // 文件列表响应 (参考 hearme 实现)
+            handleFileListResponse(data)
         default:
             logManager.debug("Received response: \(data.map { String(format: "%02x", $0) }.joined(separator: " "))")
         }
@@ -677,23 +687,17 @@ extension BluetoothManager: CBPeripheralDelegate {
         guard data.count >= 2 else { return }
         
         let fileCount = Int(data[1])
-        logManager.info("File count: \(fileCount)")
-        
-        // TODO: 解析文件列表详情
-    }
-    
-    /// 解析完整文件列表响应 (0xB1)
-    private func parseFullFileListResponse(_ data: Data) {
-        guard data.count >= 2, data[0] == 0xB1 else { return }
-        
-        let fileCount = Int(data[1])
-        logManager.info("Received file list page with \(fileCount) files, data length: \(data.count)")
+        logManager.info("📋 Parsing file list, count: \(fileCount)")
         
         if fileCount == 0 || fileCount == 255 {
-            logManager.info("No more files in this page")
+            logManager.info("No files on device")
+            remoteFiles = []
+            fileListContinuation?.resume(returning: [])
+            fileListContinuation = nil
             return
         }
         
+        var files: [RemoteAudioFile] = []
         var offset = 2
         
         for _ in 0..<fileCount {
@@ -711,32 +715,103 @@ extension BluetoothManager: CBPeripheralDelegate {
                 continue
             }
             
-            // 跳过无效文件名
-            if fileName.isEmpty || fileName.count < 15 || !fileName.contains("_") {
-                offset += 4 + nameLength
-                continue
-            }
-            
-            // 只处理 .asr 文件
-            if fileName.lowercased().hasSuffix(".asr") {
+            // 只处理有效的 .asr 文件
+            if !fileName.isEmpty && fileName.lowercased().hasSuffix(".asr") {
                 let file = RemoteAudioFile(
                     id: "\(index)",
                     filename: fileName,
-                    size: duration * 4096, // 估算大小
+                    size: duration * 4096,
                     duration: duration,
                     createdAt: parseFileNameToDate(fileName) ?? Date()
                 )
-                // 追加到待处理列表，避免重复
-                if !pendingFileListPages.contains(where: { $0.filename == fileName }) {
-                    pendingFileListPages.append(file)
-                    logManager.debug("Added file: \(fileName), duration: \(duration)s")
-                }
+                files.append(file)
+                logManager.debug("Found file: \(fileName), duration: \(duration)s")
             }
             
             offset += 4 + nameLength
         }
         
-        logManager.info("Current pending files count: \(pendingFileListPages.count)")
+        remoteFiles = files
+        logManager.info("✅ Parsed \(files.count) files from device")
+        
+        fileListContinuation?.resume(returning: files)
+        fileListContinuation = nil
+    }
+    
+    /// 处理文件列表响应 (参考 hearme 多包处理逻辑)
+    private func handleFileListResponse(_ data: Data) {
+        guard data.count >= 2 else { return }
+        
+        let secondByte = data[1]
+        logManager.debug("📥 File list packet: secondByte=0x\(String(format: "%02x", secondByte)), length=\(data.count)")
+        
+        // 0x0d 表示多包数据
+        if secondByte == 0x0d {
+            if !isWaitingForNextPacket {
+                // 第一个包
+                logManager.info("📦 Multi-packet file list - first packet")
+                fileListBuffer.removeAll()
+                fileListAccumulatedSecondByte = secondByte
+                isWaitingForNextPacket = true
+            } else {
+                // 后续包
+                logManager.debug("📦 Multi-packet continuation")
+                fileListAccumulatedSecondByte += secondByte
+            }
+            
+            // 缓存数据（去掉前两个字节）
+            if data.count > 2 {
+                fileListBuffer.append(data.subdata(in: 2..<data.count))
+            }
+            
+            // 设置超时等待下一个包（500ms）
+            Task {
+                try? await Task.sleep(for: .milliseconds(500))
+                if isWaitingForNextPacket {
+                    finalizeFileListData()
+                }
+            }
+        } else {
+            // 单包或最后一个包
+            if !isWaitingForNextPacket {
+                // 单包响应
+                logManager.info("📦 Single packet file list")
+                parseFileListResponse(data)
+            } else {
+                // 最后一个包
+                logManager.info("📦 Multi-packet final packet")
+                fileListAccumulatedSecondByte += secondByte
+                if data.count > 2 {
+                    fileListBuffer.append(data.subdata(in: 2..<data.count))
+                }
+                finalizeFileListData()
+            }
+        }
+    }
+    
+    /// 完成多包数据拼接并解析
+    private func finalizeFileListData() {
+        isWaitingForNextPacket = false
+        
+        guard !fileListBuffer.isEmpty else {
+            logManager.warning("File list buffer empty")
+            fileListContinuation?.resume(returning: [])
+            fileListContinuation = nil
+            return
+        }
+        
+        // 构建完整数据: 0x03 + 累加的第二字节 + 缓存数据
+        var completeData = Data([0x03, fileListAccumulatedSecondByte])
+        completeData.append(fileListBuffer)
+        
+        logManager.info("📦 Finalized file list data: \(completeData.count) bytes")
+        
+        // 解析完整数据
+        parseFileListResponse(completeData)
+        
+        // 清空缓存
+        fileListBuffer.removeAll()
+        fileListAccumulatedSecondByte = 0
     }
     
     /// 从文件名解析日期 (格式: YYYYMMDD_HHMMSS.asr)
