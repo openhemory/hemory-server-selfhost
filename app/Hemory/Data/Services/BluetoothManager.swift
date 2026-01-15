@@ -737,7 +737,30 @@ extension BluetoothManager: CBPeripheralDelegate {
         
         let command = data[0]
         
+        // 记录所有响应
+        logManager.debug("Received response: \(data.map { String(format: "%02x", $0) }.joined(separator: " "))")
+        
         switch command {
+        case 0x04: // 文件下载响应
+            // 0x04 0x00 = 文件不存在或下载失败
+            // 0x04 0x01 = 开始传输
+            // 0x04 0x02 = 传输完成
+            if data.count >= 2 {
+                let status = data[1]
+                if status == 0x00 {
+                    logManager.error("❌ File download failed: file not found or error")
+                    // 通知下载失败
+                    downloadContinuation?.resume(throwing: BluetoothError.fileNotFound)
+                    downloadContinuation = nil
+                    fileDataHandler = nil
+                } else if status == 0x01 {
+                    logManager.info("📦 File transfer started")
+                } else if status == 0x02 {
+                    logManager.info("📦 File transfer completion marker received")
+                    // 转发到 fileDataHandler 处理完成
+                    fileDataHandler?(data)
+                }
+            }
         case 0xE1: // 电量响应
             if data.count >= 2 {
                 let batteryLevel = Int(data[1])
@@ -968,6 +991,7 @@ enum BluetoothError: LocalizedError {
     case notConnected
     case downloadFailed
     case transferInterrupted
+    case fileNotFound
     
     var errorDescription: String? {
         switch self {
@@ -978,6 +1002,7 @@ enum BluetoothError: LocalizedError {
         case .notConnected: return "未连接设备"
         case .downloadFailed: return "下载失败"
         case .transferInterrupted: return "传输中断"
+        case .fileNotFound: return "文件不存在"
         }
     }
 }
