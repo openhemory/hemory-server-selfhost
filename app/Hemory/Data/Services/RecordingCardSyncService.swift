@@ -122,15 +122,38 @@ class RecordingCardSyncService: ObservableObject {
         
         logManager.info("Switching to WiFi mode...")
         
+        // 请求位置权限（获取 WiFi SSID 需要）
+        WiFiManager.shared.requestLocationPermission()
+        
         // 发送命令让设备开启 WiFi 热点
         try await bluetoothManager.enableDeviceWiFi()
         
-        isWiFiMode = true
-        logManager.info("WiFi mode enabled")
+        // 等待设备开启热点
+        try await Task.sleep(for: .seconds(2))
+        
+        // 获取设备 WiFi 信息
+        if let wifiInfo = try? await bluetoothManager.getDeviceWiFiInfo() {
+            logManager.info("Device WiFi: SSID=\(wifiInfo.ssid), Password=\(wifiInfo.password)")
+            
+            // 检查是否已连接到设备热点
+            if WiFiManager.shared.isConnectedToWiFi(ssid: wifiInfo.ssid) {
+                logManager.info("Already connected to device WiFi, establishing connection...")
+                try await WiFiManager.shared.connect()
+                isWiFiMode = true
+                logManager.info("WiFi mode enabled successfully")
+            } else {
+                logManager.warning("Please connect to WiFi: \(wifiInfo.ssid) with password: \(wifiInfo.password)")
+                // 用户需要手动连接 WiFi
+            }
+        }
     }
     
     /// 切换回蓝牙模式
     func disableWiFiMode() async throws {
+        if WiFiManager.shared.isConnected {
+            WiFiManager.shared.disconnect()
+        }
+        
         isWiFiMode = false
         
         // 发送命令让设备关闭 WiFi
@@ -233,9 +256,38 @@ class RecordingCardSyncService: ObservableObject {
     private func downloadViaWiFi(file: RemoteAudioFile, index: Int, total: Int, estimatedSize: Int64, startTime: Date) async throws -> URL {
         logManager.info("Downloading via WiFi: \(file.filename)")
         
-        // TODO: 实现 WiFi 下载
-        // 暂时回退到蓝牙
-        return try await downloadViaBluetooth(file: file, index: index, total: total, estimatedSize: estimatedSize, startTime: startTime)
+        guard WiFiManager.shared.isConnected else {
+            logManager.warning("WiFi not connected, falling back to Bluetooth")
+            return try await downloadViaBluetooth(file: file, index: index, total: total, estimatedSize: estimatedSize, startTime: startTime)
+        }
+        
+        let data = try await WiFiManager.shared.downloadFile(fileName: file.filename) { [weak self] bytesReceived, speedString in
+            guard let self = self else { return }
+            
+            let progress = SyncProgress(
+                currentFileIndex: index + 1,
+                totalFiles: total,
+                currentFileName: file.filename,
+                bytesTransferred: Int64(bytesReceived * 1024 * 1024), // Convert MB to bytes
+                totalBytes: estimatedSize,
+                speed: self.parseSpeed(speedString),
+                isWiFiMode: true
+            )
+            
+            Task { @MainActor in
+                self.currentProgress = progress
+                self.updateTaskState(id: file.id, state: .downloading(progress: progress.fileProgress))
+                self.updateTaskBytes(id: file.id, bytes: Int64(bytesReceived * 1024 * 1024))
+            }
+        }
+        
+        // 保存文件到临时目录
+        let tempDir = FileManager.default.temporaryDirectory
+        let tempURL = tempDir.appendingPathComponent(file.filename)
+        try data.write(to: tempURL)
+        
+        // 移动到最终位置
+        return try saveFile(data: tempURL, filename: file.filename)
     }
     
     private func saveFile(data: URL, filename: String) throws -> URL {

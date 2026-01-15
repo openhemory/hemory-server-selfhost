@@ -478,6 +478,34 @@ class BluetoothManager: NSObject, ObservableObject {
         logManager.info("WiFi enable command sent")
     }
     
+    /// 获取设备 WiFi 信息 (0xF4 命令)
+    func getDeviceWiFiInfo() async throws -> (ssid: String, password: String) {
+        guard let commandChar = commandCharacteristic,
+              let peripheral = connectedPeripheral else {
+            throw BluetoothError.notConnected
+        }
+        
+        logManager.info("📶 Requesting WiFi info...")
+        
+        return try await withCheckedThrowingContinuation { continuation in
+            self.wifiInfoContinuation = continuation
+            
+            let command = Data([0xF4])
+            peripheral.writeValue(command, for: commandChar, type: .withResponse)
+            
+            // 15秒超时
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(15))
+                if self.wifiInfoContinuation != nil {
+                    self.wifiInfoContinuation?.resume(throwing: BluetoothError.connectionTimeout)
+                    self.wifiInfoContinuation = nil
+                }
+            }
+        }
+    }
+    
+    private var wifiInfoContinuation: CheckedContinuation<(ssid: String, password: String), Error>?
+    
     /// 禁用设备 WiFi (0xF3 0x00)
     func disableDeviceWiFi() async throws {
         guard let commandChar = commandCharacteristic,
@@ -907,9 +935,63 @@ extension BluetoothManager: CBPeripheralDelegate {
             }
         case 0x03: // 文件列表响应 (参考 hearme 实现)
             handleFileListResponse(data)
+        case 0xF4: // WiFi 信息响应
+            handleWiFiInfoResponse(data)
         default:
             logManager.debug("Received response: \(data.map { String(format: "%02x", $0) }.joined(separator: " "))")
         }
+    }
+    
+    private func handleWiFiInfoResponse(_ data: Data) {
+        // 响应格式: 0xF4 + length + "ssid:SSID_NAME:ver:VERSION" + null padding
+        guard data.count >= 3 else {
+            logManager.error("Invalid WiFi info response")
+            wifiInfoContinuation?.resume(throwing: BluetoothError.downloadFailed)
+            wifiInfoContinuation = nil
+            return
+        }
+        
+        let length = Int(data[1])
+        logManager.info("📶 WiFi info length: \(length) bytes")
+        
+        // 提取 ASCII 文本
+        var textData = Data()
+        let maxIndex = min(length + 2, data.count)
+        for i in 2..<maxIndex {
+            if data[i] == 0x00 { break }
+            textData.append(data[i])
+        }
+        
+        guard let responseText = String(data: textData, encoding: .utf8) else {
+            logManager.error("Failed to decode WiFi info text")
+            wifiInfoContinuation?.resume(throwing: BluetoothError.downloadFailed)
+            wifiInfoContinuation = nil
+            return
+        }
+        
+        logManager.info("📶 WiFi response text: \(responseText)")
+        
+        // 解析 SSID: 格式 "ssid:SSID_NAME:ver:VERSION" 或 "ssid:SSID_NAME:pwd:PASSWORD:ver:VERSION"
+        var ssid = ""
+        var password = ""
+        
+        if let ssidRange = responseText.range(of: "ssid:"),
+           let verRange = responseText.range(of: ":ver") {
+            let ssidStart = ssidRange.upperBound
+            
+            if let pwdRange = responseText.range(of: ":pwd:") {
+                ssid = String(responseText[ssidStart..<pwdRange.lowerBound])
+                let pwdStart = pwdRange.upperBound
+                password = String(responseText[pwdStart..<verRange.lowerBound])
+            } else {
+                ssid = String(responseText[ssidStart..<verRange.lowerBound])
+            }
+        }
+        
+        logManager.info("✅ Parsed WiFi SSID: \(ssid), Password: \(password.isEmpty ? "(none)" : "***")")
+        
+        wifiInfoContinuation?.resume(returning: (ssid: ssid, password: password))
+        wifiInfoContinuation = nil
     }
     
     private func parseFileListResponse(_ data: Data) {
