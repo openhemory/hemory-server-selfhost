@@ -629,11 +629,18 @@ struct RecordingCardFilesView: View {
     // MARK: - Actions
     private func refreshFileList() {
         isRefreshing = true
-        // 使用任务队列获取文件列表，优先级为 normal (1)
-        let task = RecordingCardFileListTask(priority: .normal)
         Task {
+            // 先断开再重连设备
+            if bluetoothManager.connectedDevice != nil {
+                bluetoothManager.disconnect()
+                try? await Task.sleep(for: .milliseconds(500))
+                bluetoothManager.tryAutoReconnect()
+                try? await Task.sleep(for: .seconds(2))
+            }
+            
+            // 使用任务队列获取文件列表
+            let task = RecordingCardFileListTask(priority: .normal)
             await TaskQueueService.shared.enqueue(task)
-            // 等待一段时间后刷新状态
             try? await Task.sleep(for: .seconds(3))
             updateMergedFiles()
             isRefreshing = false
