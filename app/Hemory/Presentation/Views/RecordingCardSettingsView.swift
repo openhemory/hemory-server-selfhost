@@ -37,7 +37,10 @@ struct RecordingCardSettingsView: View {
                 
                 ScrollView(showsIndicators: false) {
                     VStack(spacing: 20) {
-                        if let device = viewModel.connectedDevice {
+                        // 蓝牙未启用提示
+                        if let message = viewModel.bluetoothStatusMessage {
+                            bluetoothDisabledView(message: message)
+                        } else if let device = viewModel.connectedDevice {
                             connectedDeviceCard(device)
                             actionButtons
                         } else if viewModel.isScanning {
@@ -251,6 +254,46 @@ struct RecordingCardSettingsView: View {
                 .font(.system(size: 14))
                 .foregroundColor(.white.opacity(0.9))
         }
+    }
+    
+    // MARK: - Bluetooth Disabled View
+    private func bluetoothDisabledView(message: String) -> some View {
+        VStack(spacing: 24) {
+            Image(systemName: "bluetooth.slash")
+                .font(.system(size: 60))
+                .foregroundColor(.orange.opacity(0.7))
+            
+            VStack(spacing: 8) {
+                Text("Bluetooth Required")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundColor(.white)
+                
+                Text(message)
+                    .font(.system(size: 14))
+                    .foregroundColor(.gray)
+                    .multilineTextAlignment(.center)
+            }
+            
+            Button {
+                if let url = URL(string: UIApplication.openSettingsURLString) {
+                    UIApplication.shared.open(url)
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "gear")
+                        .font(.system(size: 14, weight: .medium))
+                    Text("Open Settings")
+                        .font(.system(size: 14, weight: .semibold))
+                }
+                .foregroundColor(.white)
+                .padding(.horizontal, 32)
+                .padding(.vertical, 14)
+                .background(Color.orange)
+                .cornerRadius(25)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 80)
     }
     
     // MARK: - Action Buttons

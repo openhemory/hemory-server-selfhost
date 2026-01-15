@@ -241,9 +241,23 @@ class BluetoothManager: NSObject, ObservableObject {
 extension BluetoothManager: CBCentralManagerDelegate {
     nonisolated func centralManagerDidUpdateState(_ central: CBCentralManager) {
         Task { @MainActor in
-            isBluetoothEnabled = central.state == .poweredOn
-            if central.state != .poweredOn {
+            switch central.state {
+            case .poweredOn:
+                isBluetoothEnabled = true
+                currentError = nil
+            case .poweredOff:
+                isBluetoothEnabled = false
                 currentError = .bluetoothNotAvailable
+            case .unauthorized:
+                isBluetoothEnabled = false
+                currentError = .bluetoothNotAvailable
+                logger.error("Bluetooth unauthorized - user denied permission")
+            case .unsupported:
+                isBluetoothEnabled = false
+                currentError = .bluetoothNotAvailable
+                logger.error("Bluetooth not supported on this device")
+            default:
+                isBluetoothEnabled = false
             }
         }
     }

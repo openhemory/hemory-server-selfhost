@@ -7,6 +7,7 @@
 
 import Foundation
 import Combine
+import CoreBluetooth
 
 @MainActor
 class RecordingCardSettingsViewModel: ObservableObject {
@@ -15,6 +16,7 @@ class RecordingCardSettingsViewModel: ObservableObject {
     @Published var isScanning = false
     @Published var isConnecting = false
     @Published var errorMessage: String?
+    @Published var bluetoothState: CBManagerState = .unknown
     
     private var cancellables = Set<AnyCancellable>()
     
@@ -41,13 +43,27 @@ class RecordingCardSettingsViewModel: ObservableObject {
             .assign(to: &$errorMessage)
     }
     
-    func checkBluetoothStatus() {
+    var isBluetoothReady: Bool {
+        BluetoothManager.shared.isBluetoothEnabled
+    }
+    
+    var bluetoothStatusMessage: String? {
         if !BluetoothManager.shared.isBluetoothEnabled {
-            errorMessage = "请在设置中开启蓝牙"
+            return "Please enable Bluetooth in Settings to connect your recording device"
         }
+        return nil
+    }
+    
+    func checkBluetoothStatus() {
+        // 蓝牙状态会在 BluetoothManager 初始化时自动检查
+        // centralManager 创建后会触发 centralManagerDidUpdateState
     }
     
     func startScanning() {
+        guard BluetoothManager.shared.isBluetoothEnabled else {
+            errorMessage = "Bluetooth is not available. Please enable it in Settings."
+            return
+        }
         BluetoothManager.shared.startScanning()
     }
     
@@ -61,7 +77,6 @@ class RecordingCardSettingsViewModel: ObservableObject {
         Task {
             do {
                 try await BluetoothManager.shared.connect(to: device)
-                // 获取设备状态
                 _ = try await BluetoothManager.shared.getDeviceStatus()
             } catch {
                 errorMessage = error.localizedDescription
