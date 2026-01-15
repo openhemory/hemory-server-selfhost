@@ -630,12 +630,10 @@ struct RecordingCardFilesView: View {
     private func refreshFileList() {
         isRefreshing = true
         Task {
-            // 先断开再重连设备
+            // 软重置设备：重新同步时间和获取状态
             if bluetoothManager.connectedDevice != nil {
-                bluetoothManager.disconnect()
-                try? await Task.sleep(for: .milliseconds(500))
-                bluetoothManager.tryAutoReconnect()
-                try? await Task.sleep(for: .seconds(2))
+                try? await bluetoothManager.syncDeviceTime()
+                _ = try? await bluetoothManager.getDeviceStatus()
             }
             
             // 使用任务队列获取文件列表
