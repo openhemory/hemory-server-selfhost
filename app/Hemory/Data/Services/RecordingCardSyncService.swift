@@ -145,10 +145,26 @@ class RecordingCardSyncService: ObservableObject {
         let totalFiles = syncTasks.count
         logManager.info("Starting sync of \(totalFiles) files")
         
+        // 同步前先刷新文件列表，确保文件存在
+        logManager.info("Refreshing file list before sync...")
+        _ = try? await bluetoothManager.fetchFullFileList()
+        try? await Task.sleep(for: .milliseconds(500))
+        
+        // 获取最新的文件列表
+        let currentFiles = bluetoothManager.remoteFiles
+        let currentFileNames = Set(currentFiles.map { $0.filename })
+        
         for (index, task) in syncTasks.enumerated() {
             guard !shouldCancel else {
                 updateTaskState(id: task.id, state: .cancelled)
                 throw CancellationError()
+            }
+            
+            // 检查文件是否仍存在于设备上
+            if !currentFileNames.contains(task.file.filename) {
+                logManager.warning("File not found on device: \(task.file.filename), skipping...")
+                updateTaskState(id: task.id, state: .failed("文件不存在"))
+                continue
             }
             
             // 更新当前任务状态

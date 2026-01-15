@@ -349,8 +349,11 @@ class BluetoothManager: NSObject, ObservableObject {
             var command = Data([0x04, nameLength])
             command.append(fileNameData)
             
+            // 打印完整命令用于调试
+            logManager.info("📤 Download command: \(command.map { String(format: "%02x", $0) }.joined(separator: " "))")
+            logManager.info("📤 Filename: \(file.filename), length: \(nameLength)")
+            
             peripheral.writeValue(command, for: commandChar, type: .withResponse)
-            logManager.info("📤 Sent download command for: \(file.filename)")
             
             scheduleTimeout()
         }
