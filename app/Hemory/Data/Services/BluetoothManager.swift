@@ -173,13 +173,13 @@ class BluetoothManager: NSObject, ObservableObject {
     func fetchFileList() async throws -> [RemoteAudioFile] {
         logger.info("Fetching file list from device")
         
-        guard let characteristic = fileControlCharacteristic,
+        guard let characteristic = commandCharacteristic,
               let peripheral = connectedPeripheral else {
             throw BluetoothError.notConnected
         }
         
-        // 发送获取文件列表命令
-        let command = Data([0x01]) // LIST_FILES command
+        // 发送获取文件列表命令 (0x03)
+        let command = Data([0x03])
         peripheral.writeValue(command, for: characteristic, type: .withResponse)
         
         // 等待响应
@@ -190,7 +190,7 @@ class BluetoothManager: NSObject, ObservableObject {
     func downloadFile(_ file: RemoteAudioFile, progressHandler: ((Double) -> Void)? = nil) async throws -> URL {
         logger.info("Downloading file: \(file.filename)")
         
-        guard let controlChar = fileControlCharacteristic,
+        guard let commandChar = commandCharacteristic,
               let peripheral = connectedPeripheral else {
             throw BluetoothError.notConnected
         }
@@ -203,22 +203,28 @@ class BluetoothManager: NSObject, ObservableObject {
         return try await withCheckedThrowingContinuation { continuation in
             self.downloadContinuation = continuation
             
-            // 发送下载命令
-            var command = Data([0x02]) // DOWNLOAD_FILE command
-            command.append(file.id.data(using: .utf8) ?? Data())
-            peripheral.writeValue(command, for: controlChar, type: .withResponse)
+        // 发送下载命令 (0x04)
+        var command = Data([0x04, UInt8(min(file.id.count, 255))])
+        command.append(file.id.data(using: .utf8) ?? Data())
+        peripheral.writeValue(command, for: commandChar, type: .withResponse)
         }
     }
     
     func getDeviceStatus() async throws -> (battery: Int, storageUsed: Int, storageTotal: Int) {
-        guard let peripheral = connectedPeripheral else {
+        guard let commandChar = commandCharacteristic,
+              let peripheral = connectedPeripheral else {
             throw BluetoothError.notConnected
         }
         
-        // 读取设备信息
-        if let deviceInfoChar = findCharacteristic(CharacteristicUUID.deviceInfo) {
-            peripheral.readValue(for: deviceInfoChar)
-        }
+        // 发送获取电量命令 (0xE1)
+        let batteryCommand = Data([0xE1])
+        peripheral.writeValue(batteryCommand, for: commandChar, type: .withResponse)
+        
+        try await Task.sleep(for: .milliseconds(500))
+        
+        // 发送获取存储空间命令 (0xE8)
+        let storageCommand = Data([0xE8])
+        peripheral.writeValue(storageCommand, for: commandChar, type: .withResponse)
         
         try await Task.sleep(for: .milliseconds(500))
         
@@ -441,38 +447,69 @@ extension BluetoothManager: CBPeripheralDelegate {
             guard error == nil, let data = characteristic.value else { return }
             
             switch characteristic.uuid {
-            case CharacteristicUUID.fileList:
-                parseFileList(data)
-            case CharacteristicUUID.fileData:
+            case CharacteristicUUID.response:
+                handleResponseData(data)
+            case CharacteristicUUID.file:
                 handleFileData(data)
-            case CharacteristicUUID.deviceInfo:
-                parseDeviceInfo(data)
+            case CharacteristicUUID.audio:
+                // 处理音频数据
+                break
             default:
                 break
             }
         }
     }
     
-    private func parseFileList(_ data: Data) {
-        // 解析文件列表 JSON
-        guard let json = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return }
+    private func handleResponseData(_ data: Data) {
+        guard data.count >= 1 else { return }
         
-        remoteFiles = json.compactMap { item -> RemoteAudioFile? in
-            guard let id = item["id"] as? String,
-                  let filename = item["filename"] as? String,
-                  let size = item["size"] as? Int,
-                  let duration = item["duration"] as? Int,
-                  let timestamp = item["created_at"] as? TimeInterval else { return nil }
-            
-            return RemoteAudioFile(
-                id: id,
-                filename: filename,
-                size: size,
-                duration: duration,
-                createdAt: Date(timeIntervalSince1970: timestamp)
-            )
+        let command = data[0]
+        
+        switch command {
+        case 0xE1: // 电量响应
+            if data.count >= 2 {
+                let batteryLevel = Int(data[1])
+                if var device = connectedDevice {
+                    device.batteryLevel = batteryLevel
+                    connectedDevice = device
+                }
+                logger.info("Battery level: \(batteryLevel)%")
+            }
+        case 0xE8: // 存储空间响应
+            if data.count >= 2 {
+                let dataLength = Int(data[1])
+                if data.count >= 2 + dataLength, dataLength > 0 {
+                    let spaceBytes = data.subdata(in: 3..<(2 + dataLength))
+                    if let spaceInfo = String(data: spaceBytes, encoding: .utf8) {
+                        logger.info("Storage info: \(spaceInfo)")
+                        // 解析格式: "usedKB/totalKB"
+                        let parts = spaceInfo.split(separator: "/")
+                        if parts.count == 2,
+                           let usedKB = Int(parts[0]),
+                           let totalKB = Int(parts[1]) {
+                            if var device = connectedDevice {
+                                device.storageUsed = usedKB * 1024
+                                device.storageTotal = totalKB * 1024
+                                connectedDevice = device
+                            }
+                        }
+                    }
+                }
+            }
+        case 0x03: // 文件列表响应
+            parseFileListResponse(data)
+        default:
+            logger.debug("Received response: \(data.map { String(format: "%02x", $0) }.joined(separator: " "))")
         }
-        logger.info("Received \(self.remoteFiles.count) files from device")
+    }
+    
+    private func parseFileListResponse(_ data: Data) {
+        guard data.count >= 2 else { return }
+        
+        let fileCount = Int(data[1])
+        logger.info("File count: \(fileCount)")
+        
+        // TODO: 解析文件列表详情
     }
     
     private func handleFileData(_ data: Data) {
@@ -487,18 +524,6 @@ extension BluetoothManager: CBPeripheralDelegate {
                 downloadContinuation?.resume(throwing: error)
             }
             downloadContinuation = nil
-        }
-    }
-    
-    private func parseDeviceInfo(_ data: Data) {
-        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
-        
-        if var device = connectedDevice {
-            device.batteryLevel = json["battery"] as? Int
-            device.storageUsed = json["storage_used"] as? Int
-            device.storageTotal = json["storage_total"] as? Int
-            device.firmwareVersion = json["firmware"] as? String
-            connectedDevice = device
         }
     }
 }
