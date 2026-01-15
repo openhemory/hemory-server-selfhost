@@ -346,15 +346,29 @@ class BluetoothManager: NSObject, ObservableObject {
             throw BluetoothError.notConnected
         }
         
+        // 清空之前的文件列表，准备接收新数据
+        remoteFiles.removeAll()
+        pendingFileListPages.removeAll()
+        
         // 发送获取文件列表命令 (0xB1)
         let command = Data([0xB1])
         peripheral.writeValue(command, for: commandChar, type: .withResponse)
         logManager.info("Sent file list command: 0xB1")
         
-        // 等待响应
-        try await Task.sleep(for: .seconds(2))
+        // 等待多页响应（最多等待5秒，每500ms检查一次）
+        for _ in 0..<10 {
+            try await Task.sleep(for: .milliseconds(500))
+            // 如果已经收到文件，继续等待可能的后续页
+        }
+        
+        // 合并所有页的文件
+        remoteFiles = pendingFileListPages
+        logManager.info("Total files fetched: \(remoteFiles.count)")
         return remoteFiles
     }
+    
+    // 用于存储多页文件列表
+    private var pendingFileListPages: [RemoteAudioFile] = []
     
     // MARK: - Private Helpers
     
@@ -673,13 +687,13 @@ extension BluetoothManager: CBPeripheralDelegate {
         guard data.count >= 2, data[0] == 0xB1 else { return }
         
         let fileCount = Int(data[1])
+        logManager.info("Received file list page with \(fileCount) files, data length: \(data.count)")
+        
         if fileCount == 0 || fileCount == 255 {
-            logManager.info("No files on device")
-            remoteFiles = []
+            logManager.info("No more files in this page")
             return
         }
         
-        var files: [RemoteAudioFile] = []
         var offset = 2
         
         for _ in 0..<fileCount {
@@ -712,14 +726,17 @@ extension BluetoothManager: CBPeripheralDelegate {
                     duration: duration,
                     createdAt: parseFileNameToDate(fileName) ?? Date()
                 )
-                files.append(file)
+                // 追加到待处理列表，避免重复
+                if !pendingFileListPages.contains(where: { $0.filename == fileName }) {
+                    pendingFileListPages.append(file)
+                    logManager.debug("Added file: \(fileName), duration: \(duration)s")
+                }
             }
             
             offset += 4 + nameLength
         }
         
-        remoteFiles = files
-        logManager.info("Parsed \(files.count) files from device")
+        logManager.info("Current pending files count: \(pendingFileListPages.count)")
     }
     
     /// 从文件名解析日期 (格式: YYYYMMDD_HHMMSS.asr)

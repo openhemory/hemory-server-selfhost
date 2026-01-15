@@ -520,7 +520,8 @@ struct RecordingCardFilesView: View {
         isRefreshing = true
         Task {
             do {
-                _ = try await bluetoothManager.fetchFileList()
+                // 使用 fetchFullFileList (0xB1 命令) 获取完整文件列表
+                _ = try await bluetoothManager.fetchFullFileList()
             } catch {
                 BluetoothLogManager.shared.error("Failed to fetch file list: \(error.localizedDescription)")
             }
