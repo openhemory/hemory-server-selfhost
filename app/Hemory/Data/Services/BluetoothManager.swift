@@ -456,6 +456,10 @@ class BluetoothManager: NSObject, ObservableObject {
             var command = Data([0x04, nameLength])
             command.append(fileNameData)
             
+            // 打印完整命令用于调试
+            self.logManager.info("📤 Download command hex: \(command.map { String(format: "%02x", $0) }.joined(separator: " "))")
+            self.logManager.info("📤 Filename: '\(file.filename)', length: \(nameLength)")
+            
             peripheral.writeValue(command, for: commandChar, type: .withResponse)
             self.logManager.info("📤 Sent download request for: \(file.filename)")
             
