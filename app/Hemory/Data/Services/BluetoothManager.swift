@@ -419,8 +419,8 @@ extension BluetoothManager: CBCentralManagerDelegate {
                 connectedDevice = connected
             }
             
-            connectionContinuation?.resume()
-            connectionContinuation = nil
+            // 注意: 不在这里 resume，等待特征发现完成后再 resume
+            // connectionContinuation 会在 didDiscoverCharacteristicsFor 中被 resume
         }
     }
     
@@ -487,10 +487,14 @@ extension BluetoothManager: CBPeripheralDelegate {
                 }
             }
             
-            // 发现所有特征后，自动同步时间
+            // 发现所有特征后，自动同步时间并完成连接
             if commandCharacteristic != nil && responseCharacteristic != nil {
                 logger.info("All characteristics discovered, syncing device time...")
                 try? await syncDeviceTime()
+                
+                // 连接流程完成，resume continuation
+                connectionContinuation?.resume()
+                connectionContinuation = nil
             }
         }
     }
