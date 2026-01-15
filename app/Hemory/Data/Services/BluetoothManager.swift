@@ -261,10 +261,9 @@ class BluetoothManager: NSObject, ObservableObject {
         return remoteFiles
     }
     
-    /// 下载文件 (0x04 命令，参考 hearme 实现)
+    /// 下载文件 (0x04 命令，参考 hearme SyncRepositoryImpl 实现)
     func downloadFile(_ file: RemoteAudioFile, progressHandler: @escaping (Double, String) -> Void) async throws -> URL {
         guard let commandChar = commandCharacteristic,
-              let fileChar = fileCharacteristic,
               let peripheral = connectedPeripheral else {
             throw BluetoothError.notConnected
         }
@@ -278,40 +277,56 @@ class BluetoothManager: NSObject, ObservableObject {
         downloadProgress = 0
         shouldCancelDownload = false
         
+        // 构建下载命令: [0x04, nameLength, ...filename]
+        let fileNameData = file.filename.data(using: .utf8) ?? Data()
+        let nameLength = UInt8(min(fileNameData.count, 255))
+        var command = Data([0x04, nameLength])
+        command.append(fileNameData)
+        
+        logManager.info("📤 Download command: \(command.map { String(format: "%02x", $0) }.joined(separator: " "))")
+        
+        // 第一步：发送命令并等待 0x04 0x01 确认
+        let startResponse = try await sendCommandAndWaitResponse(command)
+        
+        guard startResponse.count >= 2, startResponse[0] == 0x04, startResponse[1] == 0x01 else {
+            logManager.error("❌ Failed to start download, response: \(startResponse.map { String(format: "%02x", $0) }.joined(separator: " "))")
+            throw BluetoothError.fileNotFound
+        }
+        
+        logManager.info("✅ Download started, response: 0x04 0x01")
+        
+        // 第二步：订阅文件数据直到收到完成标记
         return try await withCheckedThrowingContinuation { continuation in
             self.downloadContinuation = continuation
             var isCompleted = false
             let startTime = Date()
-            var lastDataTime = Date()
             var timeoutTask: Task<Void, Never>?
             
-            // 超时检查函数
             func scheduleTimeout() {
                 timeoutTask?.cancel()
                 timeoutTask = Task { @MainActor in
-                    try? await Task.sleep(for: .seconds(300)) // 5分钟超时
+                    try? await Task.sleep(for: .seconds(300))
                     if !isCompleted {
                         self.logManager.error("Download timeout")
+                        self.fileDataHandler = nil
                         self.downloadContinuation?.resume(throwing: BluetoothError.connectionTimeout)
                         self.downloadContinuation = nil
                     }
                 }
             }
             
-            // 设置文件数据接收回调
             self.fileDataHandler = { [weak self] data in
                 guard let self = self, !isCompleted else { return }
                 
-                // 检查是否取消
                 if self.shouldCancelDownload {
                     isCompleted = true
                     timeoutTask?.cancel()
+                    self.fileDataHandler = nil
                     self.downloadContinuation?.resume(throwing: BluetoothError.transferInterrupted)
                     self.downloadContinuation = nil
                     return
                 }
                 
-                lastDataTime = Date()
                 scheduleTimeout()
                 
                 // 检查完成标记 (0x04 0x02)
@@ -319,8 +334,8 @@ class BluetoothManager: NSObject, ObservableObject {
                     self.logManager.info("✅ Download complete: \(self.downloadBuffer.count) bytes")
                     isCompleted = true
                     timeoutTask?.cancel()
+                    self.fileDataHandler = nil
                     
-                    // 保存文件
                     do {
                         let fileURL = try self.saveDownloadedFile()
                         self.downloadContinuation?.resume(returning: fileURL)
@@ -334,30 +349,39 @@ class BluetoothManager: NSObject, ObservableObject {
                 // 累积数据
                 self.downloadBuffer.append(data)
                 
-                // 计算进度和速度
                 let elapsed = Date().timeIntervalSince(startTime)
                 let speed = elapsed > 0 ? Double(self.downloadBuffer.count) / elapsed / 1024.0 : 0.0
-                let speedString = String(format: "%.1f KB/s", speed)
-                let bytesReceived = Double(self.downloadBuffer.count)
-                
-                progressHandler(bytesReceived, speedString)
+                progressHandler(Double(self.downloadBuffer.count), String(format: "%.1f KB/s", speed))
             }
-            
-            // 发送下载命令: [0x04, nameLength, ...filename]
-            let fileNameData = file.filename.data(using: .utf8) ?? Data()
-            let nameLength = UInt8(min(fileNameData.count, 255))
-            var command = Data([0x04, nameLength])
-            command.append(fileNameData)
-            
-            // 打印完整命令用于调试
-            logManager.info("📤 Download command: \(command.map { String(format: "%02x", $0) }.joined(separator: " "))")
-            logManager.info("📤 Filename: \(file.filename), length: \(nameLength)")
-            
-            peripheral.writeValue(command, for: commandChar, type: .withResponse)
             
             scheduleTimeout()
         }
     }
+    
+    /// 发送命令并等待响应
+    private func sendCommandAndWaitResponse(_ command: Data) async throws -> Data {
+        guard let commandChar = commandCharacteristic,
+              let peripheral = connectedPeripheral else {
+            throw BluetoothError.notConnected
+        }
+        
+        return try await withCheckedThrowingContinuation { continuation in
+            self.commandResponseContinuation = continuation
+            peripheral.writeValue(command, for: commandChar, type: .withResponse)
+            
+            // 15秒超时
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(15))
+                if self.commandResponseContinuation != nil {
+                    self.commandResponseContinuation?.resume(throwing: BluetoothError.connectionTimeout)
+                    self.commandResponseContinuation = nil
+                }
+            }
+        }
+    }
+    
+    // 命令响应 continuation
+    private var commandResponseContinuation: CheckedContinuation<Data, Error>?
     
     // 文件数据接收回调
     private var fileDataHandler: ((Data) -> Void)?
@@ -750,18 +774,15 @@ extension BluetoothManager: CBPeripheralDelegate {
             // 0x04 0x02 = 传输完成
             if data.count >= 2 {
                 let status = data[1]
-                if status == 0x00 {
-                    logManager.error("❌ File download failed: file not found or error")
-                    // 通知下载失败
-                    downloadContinuation?.resume(throwing: BluetoothError.fileNotFound)
-                    downloadContinuation = nil
-                    fileDataHandler = nil
-                } else if status == 0x01 {
-                    logManager.info("📦 File transfer started")
-                } else if status == 0x02 {
+                if status == 0x02 {
                     logManager.info("📦 File transfer completion marker received")
                     // 转发到 fileDataHandler 处理完成
                     fileDataHandler?(data)
+                }
+                // 响应 commandResponseContinuation
+                if let continuation = commandResponseContinuation {
+                    continuation.resume(returning: data)
+                    commandResponseContinuation = nil
                 }
             }
         case 0xE1: // 电量响应
