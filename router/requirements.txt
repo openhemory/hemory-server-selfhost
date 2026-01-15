@@ -1,0 +1,32 @@
+# Hemory Router Dependencies
+fastapi==0.104.1
+uvicorn==0.24.0
+pydantic==2.10.0
+pydantic-settings==2.1.0
+python-multipart==0.0.6
+
+# Redis
+redis==5.0.1
+upstash-redis==1.0.0
+
+# Cloud Storage
+azure-storage-blob==12.19.0
+azure-identity==1.15.0
+boto3==1.34.0
+
+# Azure Speech
+azure-cognitiveservices-speech==1.35.0
+
+# Database
+supabase==2.3.0
+
+# LLM
+openai==1.6.0
+google-generativeai==0.3.2
+
+# Utils
+PyYAML==6.0.1
+Jinja2==3.1.2
+Pillow==10.1.0
+python-jose==3.3.0
+httpx>=0.24.0,<0.25.0

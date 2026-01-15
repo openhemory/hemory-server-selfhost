@@ -1,0 +1,11 @@
+# App Identifier (Bundle ID)
+app_identifier("com.hemorydesign.hemory")
+
+# Apple Developer Portal 账号
+apple_id("oldbruce@gmail.com") # 请替换为您的 Apple ID
+
+# App Store Connect Team ID (可选)
+# itc_team_id("123456789")
+
+# Developer Portal Team ID (可选)
+# team_id("XXXXXXXXXX")

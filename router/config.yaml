@@ -1,0 +1,77 @@
+# Hemory Router Configuration
+# 配置文件
+
+# 云服务配置
+cloud:
+  default_provider: azure  # aws | azure
+
+# 认证配置
+auth:
+  enable_whitelist: false
+  apple_whitelist:
+    - "000815.1845d8566d0641e4b49d14192711b098.0855"
+    - "001831.c81102395183410da59b7d42b7b04499.0846"
+  token_ttl: 2592000
+  token_secret: "${TOKEN_SECRET}"
+
+# Redis 配置
+redis:
+  host: "localhost"
+  port: 6379
+  password: ""
+  db: 0
+  tls: false
+
+# AWS 配置
+aws:
+  region: "${AWS_REGION}"
+  account_id: "493823579995"
+  sts:
+    upload_role_arn: "arn:aws:iam::493823579995:role/hemory_op"
+    download_role_arn: "arn:aws:iam::493823579995:role/hemory_op"
+    external_id: "${STS_EXTERNAL_ID}"
+    session_duration: 900
+  s3:
+    bucket: "ones-hemory-tmp"
+  kms:
+    key_id: "arn:aws:kms:us-west-1:493823579995:key/62d8dde2-e5ec-4ccc-bd51-38a357b67d58"
+  transcribe:
+    language_code: "zh-CN"
+    media_format: "m4a"
+    output_bucket: "ones-hemory-tmp"
+    output_prefix: "transcript_"
+
+# 音频配置
+audio:
+  preview_threshold: 1500
+  preview_duration: 300
+  max_file_size: 524288000
+
+# LLM 配置
+llm:
+  api_key: "${OPENROUTER_API_KEY}"
+  base_url: "https://openrouter.ai/api/v1"
+  site_url: "https://hemory.net"
+  site_name: "Hemory"
+
+# Azure 配置
+azure:
+  storage:
+    account_name: "hemorys3"
+    container_name: "input-audio"
+    transcripts_container: "speech-results"
+    account_key: "${AZURE_STORAGE_ACCOUNT_KEY}"
+  sas:
+    duration_seconds: 900
+  speech:
+    region: "${AZURE_REGION}"
+    subscription_key: "${AZURE_SPEECH_SUBSCRIPTION_KEY}"
+
+# 声纹检索配置
+voiceprint:
+  embedding_dim: 256
+  default_threshold: 0.68
+  default_margin: 0.05
+  default_min_samples_to_match: 0
+  default_top_k: 5
+  default_search_factor: 3

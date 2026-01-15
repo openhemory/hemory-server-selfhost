@@ -1,0 +1,85 @@
+"""
+Hemory Router - FastAPI Application
+零信任架构的音频转写系统 Router 服务
+"""
+from fastapi import FastAPI, Request, status
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from fastapi.exceptions import RequestValidationError
+
+from app.api.v1 import auth, sessions, upload, download, voiceprints, agents, health, summary
+from app.config import load_config
+from app.utils.logger import setup_logger
+import os
+
+# 加载配置
+config = load_config()
+log_level = os.getenv("LOG_LEVEL", "INFO").upper()
+logger = setup_logger("main", log_level)
+
+# 创建 FastAPI 应用
+app = FastAPI(
+    title="Hemory Router API",
+    version="2.0.0",
+    description="零信任架构的音频转写系统 Router 服务"
+)
+
+# CORS 配置
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# 注册路由
+app.include_router(auth.router, prefix="/api/v1")
+app.include_router(sessions.router, prefix="/api/v1")
+app.include_router(upload.router, prefix="/api/v1")
+app.include_router(download.router, prefix="/api/v1")
+app.include_router(voiceprints.router, prefix="/api/v1/voiceprint")
+app.include_router(agents.router, prefix="/api/v1")
+app.include_router(summary.router, prefix="/api/v1")
+app.include_router(health.router)
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(request: Request, exc: RequestValidationError):
+    """处理 422 请求验证错误"""
+    errors = []
+    for error in exc.errors():
+        field_path = ".".join(str(loc) for loc in error.get("loc", []))
+        errors.append({
+            "field": field_path,
+            "message": error.get("msg"),
+            "type": error.get("type")
+        })
+    
+    return JSONResponse(
+        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        content={"error": "VALIDATION_ERROR", "message": "Request validation failed", "errors": errors}
+    )
+
+
+@app.on_event("startup")
+async def startup_event():
+    logger.info("=" * 60)
+    logger.info("Hemory Router Application Starting...")
+    logger.info(f"Environment: {config.environment}")
+    logger.info("=" * 60)
+
+
+@app.on_event("shutdown")
+async def shutdown_event():
+    logger.info("Hemory Router Application Shutting Down...")
+
+
+@app.get("/")
+async def root():
+    return {"service": "Hemory Router", "version": "2.0.0", "architecture": "Zero Trust"}
+
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run(app, host="0.0.0.0", port=8033)

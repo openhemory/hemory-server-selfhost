@@ -1,0 +1,356 @@
+//
+//  SettingsView.swift
+//  Hemory
+//
+//  设置视图 - P0 核心功能
+//
+
+import SwiftUI
+
+struct SettingsView: View {
+    @Binding var isPresented: Bool
+    var safeAreaTop: CGFloat = 0
+    var syncStatus: SyncStatus = .synced
+    var conflictCount: Int = 0
+    
+    enum SyncStatus {
+        case synced, syncing, conflict, error
+        
+        var icon: String {
+            switch self {
+            case .synced: return "checkmark.circle.fill"
+            case .syncing: return "arrow.triangle.2.circlepath"
+            case .conflict: return "exclamationmark.triangle.fill"
+            case .error: return "xmark.circle.fill"
+            }
+        }
+        
+        var color: Color {
+            switch self {
+            case .synced: return .hemoryGreen
+            case .syncing: return .hemoryBlue
+            case .conflict: return .hemoryYellow
+            case .error: return .hemoryRed
+            }
+        }
+        
+        var text: String {
+            switch self {
+            case .synced: return "已同步"
+            case .syncing: return "同步中..."
+            case .conflict: return "有冲突"
+            case .error: return "同步失败"
+            }
+        }
+    }
+    
+    var body: some View {
+        ZStack {
+            Color.hemoryBackground.ignoresSafeArea()
+            
+            VStack(spacing: 0) {
+                // Header
+                headerView
+                
+                ScrollView(showsIndicators: false) {
+                    VStack(spacing: HemorySpacing.lg) {
+                        accountSection
+                        deviceSection
+                        dataSection
+                        calendarSection
+                        otherSection
+                    }
+                    .padding(.horizontal, HemorySpacing.md)
+                    .padding(.bottom, HemorySpacing.xxl)
+                }
+            }
+        }
+        .transition(.move(edge: .trailing))
+    }
+    
+    // MARK: - Header
+    private var headerView: some View {
+        HStack {
+            Button { isPresented = false } label: {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 18))
+                    .foregroundColor(.white)
+                    .frame(width: 40, height: 40)
+            }
+            Spacer()
+            Text("设置")
+                .font(HemoryFont.headline(18))
+                .foregroundColor(.white)
+            Spacer()
+            Color.clear.frame(width: 40, height: 40)
+        }
+        .padding(.horizontal, HemorySpacing.md)
+        .padding(.top, safeAreaTop + HemorySpacing.md)
+        .padding(.bottom, HemorySpacing.md)
+    }
+    
+    // MARK: - Account Section
+    private var accountSection: some View {
+        CardView {
+            HStack(spacing: 16) {
+                // Avatar
+                ZStack {
+                    Circle()
+                        .fill(LinearGradient.hemoryPrimaryGradient)
+                        .frame(width: 64, height: 64)
+                    Text("A")
+                        .font(.system(size: 24, weight: .bold))
+                        .foregroundColor(.white)
+                }
+                
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("Alex Chen")
+                            .font(HemoryFont.headline(18))
+                            .foregroundColor(.white)
+                        
+                        // PRO Badge
+                        HStack(spacing: 4) {
+                            Image(systemName: "crown.fill")
+                                .font(.system(size: 10))
+                                .foregroundColor(.hemoryYellow)
+                            Text("PRO")
+                                .font(.system(size: 10, weight: .bold))
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(LinearGradient.hemoryPrimaryGradient)
+                        .cornerRadius(HemoryRadius.sm)
+                    }
+                    
+                    Text("alex@example.com")
+                        .font(HemoryFont.caption())
+                        .foregroundColor(.hemoryGray500)
+                }
+                
+                Spacer()
+                
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 14))
+                    .foregroundColor(.hemoryGray600)
+            }
+        }
+    }
+    
+    // MARK: - Device Section
+    private var deviceSection: some View {
+        VStack(alignment: .leading, spacing: HemorySpacing.sm) {
+            Text("设备")
+                .font(HemoryFont.small())
+                .foregroundColor(.hemoryGray500)
+                .padding(.horizontal, 4)
+            
+            CardView(padding: 0) {
+                VStack(spacing: 0) {
+                    SettingsRow(
+                        icon: "mic.fill",
+                        iconColor: .hemoryBlue,
+                        title: "蓝牙录音卡",
+                        subtitle: "已连接 · 电量 85%"
+                    )
+                    
+                    Divider().background(Color.hemoryGray800).padding(.horizontal, HemorySpacing.md)
+                    
+                    SettingsRow(
+                        icon: "applewatch",
+                        iconColor: .hemoryPurple,
+                        title: "Apple Watch",
+                        subtitle: "已配对"
+                    )
+                    
+                    Divider().background(Color.hemoryGray800).padding(.horizontal, HemorySpacing.md)
+                    
+                    SettingsRow(
+                        icon: "iphone",
+                        iconColor: .hemoryGreen,
+                        title: "iPhone",
+                        subtitle: "本机录音"
+                    )
+                }
+            }
+        }
+    }
+    
+    // MARK: - Data Section (P0 重点)
+    private var dataSection: some View {
+        VStack(alignment: .leading, spacing: HemorySpacing.sm) {
+            Text("数据")
+                .font(HemoryFont.small())
+                .foregroundColor(.hemoryGray500)
+                .padding(.horizontal, 4)
+            
+            CardView(padding: 0) {
+                VStack(spacing: 0) {
+                    // iCloud 同步
+                    SettingsRow(
+                        icon: "icloud.fill",
+                        iconColor: .hemoryBlue,
+                        title: "iCloud 同步",
+                        subtitle: nil,
+                        trailing: {
+                            AnyView(
+                                HStack(spacing: 8) {
+                                    Image(systemName: syncStatus.icon)
+                                        .foregroundColor(syncStatus.color)
+                                    Text(syncStatus.text)
+                                        .font(HemoryFont.small())
+                                        .foregroundColor(syncStatus.color)
+                                    if conflictCount > 0 {
+                                        Text("\(conflictCount)")
+                                            .font(HemoryFont.small())
+                                            .foregroundColor(.hemoryYellow)
+                                            .padding(.horizontal, 8)
+                                            .padding(.vertical, 2)
+                                            .background(Color.hemoryYellow.opacity(0.2))
+                                            .cornerRadius(HemoryRadius.full)
+                                    }
+                                }
+                            )
+                        }
+                    )
+                    
+                    Divider().background(Color.hemoryGray800).padding(.horizontal, HemorySpacing.md)
+                    
+                    // 备份与恢复
+                    SettingsRow(
+                        icon: "externaldrive.fill",
+                        iconColor: .hemoryGreen,
+                        title: "备份与恢复",
+                        subtitle: "上次备份: 3天前"
+                    )
+                }
+            }
+        }
+    }
+    
+    // MARK: - Calendar Section
+    private var calendarSection: some View {
+        VStack(alignment: .leading, spacing: HemorySpacing.sm) {
+            Text("日历")
+                .font(HemoryFont.small())
+                .foregroundColor(.hemoryGray500)
+                .padding(.horizontal, 4)
+            
+            CardView(padding: 0) {
+                SettingsRow(
+                    icon: "calendar",
+                    iconColor: .orange,
+                    title: "日历源管理",
+                    subtitle: "3个日历已连接"
+                )
+            }
+        }
+    }
+    
+    // MARK: - Other Section
+    private var otherSection: some View {
+        VStack(alignment: .leading, spacing: HemorySpacing.sm) {
+            Text("其他")
+                .font(HemoryFont.small())
+                .foregroundColor(.hemoryGray500)
+                .padding(.horizontal, 4)
+            
+            CardView(padding: 0) {
+                VStack(spacing: 0) {
+                    SettingsRow(
+                        icon: "bell.fill",
+                        iconColor: .pink,
+                        title: "通知设置",
+                        subtitle: nil
+                    )
+                    
+                    Divider().background(Color.hemoryGray800).padding(.horizontal, HemorySpacing.md)
+                    
+                    SettingsRow(
+                        icon: "questionmark.circle.fill",
+                        iconColor: .cyan,
+                        title: "帮助与反馈",
+                        subtitle: nil
+                    )
+                    
+                    Divider().background(Color.hemoryGray800).padding(.horizontal, HemorySpacing.md)
+                    
+                    SettingsRow(
+                        icon: "info.circle.fill",
+                        iconColor: .hemoryGray500,
+                        title: "关于",
+                        subtitle: "v2.0.4"
+                    )
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Settings Row
+struct SettingsRow<Trailing: View>: View {
+    let icon: String
+    let iconColor: Color
+    let title: String
+    var subtitle: String?
+    var trailing: (() -> Trailing)?
+    
+    init(icon: String, iconColor: Color, title: String, subtitle: String? = nil, trailing: (() -> Trailing)? = nil) {
+        self.icon = icon
+        self.iconColor = iconColor
+        self.title = title
+        self.subtitle = subtitle
+        self.trailing = trailing
+    }
+    
+    var body: some View {
+        HStack(spacing: 12) {
+            ZStack {
+                Circle()
+                    .fill(iconColor.opacity(0.2))
+                    .frame(width: 40, height: 40)
+                Image(systemName: icon)
+                    .font(.system(size: 18))
+                    .foregroundColor(iconColor)
+            }
+            
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(HemoryFont.body())
+                    .foregroundColor(.white)
+                if let subtitle = subtitle {
+                    Text(subtitle)
+                        .font(HemoryFont.small())
+                        .foregroundColor(.hemoryGray500)
+                }
+            }
+            
+            Spacer()
+            
+            if let trailing = trailing {
+                trailing()
+            } else {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 14))
+                    .foregroundColor(.hemoryGray600)
+            }
+        }
+        .padding(HemorySpacing.md)
+        .contentShape(Rectangle())
+    }
+}
+
+// Extension for SettingsRow without trailing
+extension SettingsRow where Trailing == EmptyView {
+    init(icon: String, iconColor: Color, title: String, subtitle: String? = nil) {
+        self.icon = icon
+        self.iconColor = iconColor
+        self.title = title
+        self.subtitle = subtitle
+        self.trailing = nil
+    }
+}
+
+#Preview {
+    SettingsView(isPresented: .constant(true))
+}
