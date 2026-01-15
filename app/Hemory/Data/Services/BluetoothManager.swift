@@ -35,20 +35,23 @@ struct RemoteAudioFile: Identifiable {
     var isDownloaded: Bool = false
 }
 
-// MARK: - 蓝牙服务 UUID
+// MARK: - 蓝牙服务 UUID (基于 hearme 录音卡协议)
 
 private enum ServiceUUID {
-    static let audioService = CBUUID(string: "0000180A-0000-1000-8000-00805F9B34FB")
-    static let fileTransfer = CBUUID(string: "0000180B-0000-1000-8000-00805F9B34FB")
+    // Nordic UART Service (NUS) - 录音卡使用的主服务
+    static let nordicUART = CBUUID(string: "6E400001-B5A3-F393-E0A9-E50E24DCCA9E")
 }
 
 private enum CharacteristicUUID {
-    static let fileList = CBUUID(string: "00002A29-0000-1000-8000-00805F9B34FB")
-    static let fileData = CBUUID(string: "00002A2A-0000-1000-8000-00805F9B34FB")
-    static let fileControl = CBUUID(string: "00002A2B-0000-1000-8000-00805F9B34FB")
-    static let deviceInfo = CBUUID(string: "00002A2C-0000-1000-8000-00805F9B34FB")
-    static let batteryLevel = CBUUID(string: "00002A19-0000-1000-8000-00805F9B34FB")
+    // Nordic UART Characteristics
+    static let command = CBUUID(string: "6E400003-B5A3-F393-E0A9-E50E24DCCA9E")   // TX - 发送命令
+    static let response = CBUUID(string: "6E400002-B5A3-F393-E0A9-E50E24DCCA9E")  // RX - 接收响应
+    static let audio = CBUUID(string: "6E400004-B5A3-F393-E0A9-E50E24DCCA9E")     // 音频数据
+    static let file = CBUUID(string: "6E400006-B5A3-F393-E0A9-E50E24DCCA9E")      // 文件传输
 }
+
+// 录音卡设备名称前缀 (与 hearme Flutter SDK 一致)
+private let validDevicePrefixes = ["AI Note", "GJ_AI_MIC", "AI_MIC_RL301", "AI_MIC_RL300", "ARP300", "ARP301"]
 
 // MARK: - BluetoothManager
 
@@ -70,9 +73,13 @@ class BluetoothManager: NSObject, ObservableObject {
     // CoreBluetooth
     private var centralManager: CBCentralManager!
     private var connectedPeripheral: CBPeripheral?
-    private var fileListCharacteristic: CBCharacteristic?
-    private var fileDataCharacteristic: CBCharacteristic?
-    private var fileControlCharacteristic: CBCharacteristic?
+    private var commandCharacteristic: CBCharacteristic?
+    private var responseCharacteristic: CBCharacteristic?
+    private var audioCharacteristic: CBCharacteristic?
+    private var fileCharacteristic: CBCharacteristic?
+    
+    // 扫描状态
+    private var pendingScanRequest = false
     
     // 下载状态
     private var downloadContinuation: CheckedContinuation<URL, Error>?
@@ -89,24 +96,37 @@ class BluetoothManager: NSObject, ObservableObject {
     // MARK: - Public API
     
     func startScanning() {
+        logger.info("📱 Bluetooth state: \(self.centralManager.state.rawValue)")
+        
         guard centralManager.state == .poweredOn else {
-            currentError = .bluetoothNotAvailable
+            if centralManager.state == .unknown {
+                logger.info("⏳ Bluetooth initializing, will start scan when ready...")
+                pendingScanRequest = true
+            } else {
+                logger.warning("⚠️ Bluetooth not available")
+                currentError = .bluetoothNotAvailable
+            }
             return
         }
         
-        logger.info("Starting Bluetooth scan")
+        pendingScanRequest = false
         isScanning = true
         discoveredDevices.removeAll()
         
+        // 扫描所有设备，在 didDiscover 回调中按名称过滤
+        // 这与 hearme Flutter SDK 的行为一致
         centralManager.scanForPeripherals(
-            withServices: [ServiceUUID.audioService],
+            withServices: nil,  // 扫描所有设备
             options: [CBCentralManagerScanOptionAllowDuplicatesKey: false]
         )
+        logger.info("🔍 Started scanning for recording devices...")
         
-        // 5秒后自动停止扫描
+        // 10秒后自动停止扫描
         Task {
-            try? await Task.sleep(for: .seconds(5))
-            stopScanning()
+            try? await Task.sleep(for: .seconds(10))
+            if isScanning {
+                stopScanning()
+            }
         }
     }
     
@@ -245,17 +265,24 @@ extension BluetoothManager: CBCentralManagerDelegate {
             case .poweredOn:
                 isBluetoothEnabled = true
                 currentError = nil
+                logger.info("✅ Bluetooth is ready")
+                // 如果之前有待处理的扫描请求，现在开始扫描
+                if pendingScanRequest {
+                    logger.info("🔄 Starting pending scan request...")
+                    startScanning()
+                }
             case .poweredOff:
                 isBluetoothEnabled = false
                 currentError = .bluetoothNotAvailable
+                logger.warning("❌ Bluetooth is powered off")
             case .unauthorized:
                 isBluetoothEnabled = false
                 currentError = .bluetoothNotAvailable
-                logger.error("Bluetooth unauthorized - user denied permission")
+                logger.error("⚠️ Bluetooth unauthorized - Check Settings > Privacy > Bluetooth")
             case .unsupported:
                 isBluetoothEnabled = false
                 currentError = .bluetoothNotAvailable
-                logger.error("Bluetooth not supported on this device")
+                logger.error("⚠️ Bluetooth not supported on this device")
             default:
                 isBluetoothEnabled = false
             }
@@ -265,24 +292,73 @@ extension BluetoothManager: CBCentralManagerDelegate {
     nonisolated func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral,
                                     advertisementData: [String: Any], rssi RSSI: NSNumber) {
         Task { @MainActor in
-            let name = peripheral.name ?? advertisementData[CBAdvertisementDataLocalNameKey] as? String ?? "Unknown"
-            let device = BluetoothDevice(id: peripheral.identifier, name: name, rssi: RSSI.intValue)
+            // 获取设备名称
+            guard let deviceName = peripheral.name ?? advertisementData[CBAdvertisementDataLocalNameKey] as? String,
+                  !deviceName.isEmpty else {
+                return
+            }
+            
+            // 按名称前缀过滤设备 (与 hearme Flutter SDK 一致)
+            guard validDevicePrefixes.contains(where: { deviceName.hasPrefix($0) }) else {
+                return
+            }
+            
+            // 检查 Manufacturer Data (可选)
+            if let manufacturerData = advertisementData[CBAdvertisementDataManufacturerDataKey] as? Data {
+                if !checkManufacturerData(manufacturerData, deviceName: deviceName) {
+                    logger.debug("Device \(deviceName) failed Manufacturer Data validation")
+                    // 暂时允许通过，与 hearme 行为一致
+                }
+            }
+            
+            let device = BluetoothDevice(id: peripheral.identifier, name: deviceName, rssi: RSSI.intValue)
             
             peripheralMap[peripheral.identifier] = peripheral
             
             if !discoveredDevices.contains(where: { $0.id == device.id }) {
                 discoveredDevices.append(device)
-                logger.info("Discovered device: \(name)")
+                logger.info("✅ Discovered recording device: \(deviceName), RSSI: \(RSSI)")
             }
+        }
+    }
+    
+    /// 检查 Manufacturer Data (基于 hearme Flutter 实现)
+    private func checkManufacturerData(_ data: Data, deviceName: String) -> Bool {
+        guard data.count >= 24 else {
+            logger.debug("Manufacturer Data length insufficient: \(data.count) bytes")
+            return true // 暂时允许
+        }
+        
+        // 提取 clientID (前 8 字节)
+        let clientIdBytes = data.prefix(8)
+        guard let clientId = String(data: clientIdBytes, encoding: .utf8) else {
+            logger.debug("Failed to decode clientID")
+            return true // 暂时允许
+        }
+        
+        // 检查 clientID 是否匹配
+        if clientId == "dNCPdSgm" {
+            // 提取 SN code (接下来的 16 字节)
+            if data.count >= 24 {
+                let snBytes = data.subdata(in: 8..<24)
+                if let snCode = String(data: snBytes, encoding: .utf8) {
+                    logger.debug("Device SN code: \(snCode)")
+                }
+            }
+            return true
+        } else {
+            logger.debug("clientID mismatch: \(clientId)")
+            return true // 暂时允许，可以改为 false 进行严格过滤
         }
     }
     
     nonisolated func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
         Task { @MainActor in
-            logger.info("Connected to: \(peripheral.name ?? "Unknown")")
+            logger.info("✅ Connected to: \(peripheral.name ?? "Unknown")")
             connectedPeripheral = peripheral
             peripheral.delegate = self
-            peripheral.discoverServices([ServiceUUID.audioService, ServiceUUID.fileTransfer])
+            // 发现 Nordic UART 服务
+            peripheral.discoverServices([ServiceUUID.nordicUART])
             
             if let device = discoveredDevices.first(where: { $0.id == peripheral.identifier }) {
                 var connected = device
@@ -331,18 +407,28 @@ extension BluetoothManager: CBPeripheralDelegate {
     
     nonisolated func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
         Task { @MainActor in
-            guard error == nil else { return }
+            guard error == nil else { 
+                logger.error("Characteristic discovery error: \(error!.localizedDescription)")
+                return 
+            }
             
             for characteristic in service.characteristics ?? [] {
                 switch characteristic.uuid {
-                case CharacteristicUUID.fileList:
-                    fileListCharacteristic = characteristic
+                case CharacteristicUUID.command:
+                    commandCharacteristic = characteristic
+                    logger.info("Found command characteristic")
+                case CharacteristicUUID.response:
+                    responseCharacteristic = characteristic
                     peripheral.setNotifyValue(true, for: characteristic)
-                case CharacteristicUUID.fileData:
-                    fileDataCharacteristic = characteristic
+                    logger.info("Found response characteristic")
+                case CharacteristicUUID.audio:
+                    audioCharacteristic = characteristic
                     peripheral.setNotifyValue(true, for: characteristic)
-                case CharacteristicUUID.fileControl:
-                    fileControlCharacteristic = characteristic
+                    logger.info("Found audio characteristic")
+                case CharacteristicUUID.file:
+                    fileCharacteristic = characteristic
+                    peripheral.setNotifyValue(true, for: characteristic)
+                    logger.info("Found file characteristic")
                 default:
                     break
                 }
