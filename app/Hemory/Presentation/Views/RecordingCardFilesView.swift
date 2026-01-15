@@ -283,6 +283,14 @@ struct RecordingCardFilesView: View {
                         .padding(.vertical, 4)
                         .background(Color.hemoryGreen.opacity(0.15))
                         .clipShape(Capsule())
+                } else {
+                    Text("未同步")
+                        .font(HemoryFont.small())
+                        .foregroundColor(.hemoryYellow)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(Color.hemoryYellow.opacity(0.15))
+                        .clipShape(Capsule())
                 }
             }
             .padding(HemorySpacing.sm)
