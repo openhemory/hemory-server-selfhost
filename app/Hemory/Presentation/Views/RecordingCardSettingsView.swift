@@ -352,7 +352,7 @@ struct RecordingCardSettingsView: View {
                     .foregroundColor(.white)
             }
             .padding(40)
-            .background(Color.hemoryGray900.opacity(0.9))
+            .background(Color.hemoryGray800.opacity(0.95))
             .cornerRadius(HemoryRadius.lg)
         }
     }
