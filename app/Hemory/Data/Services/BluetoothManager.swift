@@ -26,13 +26,35 @@ struct BluetoothDevice: Identifiable, Equatable {
     }
 }
 
-struct RemoteAudioFile: Identifiable {
+struct RemoteAudioFile: Identifiable, Equatable {
     let id: String
     let filename: String
     let size: Int
     let duration: Int
     let createdAt: Date
     var isDownloaded: Bool = false
+    
+    static func == (lhs: RemoteAudioFile, rhs: RemoteAudioFile) -> Bool {
+        lhs.id == rhs.id && lhs.filename == rhs.filename && lhs.isDownloaded == rhs.isDownloaded
+    }
+}
+
+/// 合并的文件状态（本地+远程）
+enum FileStatus {
+    case synced        // 已同步：app和录音卡都有
+    case notSynced     // 未同步：只在录音卡上
+    case deletedOnCard // 卡中已删除：只在app中
+}
+
+struct MergedAudioFile: Identifiable {
+    let id: String
+    let filename: String
+    let size: Int
+    let duration: Int
+    let createdAt: Date
+    let status: FileStatus
+    let localPath: URL?
+    let remoteFile: RemoteAudioFile?
 }
 
 // MARK: - 蓝牙服务 UUID (基于 hearme 录音卡协议)
@@ -261,7 +283,80 @@ class BluetoothManager: NSObject, ObservableObject {
         return remoteFiles
     }
     
-    /// 下载文件 (0x04 命令，参考 hearme SyncRepositoryImpl 实现)
+    /// 获取合并的文件列表（本地+远程）
+    func getMergedFileList() -> [MergedAudioFile] {
+        var mergedFiles: [MergedAudioFile] = []
+        let localFiles = getLocalFiles()
+        let remoteFileNames = Set(remoteFiles.map { $0.filename })
+        let localFileNames = Set(localFiles.keys)
+        
+        // 1. 处理远程文件
+        for remoteFile in remoteFiles {
+            let isLocal = localFiles[remoteFile.filename] != nil
+            let status: FileStatus = isLocal ? .synced : .notSynced
+            
+            mergedFiles.append(MergedAudioFile(
+                id: remoteFile.id,
+                filename: remoteFile.filename,
+                size: remoteFile.size,
+                duration: remoteFile.duration,
+                createdAt: remoteFile.createdAt,
+                status: status,
+                localPath: localFiles[remoteFile.filename],
+                remoteFile: remoteFile
+            ))
+        }
+        
+        // 2. 处理只在本地存在的文件（卡中已删除）
+        for (filename, localPath) in localFiles {
+            if !remoteFileNames.contains(filename) {
+                // 从文件名解析信息
+                let createdAt = parseFileNameToDate(filename) ?? Date()
+                let fileSize = (try? FileManager.default.attributesOfItem(atPath: localPath.path)[.size] as? Int) ?? 0
+                let duration = fileSize / 4096 // 估算时长
+                
+                mergedFiles.append(MergedAudioFile(
+                    id: "local_\(filename)",
+                    filename: filename,
+                    size: fileSize,
+                    duration: duration,
+                    createdAt: createdAt,
+                    status: .deletedOnCard,
+                    localPath: localPath,
+                    remoteFile: nil
+                ))
+            }
+        }
+        
+        // 按创建时间排序（最新的在前）
+        return mergedFiles.sorted { $0.createdAt > $1.createdAt }
+    }
+    
+    /// 获取本地已同步的文件
+    private func getLocalFiles() -> [String: URL] {
+        var localFiles: [String: URL] = [:]
+        
+        guard let deviceId = connectedDevice?.id.uuidString else { return localFiles }
+        let shortDeviceId = String(deviceId.prefix(8))
+        
+        let documentsDir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
+        let deviceDir = documentsDir.appendingPathComponent("record/\(shortDeviceId)", isDirectory: true)
+        
+        guard FileManager.default.fileExists(atPath: deviceDir.path) else { return localFiles }
+        
+        do {
+            let files = try FileManager.default.contentsOfDirectory(at: deviceDir, includingPropertiesForKeys: nil)
+            for file in files where file.pathExtension == "asr" {
+                localFiles[file.lastPathComponent] = file
+            }
+        } catch {
+            logManager.error("Failed to list local files: \(error)")
+        }
+        
+        return localFiles
+    }
+    
+    /// 下载文件 (0x04 命令，严格参考 hearme BluetoothManager.downloadFile 实现)
     func downloadFile(_ file: RemoteAudioFile, progressHandler: @escaping (Double, String) -> Void) async throws -> URL {
         guard let commandChar = commandCharacteristic,
               let peripheral = connectedPeripheral else {
@@ -272,68 +367,57 @@ class BluetoothManager: NSObject, ObservableObject {
         
         // 重置下载状态
         downloadBuffer = Data()
-        expectedFileSize = file.size
         currentDownloadFilename = file.filename
-        downloadProgress = 0
         shouldCancelDownload = false
         
-        // 构建下载命令: [0x04, nameLength, ...filename]
-        let fileNameData = file.filename.data(using: .utf8) ?? Data()
-        let nameLength = UInt8(min(fileNameData.count, 255))
-        var command = Data([0x04, nameLength])
-        command.append(fileNameData)
-        
-        logManager.info("📤 Download command: \(command.map { String(format: "%02x", $0) }.joined(separator: " "))")
-        
-        // 第一步：发送命令并等待 0x04 0x01 确认
-        let startResponse = try await sendCommandAndWaitResponse(command)
-        
-        guard startResponse.count >= 2, startResponse[0] == 0x04, startResponse[1] == 0x01 else {
-            logManager.error("❌ Failed to start download, response: \(startResponse.map { String(format: "%02x", $0) }.joined(separator: " "))")
-            throw BluetoothError.fileNotFound
-        }
-        
-        logManager.info("✅ Download started, response: 0x04 0x01")
-        
-        // 第二步：订阅文件数据直到收到完成标记
         return try await withCheckedThrowingContinuation { continuation in
             self.downloadContinuation = continuation
             var isCompleted = false
             let startTime = Date()
-            var timeoutTask: Task<Void, Never>?
+            var lastDataReceivedTime = Date()
+            var timeoutWorkItem: DispatchWorkItem?
             
+            // 超时调度函数
             func scheduleTimeout() {
-                timeoutTask?.cancel()
-                timeoutTask = Task { @MainActor in
-                    try? await Task.sleep(for: .seconds(300))
-                    if !isCompleted {
-                        self.logManager.error("Download timeout")
+                timeoutWorkItem?.cancel()
+                let workItem = DispatchWorkItem {
+                    guard !isCompleted else { return }
+                    Task { @MainActor [weak self] in
+                        guard let self = self else { return }
+                        self.logManager.error("⏱️ Download timeout after 300s of inactivity")
                         self.fileDataHandler = nil
                         self.downloadContinuation?.resume(throwing: BluetoothError.connectionTimeout)
                         self.downloadContinuation = nil
                     }
                 }
+                timeoutWorkItem = workItem
+                DispatchQueue.main.asyncAfter(deadline: .now() + 300, execute: workItem)
             }
             
+            // 设置文件数据接收回调
             self.fileDataHandler = { [weak self] data in
                 guard let self = self, !isCompleted else { return }
                 
+                // 检查是否取消
                 if self.shouldCancelDownload {
+                    self.logManager.info("🛑 Transfer cancelled by user")
                     isCompleted = true
-                    timeoutTask?.cancel()
+                    timeoutWorkItem?.cancel()
                     self.fileDataHandler = nil
                     self.downloadContinuation?.resume(throwing: BluetoothError.transferInterrupted)
                     self.downloadContinuation = nil
                     return
                 }
                 
+                // 更新最后接收时间并重置超时
+                lastDataReceivedTime = Date()
                 scheduleTimeout()
                 
                 // 检查完成标记 (0x04 0x02)
                 if data.count >= 2 && data[0] == 0x04 && data[1] == 0x02 {
-                    self.logManager.info("✅ Download complete: \(self.downloadBuffer.count) bytes")
+                    self.logManager.info("✅ File download completed: \(self.downloadBuffer.count) bytes")
                     isCompleted = true
-                    timeoutTask?.cancel()
+                    timeoutWorkItem?.cancel()
                     self.fileDataHandler = nil
                     
                     do {
@@ -346,42 +430,28 @@ class BluetoothManager: NSObject, ObservableObject {
                     return
                 }
                 
-                // 累积数据
+                // 累积文件数据
                 self.downloadBuffer.append(data)
                 
+                // 计算进度和速度
                 let elapsed = Date().timeIntervalSince(startTime)
                 let speed = elapsed > 0 ? Double(self.downloadBuffer.count) / elapsed / 1024.0 : 0.0
                 progressHandler(Double(self.downloadBuffer.count), String(format: "%.1f KB/s", speed))
             }
             
+            // 构建并发送下载命令: [0x04, nameLength, ...filename]
+            let fileNameData = file.filename.data(using: .utf8) ?? Data()
+            let nameLength = UInt8(min(fileNameData.count, 255))
+            var command = Data([0x04, nameLength])
+            command.append(fileNameData)
+            
+            peripheral.writeValue(command, for: commandChar, type: .withResponse)
+            self.logManager.info("📤 Sent download request for: \(file.filename)")
+            
+            // 启动初始超时
             scheduleTimeout()
         }
     }
-    
-    /// 发送命令并等待响应
-    private func sendCommandAndWaitResponse(_ command: Data) async throws -> Data {
-        guard let commandChar = commandCharacteristic,
-              let peripheral = connectedPeripheral else {
-            throw BluetoothError.notConnected
-        }
-        
-        return try await withCheckedThrowingContinuation { continuation in
-            self.commandResponseContinuation = continuation
-            peripheral.writeValue(command, for: commandChar, type: .withResponse)
-            
-            // 15秒超时
-            Task { @MainActor in
-                try? await Task.sleep(for: .seconds(15))
-                if self.commandResponseContinuation != nil {
-                    self.commandResponseContinuation?.resume(throwing: BluetoothError.connectionTimeout)
-                    self.commandResponseContinuation = nil
-                }
-            }
-        }
-    }
-    
-    // 命令响应 continuation
-    private var commandResponseContinuation: CheckedContinuation<Data, Error>?
     
     // 文件数据接收回调
     private var fileDataHandler: ((Data) -> Void)?
@@ -774,15 +844,15 @@ extension BluetoothManager: CBPeripheralDelegate {
             // 0x04 0x02 = 传输完成
             if data.count >= 2 {
                 let status = data[1]
-                if status == 0x02 {
+                logManager.debug("📦 Download response: 0x04 0x\(String(format: "%02x", status))")
+                if status == 0x00 {
+                    logManager.error("❌ File not found or download failed")
+                    fileDataHandler?(data) // 通知失败
+                } else if status == 0x01 {
+                    logManager.info("📦 File transfer started")
+                } else if status == 0x02 {
                     logManager.info("📦 File transfer completion marker received")
-                    // 转发到 fileDataHandler 处理完成
                     fileDataHandler?(data)
-                }
-                // 响应 commandResponseContinuation
-                if let continuation = commandResponseContinuation {
-                    continuation.resume(returning: data)
-                    commandResponseContinuation = nil
                 }
             }
         case 0xE1: // 电量响应
@@ -984,6 +1054,7 @@ extension BluetoothManager: CBPeripheralDelegate {
     }
     
     private func handleFileData(_ data: Data) {
+        logManager.debug("📦 handleFileData: \(data.count) bytes - \(data.prefix(10).map { String(format: "%02x", $0) }.joined(separator: " "))")
         // 使用新的文件数据处理回调
         if let handler = fileDataHandler {
             handler(data)

@@ -16,13 +16,10 @@ struct RecordingCardFilesView: View {
     @State private var showSettings = false
     @State private var isRefreshing = false
     @State private var selectedFiles: Set<String> = []
+    @State private var mergedFiles: [MergedAudioFile] = []
     
     private var connectedDevice: BluetoothDevice? {
         bluetoothManager.connectedDevice
-    }
-    
-    private var files: [RemoteAudioFile] {
-        bluetoothManager.remoteFiles
     }
     
     var body: some View {
@@ -38,7 +35,7 @@ struct RecordingCardFilesView: View {
                 
                 if connectedDevice == nil {
                     notConnectedView
-                } else if files.isEmpty && !isRefreshing {
+                } else if mergedFiles.isEmpty && !isRefreshing {
                     emptyFilesView
                 } else {
                     fileListView
@@ -59,6 +56,9 @@ struct RecordingCardFilesView: View {
             if connectedDevice != nil {
                 refreshFileList()
             }
+        }
+        .onChange(of: bluetoothManager.remoteFiles) { _ in
+            updateMergedFiles()
         }
     }
     
@@ -158,7 +158,7 @@ struct RecordingCardFilesView: View {
                 Image(systemName: "doc.fill")
                     .font(.system(size: 12))
                     .foregroundColor(.hemoryGray500)
-                Text("\(files.count) 个文件")
+                Text("\(mergedFiles.count) 个文件")
                     .font(HemoryFont.small())
                     .foregroundColor(.hemoryGray300)
             }
@@ -192,7 +192,7 @@ struct RecordingCardFilesView: View {
             
             ScrollView(showsIndicators: false) {
                 LazyVStack(spacing: HemorySpacing.xs) {
-                    ForEach(files) { file in
+                    ForEach(mergedFiles) { file in
                         fileRow(file)
                     }
                 }
@@ -202,45 +202,53 @@ struct RecordingCardFilesView: View {
             }
             
             // 底部同步按钮
-            if !files.isEmpty {
+            if !mergedFiles.isEmpty {
                 syncAllButton
             }
         }
     }
     
     // MARK: - File Row
-    private func fileRow(_ file: RemoteAudioFile) -> some View {
+    private func fileRow(_ file: MergedAudioFile) -> some View {
         let isSelected = selectedFiles.contains(file.id)
+        let canSelect = file.status == .notSynced // 只有未同步的文件可以选择
         
         return Button {
-            toggleSelection(file)
+            if canSelect {
+                toggleSelection(file)
+            }
         } label: {
             HStack(spacing: HemorySpacing.sm) {
-                // 选择指示器
-                ZStack {
-                    Circle()
-                        .stroke(isSelected ? Color.hemoryBlue : Color.hemoryGray600, lineWidth: 1.5)
-                        .frame(width: 22, height: 22)
-                    
-                    if isSelected {
+                // 选择指示器（只有未同步的文件显示）
+                if canSelect {
+                    ZStack {
                         Circle()
-                            .fill(Color.hemoryBlue)
+                            .stroke(isSelected ? Color.hemoryBlue : Color.hemoryGray600, lineWidth: 1.5)
                             .frame(width: 22, height: 22)
-                        Image(systemName: "checkmark")
-                            .font(.system(size: 11, weight: .bold))
-                            .foregroundColor(.white)
+                        
+                        if isSelected {
+                            Circle()
+                                .fill(Color.hemoryBlue)
+                                .frame(width: 22, height: 22)
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundColor(.white)
+                        }
                     }
+                } else {
+                    // 占位符保持对齐
+                    Color.clear.frame(width: 22, height: 22)
                 }
                 
                 // 文件图标
                 ZStack {
                     RoundedRectangle(cornerRadius: HemoryRadius.sm)
-                        .fill(file.isDownloaded ? Color.hemoryGreen.opacity(0.15) : Color.hemoryBlue.opacity(0.15))
+                        .fill(statusIconBackground(file.status))
                         .frame(width: 44, height: 44)
                     
-                    Image(systemName: file.isDownloaded ? "checkmark.circle.fill" : "waveform")
+                    Image(systemName: statusIcon(file.status))
                         .font(.system(size: 18))
-                        .foregroundColor(file.isDownloaded ? .hemoryGreen : .hemoryBlue)
+                        .foregroundColor(statusIconColor(file.status))
                 }
                 
                 // 文件信息
@@ -274,23 +282,7 @@ struct RecordingCardFilesView: View {
                 Spacer()
                 
                 // 状态标签
-                if file.isDownloaded {
-                    Text("已同步")
-                        .font(HemoryFont.small())
-                        .foregroundColor(.hemoryGreen)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(Color.hemoryGreen.opacity(0.15))
-                        .clipShape(Capsule())
-                } else {
-                    Text("未同步")
-                        .font(HemoryFont.small())
-                        .foregroundColor(.hemoryYellow)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(Color.hemoryYellow.opacity(0.15))
-                        .clipShape(Capsule())
-                }
+                statusLabel(file.status)
             }
             .padding(HemorySpacing.sm)
             .background(
@@ -303,6 +295,62 @@ struct RecordingCardFilesView: View {
             )
         }
         .buttonStyle(PlainButtonStyle())
+        .disabled(!canSelect)
+    }
+    
+    // MARK: - Status Helpers
+    @ViewBuilder
+    private func statusLabel(_ status: FileStatus) -> some View {
+        switch status {
+        case .synced:
+            Text("已同步")
+                .font(HemoryFont.small())
+                .foregroundColor(.hemoryGreen)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(Color.hemoryGreen.opacity(0.15))
+                .clipShape(Capsule())
+        case .notSynced:
+            Text("未同步")
+                .font(HemoryFont.small())
+                .foregroundColor(.hemoryYellow)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(Color.hemoryYellow.opacity(0.15))
+                .clipShape(Capsule())
+        case .deletedOnCard:
+            Text("卡中已删除")
+                .font(HemoryFont.small())
+                .foregroundColor(.hemoryGray400)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(Color.hemoryGray600.opacity(0.3))
+                .clipShape(Capsule())
+        }
+    }
+    
+    private func statusIcon(_ status: FileStatus) -> String {
+        switch status {
+        case .synced: return "checkmark.circle.fill"
+        case .notSynced: return "waveform"
+        case .deletedOnCard: return "trash.fill"
+        }
+    }
+    
+    private func statusIconColor(_ status: FileStatus) -> Color {
+        switch status {
+        case .synced: return .hemoryGreen
+        case .notSynced: return .hemoryBlue
+        case .deletedOnCard: return .hemoryGray500
+        }
+    }
+    
+    private func statusIconBackground(_ status: FileStatus) -> Color {
+        switch status {
+        case .synced: return Color.hemoryGreen.opacity(0.15)
+        case .notSynced: return Color.hemoryBlue.opacity(0.15)
+        case .deletedOnCard: return Color.hemoryGray600.opacity(0.2)
+        }
     }
     
     // MARK: - Selection Action Bar
@@ -349,7 +397,7 @@ struct RecordingCardFilesView: View {
             Divider().background(Color.hemoryGray800)
             
             HStack(spacing: HemorySpacing.md) {
-                let unsyncedCount = files.filter { !$0.isDownloaded }.count
+                let unsyncedCount = mergedFiles.filter { $0.status == .notSynced }.count
                 
                 VStack(alignment: .leading, spacing: 2) {
                     Text("未同步文件")
@@ -583,11 +631,16 @@ struct RecordingCardFilesView: View {
             await TaskQueueService.shared.enqueue(task)
             // 等待一段时间后刷新状态
             try? await Task.sleep(for: .seconds(3))
+            updateMergedFiles()
             isRefreshing = false
         }
     }
     
-    private func toggleSelection(_ file: RemoteAudioFile) {
+    private func updateMergedFiles() {
+        mergedFiles = bluetoothManager.getMergedFileList()
+    }
+    
+    private func toggleSelection(_ file: MergedAudioFile) {
         if selectedFiles.contains(file.id) {
             selectedFiles.remove(file.id)
         } else {
@@ -596,33 +649,47 @@ struct RecordingCardFilesView: View {
     }
     
     private func syncSelectedFiles() {
-        let filesToSync = files.filter { selectedFiles.contains($0.id) && !$0.isDownloaded }
+        let filesToSync = mergedFiles.filter { selectedFiles.contains($0.id) && $0.status == .notSynced }
         guard !filesToSync.isEmpty else { return }
+        
+        // 获取对应的 RemoteAudioFile
+        let remoteFiles = filesToSync.compactMap { $0.remoteFile }
+        guard !remoteFiles.isEmpty else { return }
         
         // 使用任务队列同步文件，优先级为 normal (1)
         let task = RecordingCardSyncTask(
-            fileIds: filesToSync.map { $0.id },
-            fileNames: filesToSync.map { $0.filename },
+            fileIds: remoteFiles.map { $0.id },
+            fileNames: remoteFiles.map { $0.filename },
             priority: .normal
         )
         Task {
             await TaskQueueService.shared.enqueue(task)
+            // 同步完成后刷新列表
+            try? await Task.sleep(for: .seconds(1))
+            updateMergedFiles()
         }
         selectedFiles.removeAll()
     }
     
     private func syncAllFiles() {
-        let filesToSync = files.filter { !$0.isDownloaded }
+        let filesToSync = mergedFiles.filter { $0.status == .notSynced }
         guard !filesToSync.isEmpty else { return }
+        
+        // 获取对应的 RemoteAudioFile
+        let remoteFiles = filesToSync.compactMap { $0.remoteFile }
+        guard !remoteFiles.isEmpty else { return }
         
         // 使用任务队列同步所有文件，优先级为 normal (1)
         let task = RecordingCardSyncTask(
-            fileIds: filesToSync.map { $0.id },
-            fileNames: filesToSync.map { $0.filename },
+            fileIds: remoteFiles.map { $0.id },
+            fileNames: remoteFiles.map { $0.filename },
             priority: .normal
         )
         Task {
             await TaskQueueService.shared.enqueue(task)
+            // 同步完成后刷新列表
+            try? await Task.sleep(for: .seconds(1))
+            updateMergedFiles()
         }
     }
     

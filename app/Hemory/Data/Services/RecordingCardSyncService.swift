@@ -148,11 +148,12 @@ class RecordingCardSyncService: ObservableObject {
         // 同步前先刷新文件列表，确保文件存在
         logManager.info("Refreshing file list before sync...")
         _ = try? await bluetoothManager.fetchFullFileList()
-        try? await Task.sleep(for: .milliseconds(500))
+        try? await Task.sleep(for: .milliseconds(1000))
         
         // 获取最新的文件列表
         let currentFiles = bluetoothManager.remoteFiles
         let currentFileNames = Set(currentFiles.map { $0.filename })
+        logManager.info("Device has \(currentFiles.count) files: \(currentFileNames.joined(separator: ", "))")
         
         for (index, task) in syncTasks.enumerated() {
             guard !shouldCancel else {
