@@ -23,6 +23,7 @@
 		A10000010000000000000014 /* EnvironmentConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000014 /* EnvironmentConfig.swift */; };
 		A10000010000000000000015 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000015 /* Assets.xcassets */; };
 		A10000010000000000000020 /* BluetoothManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000020 /* BluetoothManager.swift */; };
+		A10000010000000000000019 /* BluetoothLogManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000019 /* BluetoothLogManager.swift */; };
 		A10000010000000000000021 /* TTSService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000021 /* TTSService.swift */; };
 		A10000010000000000000022 /* VADService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000022 /* VADService.swift */; };
 		A10000010000000000000023 /* LocalSpeechService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000023 /* LocalSpeechService.swift */; };
@@ -117,6 +118,7 @@
 		A20000010000000000000055 /* GlobalStatusBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlobalStatusBar.swift; sourceTree = "<group>"; };
 		A20000010000000000000070 /* RecordingCardSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingCardSettingsView.swift; sourceTree = "<group>"; };
 		A20000010000000000000071 /* RecordingCardSettingsViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingCardSettingsViewModel.swift; sourceTree = "<group>"; };
+		A20000010000000000000019 /* BluetoothLogManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BluetoothLogManager.swift; sourceTree = "<group>"; };
 		B20000010000000000000000 /* Hemory Watch App.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Hemory Watch App.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		B20000010000000000000001 /* HemoryWatchApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HemoryWatchApp.swift; sourceTree = "<group>"; };
 		B20000010000000000000002 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
@@ -229,6 +231,7 @@
 				A20000010000000000000012 /* AuthManager.swift */,
 				A20000010000000000000013 /* KeychainService.swift */,
 				A20000010000000000000020 /* BluetoothManager.swift */,
+				A20000010000000000000019 /* BluetoothLogManager.swift */,
 				A20000010000000000000021 /* TTSService.swift */,
 				A20000010000000000000022 /* VADService.swift */,
 				A20000010000000000000023 /* LocalSpeechService.swift */,
@@ -469,6 +472,7 @@
 				A10000010000000000000013 /* KeychainService.swift in Sources */,
 				A10000010000000000000014 /* EnvironmentConfig.swift in Sources */,
 				A10000010000000000000020 /* BluetoothManager.swift in Sources */,
+				A10000010000000000000019 /* BluetoothLogManager.swift in Sources */,
 				A10000010000000000000021 /* TTSService.swift in Sources */,
 				A10000010000000000000022 /* VADService.swift in Sources */,
 				A10000010000000000000023 /* LocalSpeechService.swift in Sources */,

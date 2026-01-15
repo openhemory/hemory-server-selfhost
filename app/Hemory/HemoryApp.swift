@@ -18,6 +18,13 @@ struct HemoryApp: App {
             MainView()
                 .environmentObject(appState)
                 .preferredColorScheme(.dark)
+                .onAppear {
+                    // App 启动时尝试自动重连录音卡
+                    Task { @MainActor in
+                        BluetoothLogManager.shared.info("App launched, checking for saved device...")
+                        BluetoothManager.shared.tryAutoReconnect()
+                    }
+                }
         }
     }
 }

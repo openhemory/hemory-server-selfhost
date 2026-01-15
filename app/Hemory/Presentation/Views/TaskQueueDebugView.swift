@@ -13,9 +13,10 @@ struct TaskQueueDebugView: View {
     @State private var logs: [TaskLogEntry] = []
     @State private var selectedTab: DebugTab = .tasks
     @State private var isExpanded = true
+    @ObservedObject private var bluetoothLogManager = BluetoothLogManager.shared
     
     enum DebugTab {
-        case tasks, logs
+        case tasks, logs, bluetooth
     }
     
     var body: some View {
@@ -110,12 +111,24 @@ struct TaskQueueDebugView: View {
         HStack(spacing: HemorySpacing.xs) {
             tabButton(title: "Tasks", tab: .tasks, count: tasks.count)
             tabButton(title: "Logs", tab: .logs, count: logs.count)
+            tabButton(title: "BLE", tab: .bluetooth, count: bluetoothLogManager.logs.count)
             Spacer()
             
             // Clear logs button
             if selectedTab == .logs && !logs.isEmpty {
                 Button {
                     withAnimation { logs.removeAll() }
+                } label: {
+                    Text("Clear")
+                        .font(HemoryFont.small())
+                        .foregroundColor(.hemoryGray400)
+                }
+            }
+            
+            // Clear bluetooth logs button
+            if selectedTab == .bluetooth && !bluetoothLogManager.logs.isEmpty {
+                Button {
+                    withAnimation { bluetoothLogManager.clearLogs() }
                 } label: {
                     Text("Clear")
                         .font(HemoryFont.small())
@@ -171,6 +184,14 @@ struct TaskQueueDebugView: View {
                     } else {
                         ForEach(logs) { log in
                             logRow(log)
+                        }
+                    }
+                case .bluetooth:
+                    if bluetoothLogManager.logs.isEmpty {
+                        emptyStateView(icon: "antenna.radiowaves.left.and.right", text: "No Bluetooth logs")
+                    } else {
+                        ForEach(bluetoothLogManager.logs) { log in
+                            bluetoothLogRow(log)
                         }
                     }
                 }
@@ -275,6 +296,40 @@ struct TaskQueueDebugView: View {
             Spacer()
         }
         .padding(.vertical, 4)
+    }
+    
+    // MARK: - Bluetooth Log Row
+    private func bluetoothLogRow(_ log: BluetoothLogEntry) -> some View {
+        HStack(alignment: .top, spacing: HemorySpacing.sm) {
+            // Time
+            Text(log.timeString)
+                .font(.system(size: 9, weight: .medium, design: .monospaced))
+                .foregroundColor(.hemoryGray500)
+            
+            // Level indicator
+            Circle()
+                .fill(bluetoothLogLevelColor(log.level))
+                .frame(width: 6, height: 6)
+                .padding(.top, 4)
+            
+            // Message
+            Text(log.message)
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundColor(.hemoryGray300)
+                .lineLimit(2)
+            
+            Spacer()
+        }
+        .padding(.vertical, 4)
+    }
+    
+    private func bluetoothLogLevelColor(_ level: BluetoothLogLevel) -> Color {
+        switch level {
+        case .debug: return .hemoryGray500
+        case .info: return .hemoryBlue
+        case .warning: return .hemoryYellow
+        case .error: return .hemoryRed
+        }
     }
     
     // MARK: - Helpers

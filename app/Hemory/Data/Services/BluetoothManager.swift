@@ -60,6 +60,7 @@ class BluetoothManager: NSObject, ObservableObject {
     static let shared = BluetoothManager()
     
     private let logger = Logger(subsystem: "app.hemory", category: "Bluetooth")
+    private var logManager: BluetoothLogManager { BluetoothLogManager.shared }
     
     // 状态
     @Published var isScanning = false
@@ -69,6 +70,11 @@ class BluetoothManager: NSObject, ObservableObject {
     @Published var remoteFiles: [RemoteAudioFile] = []
     @Published var downloadProgress: Double = 0
     @Published var currentError: BluetoothError?
+    
+    // 自动重连
+    @Published var isAutoReconnecting = false
+    private var autoReconnectAttempts = 0
+    private let maxAutoReconnectAttempts = 3
     
     // CoreBluetooth
     private var centralManager: CBCentralManager!
@@ -96,14 +102,14 @@ class BluetoothManager: NSObject, ObservableObject {
     // MARK: - Public API
     
     func startScanning() {
-        logger.info("📱 Bluetooth state: \(self.centralManager.state.rawValue)")
+        logManager.info("📱 Bluetooth state: \(self.centralManager.state.rawValue)")
         
         guard centralManager.state == .poweredOn else {
             if centralManager.state == .unknown {
-                logger.info("⏳ Bluetooth initializing, will start scan when ready...")
+                logManager.info("⏳ Bluetooth initializing, will start scan when ready...")
                 pendingScanRequest = true
             } else {
-                logger.warning("⚠️ Bluetooth not available")
+                logManager.warning("⚠️ Bluetooth not available")
                 currentError = .bluetoothNotAvailable
             }
             return
@@ -119,7 +125,7 @@ class BluetoothManager: NSObject, ObservableObject {
             withServices: nil,  // 扫描所有设备
             options: [CBCentralManagerScanOptionAllowDuplicatesKey: false]
         )
-        logger.info("🔍 Started scanning for recording devices...")
+        logManager.info("🔍 Started scanning for recording devices...")
         
         // 10秒后自动停止扫描
         Task {
@@ -131,15 +137,16 @@ class BluetoothManager: NSObject, ObservableObject {
     }
     
     func stopScanning() {
-        logger.info("Stopping Bluetooth scan")
+        logManager.info("Stopping Bluetooth scan")
         centralManager.stopScan()
         isScanning = false
     }
     
     func connect(to device: BluetoothDevice) async throws {
-        logger.info("Connecting to device: \(device.name)")
+        logManager.info("Connecting to device: \(device.name)")
         
         guard let peripheral = findPeripheral(for: device) else {
+            logManager.error("Device not found in peripheral map")
             throw BluetoothError.deviceNotFound
         }
         
@@ -154,6 +161,7 @@ class BluetoothManager: NSObject, ObservableObject {
                     self.centralManager.cancelPeripheralConnection(peripheral)
                     self.connectionContinuation?.resume(throwing: BluetoothError.connectionTimeout)
                     self.connectionContinuation = nil
+                    self.logManager.error("Connection timeout")
                 }
             }
         }
@@ -163,15 +171,81 @@ class BluetoothManager: NSObject, ObservableObject {
     
     func disconnect() {
         guard let peripheral = connectedPeripheral else { return }
-        logger.info("Disconnecting from device")
+        logManager.info("Disconnecting from device")
         centralManager.cancelPeripheralConnection(peripheral)
         connectedPeripheral = nil
         connectedDevice = nil
         remoteFiles.removeAll()
+        // 清除特征引用
+        commandCharacteristic = nil
+        responseCharacteristic = nil
+        audioCharacteristic = nil
+        fileCharacteristic = nil
+    }
+    
+    /// 尝试自动重连已保存的设备
+    func tryAutoReconnect() {
+        guard let savedDevice = logManager.savedDevice,
+              let deviceUUID = UUID(uuidString: savedDevice.id) else {
+            logManager.debug("No saved device to reconnect")
+            return
+        }
+        
+        logManager.info("🔄 Attempting auto-reconnect to: \(savedDevice.name)")
+        isAutoReconnecting = true
+        autoReconnectAttempts = 0
+        
+        // 开始扫描以找到设备
+        startScanning()
+        
+        // 监听扫描结果，找到匹配设备后连接
+        Task {
+            // 等待扫描完成或找到设备
+            for _ in 0..<20 { // 最多等待10秒
+                try? await Task.sleep(for: .milliseconds(500))
+                
+                if let device = discoveredDevices.first(where: { $0.id == deviceUUID }) {
+                    stopScanning()
+                    do {
+                        try await connect(to: device)
+                        _ = try await getDeviceStatus()
+                        logManager.info("✅ Auto-reconnect successful")
+                        isAutoReconnecting = false
+                        return
+                    } catch {
+                        logManager.error("Auto-reconnect failed: \(error.localizedDescription)")
+                    }
+                }
+            }
+            
+            stopScanning()
+            isAutoReconnecting = false
+            
+            // 重试
+            autoReconnectAttempts += 1
+            if autoReconnectAttempts < maxAutoReconnectAttempts {
+                logManager.info("Auto-reconnect attempt \(autoReconnectAttempts + 1)/\(maxAutoReconnectAttempts)")
+                try? await Task.sleep(for: .seconds(5))
+                tryAutoReconnect()
+            } else {
+                logManager.warning("Auto-reconnect failed after \(maxAutoReconnectAttempts) attempts")
+            }
+        }
+    }
+    
+    /// 保存当前连接的设备
+    func saveConnectedDevice() {
+        guard let device = connectedDevice else { return }
+        logManager.saveDevice(id: device.id, name: device.name)
+    }
+    
+    /// 清除保存的设备
+    func clearSavedDevice() {
+        logManager.clearSavedDevice()
     }
     
     func fetchFileList() async throws -> [RemoteAudioFile] {
-        logger.info("Fetching file list from device")
+        logManager.info("Fetching file list from device")
         
         guard let characteristic = commandCharacteristic,
               let peripheral = connectedPeripheral else {
@@ -188,7 +262,7 @@ class BluetoothManager: NSObject, ObservableObject {
     }
     
     func downloadFile(_ file: RemoteAudioFile, progressHandler: ((Double) -> Void)? = nil) async throws -> URL {
-        logger.info("Downloading file: \(file.filename)")
+        logManager.info("Downloading file: \(file.filename)")
         
         guard let commandChar = commandCharacteristic,
               let peripheral = connectedPeripheral else {
@@ -219,21 +293,21 @@ class BluetoothManager: NSObject, ObservableObject {
         // 发送获取电量命令 (0xE1)
         let batteryCommand = Data([0xE1])
         peripheral.writeValue(batteryCommand, for: commandChar, type: .withResponse)
-        logger.info("Sent battery command: 0xE1")
+        logManager.info("Sent battery command: 0xE1")
         
         try await Task.sleep(for: .milliseconds(500))
         
         // 发送获取存储空间命令 (0xE8)
         let storageCommand = Data([0xE8])
         peripheral.writeValue(storageCommand, for: commandChar, type: .withResponse)
-        logger.info("Sent storage command: 0xE8")
+        logManager.info("Sent storage command: 0xE8")
         
         try await Task.sleep(for: .milliseconds(500))
         
         // 发送获取固件版本命令 (0xE3)
         let firmwareCommand = Data([0xE3])
         peripheral.writeValue(firmwareCommand, for: commandChar, type: .withResponse)
-        logger.info("Sent firmware version command: 0xE3")
+        logManager.info("Sent firmware version command: 0xE3")
         
         try await Task.sleep(for: .milliseconds(500))
         
@@ -262,7 +336,7 @@ class BluetoothManager: NSObject, ObservableObject {
         command.append(UInt8(timestamp & 0xFF))
         
         peripheral.writeValue(command, for: commandChar, type: .withResponse)
-        logger.info("Sent time sync command: \(command.map { String(format: "%02x", $0) }.joined(separator: " "))")
+        logManager.info("Sent time sync command: \(command.map { String(format: "%02x", $0) }.joined(separator: " "))")
     }
     
     /// 获取完整文件列表 (0xB1)
@@ -275,7 +349,7 @@ class BluetoothManager: NSObject, ObservableObject {
         // 发送获取文件列表命令 (0xB1)
         let command = Data([0xB1])
         peripheral.writeValue(command, for: commandChar, type: .withResponse)
-        logger.info("Sent file list command: 0xB1")
+        logManager.info("Sent file list command: 0xB1")
         
         // 等待响应
         try await Task.sleep(for: .seconds(2))
@@ -304,7 +378,7 @@ class BluetoothManager: NSObject, ObservableObject {
         let fileURL = tempDir.appendingPathComponent(filename)
         try downloadBuffer.write(to: fileURL)
         
-        logger.info("File saved: \(fileURL.lastPathComponent), \(self.downloadBuffer.count) bytes")
+        logManager.info("File saved: \(fileURL.lastPathComponent), \(self.downloadBuffer.count) bytes")
         return fileURL
     }
 }
@@ -318,24 +392,24 @@ extension BluetoothManager: CBCentralManagerDelegate {
             case .poweredOn:
                 isBluetoothEnabled = true
                 currentError = nil
-                logger.info("✅ Bluetooth is ready")
+                logManager.info("✅ Bluetooth is ready")
                 // 如果之前有待处理的扫描请求，现在开始扫描
                 if pendingScanRequest {
-                    logger.info("🔄 Starting pending scan request...")
+                    logManager.info("🔄 Starting pending scan request...")
                     startScanning()
                 }
             case .poweredOff:
                 isBluetoothEnabled = false
                 currentError = .bluetoothNotAvailable
-                logger.warning("❌ Bluetooth is powered off")
+                logManager.warning("❌ Bluetooth is powered off")
             case .unauthorized:
                 isBluetoothEnabled = false
                 currentError = .bluetoothNotAvailable
-                logger.error("⚠️ Bluetooth unauthorized - Check Settings > Privacy > Bluetooth")
+                logManager.error("⚠️ Bluetooth unauthorized - Check Settings > Privacy > Bluetooth")
             case .unsupported:
                 isBluetoothEnabled = false
                 currentError = .bluetoothNotAvailable
-                logger.error("⚠️ Bluetooth not supported on this device")
+                logManager.error("⚠️ Bluetooth not supported on this device")
             default:
                 isBluetoothEnabled = false
             }
@@ -359,7 +433,7 @@ extension BluetoothManager: CBCentralManagerDelegate {
             // 检查 Manufacturer Data (可选)
             if let manufacturerData = advertisementData[CBAdvertisementDataManufacturerDataKey] as? Data {
                 if !checkManufacturerData(manufacturerData, deviceName: deviceName) {
-                    logger.debug("Device \(deviceName) failed Manufacturer Data validation")
+                    logManager.debug("Device \(deviceName) failed Manufacturer Data validation")
                     // 暂时允许通过，与 hearme 行为一致
                 }
             }
@@ -370,7 +444,7 @@ extension BluetoothManager: CBCentralManagerDelegate {
             
             if !discoveredDevices.contains(where: { $0.id == device.id }) {
                 discoveredDevices.append(device)
-                logger.info("✅ Discovered recording device: \(deviceName), RSSI: \(RSSI)")
+                logManager.info("✅ Discovered recording device: \(deviceName), RSSI: \(RSSI)")
             }
         }
     }
@@ -378,14 +452,14 @@ extension BluetoothManager: CBCentralManagerDelegate {
     /// 检查 Manufacturer Data (基于 hearme Flutter 实现)
     private func checkManufacturerData(_ data: Data, deviceName: String) -> Bool {
         guard data.count >= 24 else {
-            logger.debug("Manufacturer Data length insufficient: \(data.count) bytes")
+            logManager.debug("Manufacturer Data length insufficient: \(data.count) bytes")
             return true // 暂时允许
         }
         
         // 提取 clientID (前 8 字节)
         let clientIdBytes = data.prefix(8)
         guard let clientId = String(data: clientIdBytes, encoding: .utf8) else {
-            logger.debug("Failed to decode clientID")
+            logManager.debug("Failed to decode clientID")
             return true // 暂时允许
         }
         
@@ -395,19 +469,19 @@ extension BluetoothManager: CBCentralManagerDelegate {
             if data.count >= 24 {
                 let snBytes = data.subdata(in: 8..<24)
                 if let snCode = String(data: snBytes, encoding: .utf8) {
-                    logger.debug("Device SN code: \(snCode)")
+                    logManager.debug("Device SN code: \(snCode)")
                 }
             }
             return true
         } else {
-            logger.debug("clientID mismatch: \(clientId)")
+            logManager.debug("clientID mismatch: \(clientId)")
             return true // 暂时允许，可以改为 false 进行严格过滤
         }
     }
     
     nonisolated func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
         Task { @MainActor in
-            logger.info("✅ Connected to: \(peripheral.name ?? "Unknown")")
+            logManager.info("✅ Connected to: \(peripheral.name ?? "Unknown")")
             connectedPeripheral = peripheral
             peripheral.delegate = self
             // 发现 Nordic UART 服务
@@ -426,7 +500,7 @@ extension BluetoothManager: CBCentralManagerDelegate {
     
     nonisolated func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
         Task { @MainActor in
-            logger.error("Failed to connect: \(error?.localizedDescription ?? "Unknown")")
+            logManager.error("Failed to connect: \(error?.localizedDescription ?? "Unknown")")
             connectionContinuation?.resume(throwing: BluetoothError.connectionFailed)
             connectionContinuation = nil
         }
@@ -434,7 +508,7 @@ extension BluetoothManager: CBCentralManagerDelegate {
     
     nonisolated func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
         Task { @MainActor in
-            logger.info("Disconnected from: \(peripheral.name ?? "Unknown")")
+            logManager.info("Disconnected from: \(peripheral.name ?? "Unknown")")
             connectedPeripheral = nil
             connectedDevice = nil
             remoteFiles.removeAll()
@@ -448,7 +522,7 @@ extension BluetoothManager: CBPeripheralDelegate {
     nonisolated func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
         Task { @MainActor in
             guard error == nil else {
-                logger.error("Service discovery error: \(error!.localizedDescription)")
+                logManager.error("Service discovery error: \(error!.localizedDescription)")
                 return
             }
             
@@ -461,7 +535,7 @@ extension BluetoothManager: CBPeripheralDelegate {
     nonisolated func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
         Task { @MainActor in
             guard error == nil else { 
-                logger.error("Characteristic discovery error: \(error!.localizedDescription)")
+                logManager.error("Characteristic discovery error: \(error!.localizedDescription)")
                 return 
             }
             
@@ -469,19 +543,19 @@ extension BluetoothManager: CBPeripheralDelegate {
                 switch characteristic.uuid {
                 case CharacteristicUUID.command:
                     commandCharacteristic = characteristic
-                    logger.info("Found command characteristic")
+                    logManager.info("Found command characteristic")
                 case CharacteristicUUID.response:
                     responseCharacteristic = characteristic
                     peripheral.setNotifyValue(true, for: characteristic)
-                    logger.info("Found response characteristic")
+                    logManager.info("Found response characteristic")
                 case CharacteristicUUID.audio:
                     audioCharacteristic = characteristic
                     peripheral.setNotifyValue(true, for: characteristic)
-                    logger.info("Found audio characteristic")
+                    logManager.info("Found audio characteristic")
                 case CharacteristicUUID.file:
                     fileCharacteristic = characteristic
                     peripheral.setNotifyValue(true, for: characteristic)
-                    logger.info("Found file characteristic")
+                    logManager.info("Found file characteristic")
                 default:
                     break
                 }
@@ -489,8 +563,11 @@ extension BluetoothManager: CBPeripheralDelegate {
             
             // 发现所有特征后，自动同步时间并完成连接
             if commandCharacteristic != nil && responseCharacteristic != nil {
-                logger.info("All characteristics discovered, syncing device time...")
+                logManager.info("All characteristics discovered, syncing device time...")
                 try? await syncDeviceTime()
+                
+                // 保存已连接的设备
+                saveConnectedDevice()
                 
                 // 连接流程完成，resume continuation
                 connectionContinuation?.resume()
@@ -530,7 +607,7 @@ extension BluetoothManager: CBPeripheralDelegate {
                     device.batteryLevel = batteryLevel
                     connectedDevice = device
                 }
-                logger.info("Battery level: \(batteryLevel)%")
+                logManager.info("Battery level: \(batteryLevel)%")
             }
         case 0xE3: // 固件版本响应
             if data.count >= 10 {
@@ -543,14 +620,14 @@ extension BluetoothManager: CBPeripheralDelegate {
                         device.firmwareVersion = version
                         connectedDevice = device
                     }
-                    logger.info("Firmware version: \(version)")
+                    logManager.info("Firmware version: \(version)")
                 }
             }
         case 0xE5: // 时间同步响应
             if data.count >= 2 && data[1] == 0x01 {
-                logger.info("Time sync successful")
+                logManager.info("Time sync successful")
             } else {
-                logger.warning("Time sync failed")
+                logManager.warning("Time sync failed")
             }
         case 0xE8: // 存储空间响应
             if data.count >= 2 {
@@ -558,7 +635,7 @@ extension BluetoothManager: CBPeripheralDelegate {
                 if data.count >= 3 + dataLength, dataLength > 0 {
                     let spaceBytes = data.subdata(in: 3..<(3 + dataLength - 1))
                     if let spaceInfo = String(data: spaceBytes, encoding: .utf8) {
-                        logger.info("Storage info: \(spaceInfo)")
+                        logManager.info("Storage info: \(spaceInfo)")
                         // 解析格式: "usedKB/totalKB"
                         let parts = spaceInfo.split(separator: "/")
                         if parts.count == 2,
@@ -578,7 +655,7 @@ extension BluetoothManager: CBPeripheralDelegate {
         case 0x03: // 简单文件列表响应
             parseFileListResponse(data)
         default:
-            logger.debug("Received response: \(data.map { String(format: "%02x", $0) }.joined(separator: " "))")
+            logManager.debug("Received response: \(data.map { String(format: "%02x", $0) }.joined(separator: " "))")
         }
     }
     
@@ -586,7 +663,7 @@ extension BluetoothManager: CBPeripheralDelegate {
         guard data.count >= 2 else { return }
         
         let fileCount = Int(data[1])
-        logger.info("File count: \(fileCount)")
+        logManager.info("File count: \(fileCount)")
         
         // TODO: 解析文件列表详情
     }
@@ -597,7 +674,7 @@ extension BluetoothManager: CBPeripheralDelegate {
         
         let fileCount = Int(data[1])
         if fileCount == 0 || fileCount == 255 {
-            logger.info("No files on device")
+            logManager.info("No files on device")
             remoteFiles = []
             return
         }
@@ -642,7 +719,7 @@ extension BluetoothManager: CBPeripheralDelegate {
         }
         
         remoteFiles = files
-        logger.info("Parsed \(files.count) files from device")
+        logManager.info("Parsed \(files.count) files from device")
     }
     
     /// 从文件名解析日期 (格式: YYYYMMDD_HHMMSS.asr)
