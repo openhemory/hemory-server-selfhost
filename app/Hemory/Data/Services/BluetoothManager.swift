@@ -398,6 +398,17 @@ class BluetoothManager: NSObject, ObservableObject {
             self.fileDataHandler = { [weak self] data in
                 guard let self = self, !isCompleted else { return }
                 
+                // 检查文件不存在错误 (0x04 0x00)
+                if data.count >= 2 && data[0] == 0x04 && data[1] == 0x00 {
+                    self.logManager.error("❌ File not found on device")
+                    isCompleted = true
+                    timeoutWorkItem?.cancel()
+                    self.fileDataHandler = nil
+                    self.downloadContinuation?.resume(throwing: BluetoothError.fileNotFound)
+                    self.downloadContinuation = nil
+                    return
+                }
+                
                 // 检查是否取消
                 if self.shouldCancelDownload {
                     self.logManager.info("🛑 Transfer cancelled by user")
@@ -875,7 +886,7 @@ extension BluetoothManager: CBPeripheralDelegate {
                 logManager.debug("📦 Download response: 0x04 0x\(String(format: "%02x", status))")
                 if status == 0x00 {
                     logManager.error("❌ File not found or download failed")
-                    fileDataHandler?(data) // 通知失败
+                    fileDataHandler?(data) // 通知失败，让 downloadFile 处理
                 } else if status == 0x01 {
                     logManager.info("📦 File transfer started")
                 } else if status == 0x02 {
