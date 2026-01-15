@@ -18,19 +18,17 @@ struct RecordingCardSettingsView: View {
             Color.black.ignoresSafeArea()
             
             // 背景装饰
-            GeometryReader { _ in
-                Circle()
-                    .fill(Color.blue.opacity(0.12))
-                    .frame(width: 200, height: 200)
-                    .blur(radius: 80)
-                    .offset(x: 50, y: -50)
-                
-                Circle()
-                    .fill(Color.purple.opacity(0.08))
-                    .frame(width: 250, height: 250)
-                    .blur(radius: 100)
-                    .offset(x: 200, y: 50)
-            }
+            Circle()
+                .fill(Color.blue.opacity(0.12))
+                .frame(width: 200, height: 200)
+                .blur(radius: 80)
+                .offset(x: 50, y: -50)
+            
+            Circle()
+                .fill(Color.purple.opacity(0.08))
+                .frame(width: 250, height: 250)
+                .blur(radius: 100)
+                .offset(x: 200, y: 50)
             
             VStack(spacing: 0) {
                 headerView
@@ -61,6 +59,8 @@ struct RecordingCardSettingsView: View {
                 connectingOverlay
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .ignoresSafeArea(edges: .bottom)
         .alert("错误", isPresented: .constant(viewModel.errorMessage != nil)) {
             Button("确定") { viewModel.errorMessage = nil }
         } message: {
