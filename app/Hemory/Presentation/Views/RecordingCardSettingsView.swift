@@ -14,28 +14,42 @@ struct RecordingCardSettingsView: View {
     
     var body: some View {
         ZStack {
-            Color.hemoryBackground.ignoresSafeArea()
+            // 背景
+            Color.black.ignoresSafeArea()
+            
+            // 背景装饰
+            GeometryReader { _ in
+                Circle()
+                    .fill(Color.blue.opacity(0.12))
+                    .frame(width: 200, height: 200)
+                    .blur(radius: 80)
+                    .offset(x: 50, y: -50)
+                
+                Circle()
+                    .fill(Color.purple.opacity(0.08))
+                    .frame(width: 250, height: 250)
+                    .blur(radius: 100)
+                    .offset(x: 200, y: 50)
+            }
             
             VStack(spacing: 0) {
                 headerView
                 
                 ScrollView(showsIndicators: false) {
-                    VStack(spacing: HemorySpacing.lg) {
-                        // 已连接设备
+                    VStack(spacing: 20) {
                         if let device = viewModel.connectedDevice {
-                            connectedDeviceSection(device)
-                        }
-                        
-                        // 扫描设备
-                        scanSection
-                        
-                        // 发现的设备列表
-                        if !viewModel.discoveredDevices.isEmpty {
+                            connectedDeviceCard(device)
+                            actionButtons
+                        } else if viewModel.isScanning {
+                            scanningView
+                        } else if !viewModel.discoveredDevices.isEmpty {
                             discoveredDevicesSection
+                        } else {
+                            emptyStateView
                         }
                     }
-                    .padding(.horizontal, HemorySpacing.md)
-                    .padding(.bottom, HemorySpacing.xxl)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 100)
                 }
             }
             
@@ -44,7 +58,6 @@ struct RecordingCardSettingsView: View {
                 connectingOverlay
             }
         }
-        .transition(.move(edge: .trailing))
         .alert("错误", isPresented: .constant(viewModel.errorMessage != nil)) {
             Button("确定") { viewModel.errorMessage = nil }
         } message: {
@@ -59,315 +72,426 @@ struct RecordingCardSettingsView: View {
     
     // MARK: - Header
     private var headerView: some View {
-        HStack {
-            Button { isPresented = false } label: {
-                Image(systemName: "chevron.left")
-                    .font(.system(size: 18))
-                    .foregroundColor(.white)
-                    .frame(width: 40, height: 40)
-            }
-            Spacer()
-            Text("蓝牙录音卡")
-                .font(HemoryFont.headline(18))
-                .foregroundColor(.white)
-            Spacer()
+        ZStack {
+            // 标题居中
+            Text("Connected Device")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundColor(.gray)
             
-            // 扫描按钮
-            Button {
-                if viewModel.isScanning {
-                    viewModel.stopScanning()
+            HStack {
+                // 返回按钮
+                Button { isPresented = false } label: {
+                    Circle()
+                        .fill(Color.white.opacity(0.05))
+                        .overlay(
+                            Circle().stroke(Color.white.opacity(0.1), lineWidth: 1)
+                        )
+                        .frame(width: 48, height: 48)
+                        .overlay(
+                            Image(systemName: "chevron.left")
+                                .font(.system(size: 16, weight: .medium))
+                                .foregroundColor(.gray)
+                        )
+                }
+                
+                Spacer()
+                
+                // 占位
+                Color.clear.frame(width: 48, height: 48)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, safeAreaTop + 16)
+        .padding(.bottom, 16)
+    }
+    
+    // MARK: - Connected Device Card
+    private func connectedDeviceCard(_ device: BluetoothDevice) -> some View {
+        VStack(spacing: 0) {
+            // 设备名称和连接状态
+            HStack {
+                Text(device.name)
+                    .font(.system(size: 18, weight: .bold))
+                    .foregroundColor(.white)
+                
+                Spacer()
+                
+                HStack(spacing: 8) {
+                    Circle()
+                        .fill(Color.green)
+                        .frame(width: 10, height: 10)
+                    Text("Connected")
+                        .font(.system(size: 14))
+                        .foregroundColor(.green)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 16)
+            .padding(.bottom, 16)
+            
+            // 分隔线
+            Rectangle()
+                .fill(Color.gray.opacity(0.2))
+                .frame(height: 1)
+                .padding(.horizontal, 16)
+            
+            // Device Status Section
+            VStack(alignment: .leading, spacing: 12) {
+                sectionHeader(icon: "info.circle", title: "DEVICE STATUS")
+                
+                if let battery = device.batteryLevel {
+                    statusRow(icon: "battery.100", title: "Battery", value: "\(battery)%")
+                }
+                
+                if let used = device.storageUsed, let total = device.storageTotal {
+                    statusRow(icon: "internaldrive", title: "Storage", value: formatStorage(used: used, total: total))
+                }
+            }
+            .padding(16)
+            
+            // 分隔线
+            Rectangle()
+                .fill(Color.gray.opacity(0.2))
+                .frame(height: 1)
+                .padding(.horizontal, 16)
+            
+            // Product Info Section
+            VStack(alignment: .leading, spacing: 12) {
+                sectionHeader(icon: nil, title: "PRODUCT INFO")
+                
+                statusRow(icon: "info.circle", title: "Model", value: "AI Note")
+                statusRow(icon: "number", title: "Device ID", value: String(device.id.uuidString.prefix(8)) + "...")
+            }
+            .padding(16)
+            
+            // 分隔线
+            Rectangle()
+                .fill(Color.gray.opacity(0.2))
+                .frame(height: 1)
+                .padding(.horizontal, 16)
+            
+            // Version Info Section
+            VStack(alignment: .leading, spacing: 12) {
+                sectionHeader(icon: nil, title: "VERSION INFO")
+                
+                if let firmware = device.firmwareVersion {
+                    statusRow(icon: "info.circle", title: "Firmware", value: firmware)
                 } else {
-                    viewModel.startScanning()
-                }
-            } label: {
-                Image(systemName: viewModel.isScanning ? "stop.circle" : "arrow.clockwise")
-                    .font(.system(size: 18))
-                    .foregroundColor(.white)
-                    .frame(width: 40, height: 40)
-            }
-            .disabled(viewModel.isConnecting)
-        }
-        .padding(.horizontal, HemorySpacing.md)
-        .padding(.top, safeAreaTop + HemorySpacing.md)
-        .padding(.bottom, HemorySpacing.md)
-    }
-    
-    // MARK: - Connected Device Section
-    private func connectedDeviceSection(_ device: BluetoothDevice) -> some View {
-        VStack(alignment: .leading, spacing: HemorySpacing.sm) {
-            Text("已连接设备")
-                .font(HemoryFont.small())
-                .foregroundColor(.hemoryGray500)
-                .padding(.horizontal, 4)
-            
-            CardView(padding: 0) {
-                VStack(spacing: 0) {
-                    // 设备信息
-                    HStack(spacing: 12) {
-                        ZStack {
-                            Circle()
-                                .fill(Color.hemoryGreen.opacity(0.2))
-                                .frame(width: 48, height: 48)
-                            Image(systemName: "antenna.radiowaves.left.and.right")
-                                .font(.system(size: 20))
-                                .foregroundColor(.hemoryGreen)
-                        }
-                        
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack {
-                                Text(device.name)
-                                    .font(HemoryFont.headline(16))
-                                    .foregroundColor(.white)
-                                
-                                Image(systemName: "checkmark.circle.fill")
-                                    .foregroundColor(.hemoryGreen)
-                                    .font(.system(size: 14))
-                            }
-                            
-                            Text("ID: \(device.id.uuidString.prefix(8))...")
-                                .font(HemoryFont.small())
-                                .foregroundColor(.hemoryGray500)
-                        }
-                        
-                        Spacer()
-                    }
-                    .padding(HemorySpacing.md)
-                    
-                    Divider().background(Color.hemoryGray800).padding(.horizontal, HemorySpacing.md)
-                    
-                    // 电量
-                    if let battery = device.batteryLevel {
-                        deviceInfoRow(
-                            icon: "battery.100",
-                            iconColor: batteryColor(battery),
-                            title: "电量",
-                            value: "\(battery)%"
-                        )
-                        Divider().background(Color.hemoryGray800).padding(.horizontal, HemorySpacing.md)
-                    }
-                    
-                    // 存储空间
-                    if let used = device.storageUsed, let total = device.storageTotal {
-                        deviceInfoRow(
-                            icon: "internaldrive",
-                            iconColor: .hemoryBlue,
-                            title: "存储空间",
-                            value: formatStorage(used: used, total: total)
-                        )
-                        Divider().background(Color.hemoryGray800).padding(.horizontal, HemorySpacing.md)
-                    }
-                    
-                    // 固件版本
-                    if let firmware = device.firmwareVersion {
-                        deviceInfoRow(
-                            icon: "cpu",
-                            iconColor: .hemoryPurple,
-                            title: "固件版本",
-                            value: firmware
-                        )
-                        Divider().background(Color.hemoryGray800).padding(.horizontal, HemorySpacing.md)
-                    }
-                    
-                    // 断开连接按钮
-                    Button {
-                        viewModel.disconnect()
-                    } label: {
-                        HStack {
-                            Image(systemName: "xmark.circle")
-                                .foregroundColor(.hemoryRed)
-                            Text("断开连接")
-                                .font(HemoryFont.body())
-                                .foregroundColor(.hemoryRed)
-                            Spacer()
-                        }
-                        .padding(HemorySpacing.md)
-                    }
+                    statusRow(icon: "info.circle", title: "Firmware", value: "Unknown")
                 }
             }
+            .padding(16)
+            
+            // 分隔线
+            Rectangle()
+                .fill(Color.gray.opacity(0.2))
+                .frame(height: 1)
+                .padding(.horizontal, 16)
+            
+            // Time Sync Section
+            VStack(alignment: .leading, spacing: 12) {
+                sectionHeader(icon: nil, title: "TIME SYNC")
+                statusRow(icon: "clock", title: "Status", value: "Not Synced")
+            }
+            .padding(16)
+            
+            // 分隔线
+            Rectangle()
+                .fill(Color.gray.opacity(0.2))
+                .frame(height: 1)
+                .padding(.horizontal, 16)
+            
+            // WiFi Status Section
+            VStack(alignment: .leading, spacing: 12) {
+                sectionHeader(icon: nil, title: "WIFI STATUS")
+                statusRow(icon: "wifi.slash", title: "WiFi Mode", value: "Disabled")
+            }
+            .padding(16)
         }
+        .background(
+            LinearGradient(
+                colors: [Color(white: 0.1), Color(white: 0.08)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 24)
+                .stroke(Color.white.opacity(0.1), lineWidth: 1)
+        )
+        .cornerRadius(24)
     }
     
-    private func deviceInfoRow(icon: String, iconColor: Color, title: String, value: String) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: icon)
-                .font(.system(size: 16))
-                .foregroundColor(iconColor)
-                .frame(width: 24)
-            
+    private func sectionHeader(icon: String?, title: String) -> some View {
+        HStack(spacing: 8) {
+            if let icon = icon {
+                Image(systemName: icon)
+                    .font(.system(size: 14))
+                    .foregroundColor(.gray)
+            }
             Text(title)
-                .font(HemoryFont.body())
-                .foregroundColor(.hemoryGray400)
-            
-            Spacer()
-            
-            Text(value)
-                .font(HemoryFont.body())
-                .foregroundColor(.white)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundColor(.gray)
+                .tracking(1)
         }
-        .padding(HemorySpacing.md)
     }
     
-    // MARK: - Scan Section
-    private var scanSection: some View {
-        VStack(alignment: .leading, spacing: HemorySpacing.sm) {
-            Text("扫描设备")
-                .font(HemoryFont.small())
-                .foregroundColor(.hemoryGray500)
-                .padding(.horizontal, 4)
-            
-            CardView {
-                VStack(spacing: HemorySpacing.md) {
-                    if viewModel.isScanning {
-                        HStack(spacing: 12) {
-                            ProgressView()
-                                .progressViewStyle(CircularProgressViewStyle(tint: .hemoryBlue))
-                            Text("正在扫描附近的录音卡...")
-                                .font(HemoryFont.body())
-                                .foregroundColor(.hemoryGray400)
-                            Spacer()
-                        }
-                    } else if viewModel.discoveredDevices.isEmpty && viewModel.connectedDevice == nil {
-                        emptyStateView
-                    } else if viewModel.connectedDevice == nil {
-                        Button {
-                            viewModel.startScanning()
-                        } label: {
-                            HStack {
-                                Image(systemName: "magnifyingglass")
-                                Text("重新扫描")
-                            }
-                            .font(HemoryFont.body())
-                            .foregroundColor(.hemoryBlue)
-                        }
+    private func statusRow(icon: String, title: String, value: String) -> some View {
+        HStack {
+            HStack(spacing: 8) {
+                Image(systemName: icon)
+                    .font(.system(size: 14))
+                    .foregroundColor(Color.gray.opacity(0.8))
+                Text(title)
+                    .font(.system(size: 14))
+                    .foregroundColor(Color.gray.opacity(0.8))
+            }
+            Spacer()
+            Text(value)
+                .font(.system(size: 14))
+                .foregroundColor(.white.opacity(0.9))
+        }
+    }
+    
+    // MARK: - Action Buttons
+    private var actionButtons: some View {
+        VStack(spacing: 12) {
+            HStack(spacing: 12) {
+                // Refresh Button
+                Button {
+                    Task {
+                        _ = try? await BluetoothManager.shared.getDeviceStatus()
                     }
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 14, weight: .medium))
+                        Text("Refresh")
+                            .font(.system(size: 14, weight: .medium))
+                    }
+                    .foregroundColor(.white.opacity(0.9))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 14)
+                    .background(Color(white: 0.15))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16)
+                            .stroke(Color.gray.opacity(0.3), lineWidth: 1)
+                    )
+                    .cornerRadius(16)
                 }
+                
+                // Search New Button
+                Button {
+                    viewModel.startScanning()
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 14, weight: .medium))
+                        Text("Search New")
+                            .font(.system(size: 14, weight: .medium))
+                    }
+                    .foregroundColor(.white)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 14)
+                    .background(Color.blue.opacity(0.3))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16)
+                            .stroke(Color.blue.opacity(0.5), lineWidth: 1)
+                    )
+                    .cornerRadius(16)
+                }
+            }
+            
+            // Disconnect Button
+            Button {
+                viewModel.disconnect()
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "xmark.circle")
+                        .font(.system(size: 14, weight: .semibold))
+                    Text("Disconnect Device")
+                        .font(.system(size: 14, weight: .semibold))
+                }
+                .foregroundColor(Color.red.opacity(0.9))
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 14)
+                .background(Color.red.opacity(0.15))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16)
+                        .stroke(Color.red.opacity(0.4), lineWidth: 1)
+                )
+                .cornerRadius(16)
             }
         }
     }
     
+    // MARK: - Scanning View
+    private var scanningView: some View {
+        VStack(spacing: 24) {
+            ProgressView()
+                .scaleEffect(1.5)
+                .tint(.blue)
+            
+            Text("Scanning for devices...")
+                .font(.system(size: 16))
+                .foregroundColor(.gray)
+            
+            Button {
+                viewModel.stopScanning()
+            } label: {
+                Text("Cancel")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundColor(.white.opacity(0.7))
+                    .padding(.horizontal, 24)
+                    .padding(.vertical, 10)
+                    .background(Color(white: 0.15))
+                    .cornerRadius(12)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 60)
+    }
+    
+    // MARK: - Empty State
     private var emptyStateView: some View {
-        VStack(spacing: HemorySpacing.md) {
+        VStack(spacing: 24) {
             Image(systemName: "antenna.radiowaves.left.and.right.slash")
-                .font(.system(size: 40))
-                .foregroundColor(.hemoryGray600)
+                .font(.system(size: 60))
+                .foregroundColor(.gray.opacity(0.5))
             
-            Text("未发现设备")
-                .font(HemoryFont.headline(16))
-                .foregroundColor(.white)
-            
-            Text("请确保录音卡已开机并在附近")
-                .font(HemoryFont.small())
-                .foregroundColor(.hemoryGray500)
-                .multilineTextAlignment(.center)
+            VStack(spacing: 8) {
+                Text("No Device Connected")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundColor(.white)
+                
+                Text("Make sure your recording device is turned on and nearby")
+                    .font(.system(size: 14))
+                    .foregroundColor(.gray)
+                    .multilineTextAlignment(.center)
+            }
             
             Button {
                 viewModel.startScanning()
             } label: {
-                HStack {
+                HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass")
-                    Text("开始扫描")
+                        .font(.system(size: 14, weight: .medium))
+                    Text("Start Scanning")
+                        .font(.system(size: 14, weight: .semibold))
                 }
-                .font(HemoryFont.body())
                 .foregroundColor(.white)
-                .padding(.horizontal, 24)
-                .padding(.vertical, 10)
-                .background(LinearGradient.hemoryPrimaryGradient)
-                .cornerRadius(HemoryRadius.md)
+                .padding(.horizontal, 32)
+                .padding(.vertical, 14)
+                .background(
+                    LinearGradient(
+                        colors: [.blue, .purple],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                )
+                .cornerRadius(25)
             }
         }
-        .padding(.vertical, HemorySpacing.md)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 80)
     }
     
     // MARK: - Discovered Devices Section
     private var discoveredDevicesSection: some View {
-        VStack(alignment: .leading, spacing: HemorySpacing.sm) {
-            Text("发现的设备")
-                .font(HemoryFont.small())
-                .foregroundColor(.hemoryGray500)
+        VStack(alignment: .leading, spacing: 12) {
+            Text("DISCOVERED DEVICES")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundColor(.gray)
+                .tracking(1)
                 .padding(.horizontal, 4)
             
-            CardView(padding: 0) {
-                VStack(spacing: 0) {
-                    ForEach(Array(viewModel.discoveredDevices.enumerated()), id: \.element.id) { index, device in
-                        if viewModel.connectedDevice?.id != device.id {
-                            Button {
-                                viewModel.connect(to: device)
-                            } label: {
-                                deviceRow(device)
-                            }
-                            
-                            if index < viewModel.discoveredDevices.count - 1 {
-                                Divider().background(Color.hemoryGray800).padding(.horizontal, HemorySpacing.md)
-                            }
+            VStack(spacing: 0) {
+                ForEach(Array(viewModel.discoveredDevices.enumerated()), id: \.element.id) { index, device in
+                    if viewModel.connectedDevice?.id != device.id {
+                        Button {
+                            viewModel.connect(to: device)
+                        } label: {
+                            deviceRow(device)
+                        }
+                        
+                        if index < viewModel.discoveredDevices.count - 1 {
+                            Rectangle()
+                                .fill(Color.gray.opacity(0.2))
+                                .frame(height: 1)
+                                .padding(.horizontal, 16)
                         }
                     }
                 }
             }
+            .background(Color(white: 0.1))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16)
+                    .stroke(Color.white.opacity(0.1), lineWidth: 1)
+            )
+            .cornerRadius(16)
         }
     }
     
     private func deviceRow(_ device: BluetoothDevice) -> some View {
         HStack(spacing: 12) {
-            ZStack {
-                Circle()
-                    .fill(Color.hemoryBlue.opacity(0.2))
-                    .frame(width: 40, height: 40)
-                Image(systemName: "antenna.radiowaves.left.and.right.slash")
-                    .font(.system(size: 16))
-                    .foregroundColor(.hemoryBlue)
-            }
+            Circle()
+                .fill(Color.blue.opacity(0.2))
+                .frame(width: 40, height: 40)
+                .overlay(
+                    Image(systemName: "antenna.radiowaves.left.and.right")
+                        .font(.system(size: 16))
+                        .foregroundColor(.blue)
+                )
             
             VStack(alignment: .leading, spacing: 2) {
                 Text(device.name)
-                    .font(HemoryFont.body())
+                    .font(.system(size: 14, weight: .medium))
                     .foregroundColor(.white)
                 
-                Text("信号强度: \(device.rssi) dBm")
-                    .font(HemoryFont.small())
-                    .foregroundColor(.hemoryGray500)
+                Text("Signal: \(device.rssi) dBm")
+                    .font(.system(size: 12))
+                    .foregroundColor(.gray)
             }
             
             Spacer()
             
             Image(systemName: "chevron.right")
                 .font(.system(size: 14))
-                .foregroundColor(.hemoryGray600)
+                .foregroundColor(.gray.opacity(0.5))
         }
-        .padding(HemorySpacing.md)
+        .padding(16)
         .contentShape(Rectangle())
     }
     
     // MARK: - Connecting Overlay
     private var connectingOverlay: some View {
         ZStack {
-            Color.black.opacity(0.6).ignoresSafeArea()
+            Color.black.opacity(0.7).ignoresSafeArea()
             
             VStack(spacing: 20) {
                 ProgressView()
                     .scaleEffect(1.5)
-                    .tint(.hemoryBlue)
+                    .tint(.blue)
                 
-                Text("正在连接...")
-                    .font(HemoryFont.headline(16))
+                Text("Connecting...")
+                    .font(.system(size: 16, weight: .medium))
                     .foregroundColor(.white)
             }
             .padding(40)
-            .background(Color.hemoryGray800.opacity(0.95))
-            .cornerRadius(HemoryRadius.lg)
+            .background(Color(white: 0.12))
+            .overlay(
+                RoundedRectangle(cornerRadius: 20)
+                    .stroke(Color.white.opacity(0.1), lineWidth: 1)
+            )
+            .cornerRadius(20)
         }
     }
     
     // MARK: - Helpers
-    private func batteryColor(_ level: Int) -> Color {
-        if level > 50 { return .hemoryGreen }
-        if level > 20 { return .hemoryYellow }
-        return .hemoryRed
-    }
-    
     private func formatStorage(used: Int, total: Int) -> String {
-        let usedMB = Double(used) / 1024.0 / 1024.0
+        let usedKB = Double(used) / 1024.0
         let totalMB = Double(total) / 1024.0 / 1024.0
-        return String(format: "%.1f / %.1f MB", usedMB, totalMB)
+        return String(format: "%.0f KB / %.0f MB", usedKB, totalMB)
     }
 }
 
