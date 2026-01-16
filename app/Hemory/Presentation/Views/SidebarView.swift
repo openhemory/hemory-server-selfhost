@@ -207,7 +207,9 @@ struct SidebarView: View {
     // MARK: - Footer Section
     private var footerSection: some View {
         VStack(spacing: HemorySpacing.md) {
-            Text("Hemory v2.0.4 (Build 392)")
+            let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
+            let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"
+            Text("Hemory v\(version) (Build \(build))")
                 .font(HemoryFont.small())
                 .foregroundColor(.hemoryGray700)
         }
