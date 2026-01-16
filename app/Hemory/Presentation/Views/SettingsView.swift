@@ -14,6 +14,7 @@ struct SettingsView: View {
     var conflictCount: Int = 0
     
     @State private var showRecordingCardSettings = false
+    @State private var showWatchSync = false
     
     enum SyncStatus {
         case synced, syncing, conflict, error
@@ -162,12 +163,16 @@ struct SettingsView: View {
                     
                     Divider().background(Color.hemoryGray800).padding(.horizontal, HemorySpacing.md)
                     
-                    SettingsRow(
-                        icon: "applewatch",
-                        iconColor: .hemoryPurple,
-                        title: "Apple Watch",
-                        subtitle: "已配对"
-                    )
+                    Button {
+                        showWatchSync = true
+                    } label: {
+                        SettingsRow(
+                            icon: "applewatch",
+                            iconColor: .hemoryPurple,
+                            title: "Apple Watch",
+                            subtitle: "已配对"
+                        )
+                    }
                     
                     Divider().background(Color.hemoryGray800).padding(.horizontal, HemorySpacing.md)
                     
@@ -182,6 +187,9 @@ struct SettingsView: View {
         }
         .fullScreenCover(isPresented: $showRecordingCardSettings) {
             RecordingCardSettingsView(isPresented: $showRecordingCardSettings, safeAreaTop: safeAreaTop)
+        }
+        .fullScreenCover(isPresented: $showWatchSync) {
+            WatchSyncView(isPresented: $showWatchSync, safeAreaTop: safeAreaTop)
         }
     }
     

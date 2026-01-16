@@ -10,8 +10,9 @@ import SwiftUI
 struct SidebarView: View {
     @Binding var isPresented: Bool
     var onOpenSettings: () -> Void = {}
-    @State private var selectedDevice: String = "card"
+    @ObservedObject private var devicePriorityService = DevicePriorityService.shared
     @State private var showRecordingCardFiles = false
+    @State private var showWatchSync = false
     
     var body: some View {
         ZStack(alignment: .leading) {
@@ -130,7 +131,7 @@ struct SidebarView: View {
     
     // MARK: - Device Section
     private var deviceSection: some View {
-        VStack(alignment: .leading, spacing: HemorySpacing.sm) {
+        VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Image(systemName: "mic.fill")
                     .font(.system(size: 12))
@@ -138,24 +139,38 @@ struct SidebarView: View {
                 Text("优先录音设备")
                     .font(HemoryFont.small())
                     .foregroundColor(.hemoryGray400)
+                Spacer()
+                Text("长按拖动")
+                    .font(HemoryFont.small())
+                    .foregroundColor(.hemoryGray600)
             }
             .padding(.horizontal, HemorySpacing.lg)
             .padding(.top, HemorySpacing.md)
+            .padding(.bottom, HemorySpacing.sm)
             
-            DeviceRow(name: "录音卡", icon: "mic.fill", isSelected: selectedDevice == "card") {
-                selectedDevice = "card"
-                showRecordingCardFiles = true
-            }
-            DeviceRow(name: "手机", icon: "iphone", isSelected: selectedDevice == "phone") {
-                selectedDevice = "phone"
-            }
-            DeviceRow(name: "手表", icon: "applewatch", isSelected: selectedDevice == "watch") {
-                selectedDevice = "watch"
-            }
+            ReorderableDeviceList(
+                devices: $devicePriorityService.devices,
+                onReorder: { devicePriorityService.saveDeviceOrder() },
+                onTap: { device in handleDeviceTap(device) }
+            )
         }
         .padding(.bottom, HemorySpacing.md)
         .fullScreenCover(isPresented: $showRecordingCardFiles) {
             RecordingCardFilesView(isPresented: $showRecordingCardFiles)
+        }
+        .fullScreenCover(isPresented: $showWatchSync) {
+            WatchSyncView(isPresented: $showWatchSync)
+        }
+    }
+    
+    private func handleDeviceTap(_ device: DeviceItem) {
+        switch device.id {
+        case "card":
+            showRecordingCardFiles = true
+        case "watch":
+            showWatchSync = true
+        default:
+            break
         }
     }
     
@@ -216,6 +231,173 @@ struct StatItem: View {
                 .foregroundColor(.hemoryGray500)
         }
         .frame(maxWidth: .infinity)
+    }
+}
+
+// MARK: - Reorderable Device List
+struct ReorderableDeviceList: View {
+    @Binding var devices: [DeviceItem]
+    let onReorder: () -> Void
+    let onTap: (DeviceItem) -> Void
+    
+    @State private var draggingItem: DeviceItem?
+    @State private var dragOffset: CGFloat = 0
+    
+    var body: some View {
+        VStack(spacing: 0) {
+            ForEach(devices) { device in
+                ReorderableDeviceRow(
+                    device: device,
+                    isDragging: draggingItem?.id == device.id,
+                    dragOffset: draggingItem?.id == device.id ? dragOffset : 0,
+                    onTap: { onTap(device) },
+                    onDragChanged: { value in
+                        if draggingItem == nil {
+                            draggingItem = device
+                            let generator = UIImpactFeedbackGenerator(style: .medium)
+                            generator.impactOccurred()
+                        }
+                        dragOffset = value.translation.height
+                        checkForReorder(device: device)
+                    },
+                    onDragEnded: {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            draggingItem = nil
+                            dragOffset = 0
+                        }
+                        onReorder()
+                    }
+                )
+                .zIndex(draggingItem?.id == device.id ? 1 : 0)
+            }
+        }
+    }
+    
+    private func checkForReorder(device: DeviceItem) {
+        guard let currentIndex = devices.firstIndex(where: { $0.id == device.id }) else { return }
+        
+        let rowHeight: CGFloat = 48
+        let threshold = rowHeight * 0.6
+        
+        if dragOffset > threshold && currentIndex < devices.count - 1 {
+            withAnimation(.easeInOut(duration: 0.2)) {
+                devices.swapAt(currentIndex, currentIndex + 1)
+            }
+            dragOffset -= rowHeight
+            let generator = UIImpactFeedbackGenerator(style: .light)
+            generator.impactOccurred()
+        } else if dragOffset < -threshold && currentIndex > 0 {
+            withAnimation(.easeInOut(duration: 0.2)) {
+                devices.swapAt(currentIndex, currentIndex - 1)
+            }
+            dragOffset += rowHeight
+            let generator = UIImpactFeedbackGenerator(style: .light)
+            generator.impactOccurred()
+        }
+    }
+}
+
+// MARK: - Reorderable Device Row
+struct ReorderableDeviceRow: View {
+    let device: DeviceItem
+    let isDragging: Bool
+    let dragOffset: CGFloat
+    let onTap: () -> Void
+    let onDragChanged: (DragGesture.Value) -> Void
+    let onDragEnded: () -> Void
+    
+    var body: some View {
+        HStack(spacing: 12) {
+            // 拖拽手柄 - 直接响应拖拽
+            Image(systemName: "line.3.horizontal")
+                .font(.system(size: 14))
+                .foregroundColor(isDragging ? .hemoryBlue : .hemoryGray600)
+                .frame(width: 30, height: 44)
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture()
+                        .onChanged(onDragChanged)
+                        .onEnded { _ in onDragEnded() }
+                )
+            
+            // 点击区域
+            Button(action: onTap) {
+                HStack(spacing: 12) {
+                    Image(systemName: device.icon)
+                        .font(.system(size: 18))
+                        .foregroundColor(isDragging ? .hemoryBlue : .hemoryGray500)
+                        .frame(width: 24)
+                    Text(device.name)
+                        .font(HemoryFont.body())
+                        .foregroundColor(isDragging ? .white : .hemoryGray400)
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 12))
+                        .foregroundColor(.hemoryGray600)
+                }
+            }
+        }
+        .padding(.leading, HemorySpacing.md)
+        .padding(.trailing, HemorySpacing.lg)
+        .padding(.vertical, 2)
+        .background(isDragging ? Color.hemoryBlue.opacity(0.15) : Color.clear)
+        .cornerRadius(HemoryRadius.sm)
+        .offset(y: dragOffset)
+        .scaleEffect(isDragging ? 1.02 : 1.0)
+        .shadow(color: isDragging ? Color.black.opacity(0.2) : Color.clear, radius: 8, y: 4)
+    }
+}
+
+// MARK: - Draggable Device Row (Legacy - kept for reference)
+struct DraggableDeviceRow: View {
+    let device: DeviceItem
+    let onTap: () -> Void
+    let onDrag: () -> Void
+    let onDrop: (DeviceItem) -> Void
+    
+    var body: some View {
+        Button(action: onTap) {
+            HStack(spacing: 12) {
+                Image(systemName: "line.3.horizontal")
+                    .font(.system(size: 14))
+                    .foregroundColor(.hemoryGray600)
+                Image(systemName: device.icon)
+                    .font(.system(size: 18))
+                    .foregroundColor(.hemoryGray500)
+                    .frame(width: 24)
+                Text(device.name)
+                    .font(HemoryFont.body())
+                    .foregroundColor(.hemoryGray400)
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 12))
+                    .foregroundColor(.hemoryGray600)
+            }
+            .padding(.horizontal, HemorySpacing.lg)
+            .padding(.vertical, 12)
+            .contentShape(Rectangle())
+        }
+        .draggable(device) {
+            // 拖拽预览
+            HStack(spacing: 12) {
+                Image(systemName: device.icon)
+                    .font(.system(size: 18))
+                    .foregroundColor(.hemoryBlue)
+                Text(device.name)
+                    .font(HemoryFont.body())
+                    .foregroundColor(.white)
+            }
+            .padding(.horizontal, HemorySpacing.md)
+            .padding(.vertical, 8)
+            .background(Color.hemoryBlue.opacity(0.8))
+            .cornerRadius(HemoryRadius.sm)
+            .onAppear { onDrag() }
+        }
+        .dropDestination(for: DeviceItem.self) { items, _ in
+            guard let droppedDevice = items.first else { return false }
+            onDrop(droppedDevice)
+            return true
+        }
     }
 }
 
