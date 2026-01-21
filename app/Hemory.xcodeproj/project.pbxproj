@@ -7,10 +7,23 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		082C7C37B0B69DCCFFE03755 /* BreathingAuraView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B69BED5C9ED04D988BEBD6D /* BreathingAuraView.swift */; };
+		12C223BDB002F5544A7ECD1D /* WatchMainView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49B7E086D214A70749497AD0 /* WatchMainView.swift */; };
+		1C3E00CA07F366E7BDBD0079 /* CalendarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 44EE3093FB586088788D1DBE /* CalendarView.swift */; };
+		1D6CBF4958766675B28D5CC2 /* CalendarManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0435F502591A2BAE6AB0FAF9 /* CalendarManager.swift */; };
+		1F3A95CD3ECE3FFD8A6CF9B1 /* WidgetKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 9FD2FBB4CB723C7F9BD99366 /* WidgetKit.framework */; };
+		26B3538D69B0C39F429BBF47 /* HemoryShortcuts.swift in Sources */ = {isa = PBXBuildFile; fileRef = E48E8C31225FA01A94877098 /* HemoryShortcuts.swift */; };
+		3A19410CB11240D0C0EC2697 /* CalendarSourceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2808B795FEF0F585E7130485 /* CalendarSourceView.swift */; };
+		465E9EAE4EA0B3CA0447C6BA /* CalendarSyncManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D4FCA164485542B722932E7 /* CalendarSyncManager.swift */; };
+		5427C4FA5A6A02222429A7CC /* SyncStatisticsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3CDBB27A6F244884CC652D2F /* SyncStatisticsView.swift */; };
+		776F618B451EDAD334049B5A /* HemoryWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7017417315571BAE2C9BCC0E /* HemoryWidget.swift */; };
+		78ED70B382BA16675D6D25B8 /* Hemory Watch Widget.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = DE92D8425D3C2E587487F7C7 /* Hemory Watch Widget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		87D81A0739250029DF6152E6 /* CalendarIntegrationExample.swift in Sources */ = {isa = PBXBuildFile; fileRef = D111C356ABDA9821E0E025A4 /* CalendarIntegrationExample.swift */; };
+		99524DF971E7DB4240B82ABA /* Recording.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A1FCFB95B5EC9FF4809FD4F /* Recording.swift */; };
+		9AF6C0022909D2A140179C7C /* RecordingViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4444FC33CAD57D7476EC8D79 /* RecordingViewModel.swift */; };
 		A10000010000000000000001 /* HemoryApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000001 /* HemoryApp.swift */; };
 		A10000010000000000000002 /* MainView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000002 /* MainView.swift */; };
 		A10000010000000000000003 /* HomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000003 /* HomeView.swift */; };
-		A10000010000000000000004 /* CalendarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000004 /* CalendarView.swift */; };
 		A10000010000000000000005 /* PersonaView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000005 /* PersonaView.swift */; };
 		A10000010000000000000006 /* AuthView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000006 /* AuthView.swift */; };
 		A10000010000000000000007 /* SidebarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000007 /* SidebarView.swift */; };
@@ -22,10 +35,10 @@
 		A10000010000000000000013 /* KeychainService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000013 /* KeychainService.swift */; };
 		A10000010000000000000014 /* EnvironmentConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000014 /* EnvironmentConfig.swift */; };
 		A10000010000000000000015 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000015 /* Assets.xcassets */; };
-		A10000010000000000000020 /* BluetoothManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000020 /* BluetoothManager.swift */; };
-		A10000010000000000000019 /* BluetoothLogManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000019 /* BluetoothLogManager.swift */; };
 		A10000010000000000000017 /* WiFiManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000017 /* WiFiManager.swift */; };
 		A10000010000000000000018 /* RecordingCardSyncService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000018 /* RecordingCardSyncService.swift */; };
+		A10000010000000000000019 /* BluetoothLogManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000019 /* BluetoothLogManager.swift */; };
+		A10000010000000000000020 /* BluetoothManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000020 /* BluetoothManager.swift */; };
 		A10000010000000000000021 /* TTSService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000021 /* TTSService.swift */; };
 		A10000010000000000000022 /* VADService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000022 /* VADService.swift */; };
 		A10000010000000000000023 /* LocalSpeechService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000023 /* LocalSpeechService.swift */; };
@@ -42,11 +55,6 @@
 		A10000010000000000000034 /* LocalStorageService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000034 /* LocalStorageService.swift */; };
 		A10000010000000000000035 /* OpusProcessorWrapper.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000035 /* OpusProcessorWrapper.swift */; };
 		A10000010000000000000036 /* RecordingDeviceService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000036 /* RecordingDeviceService.swift */; };
-		A10000010000000000000060 /* TaskQueue.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000060 /* TaskQueue.swift */; };
-		A10000010000000000000061 /* BackgroundTaskManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000061 /* BackgroundTaskManager.swift */; };
-		A10000010000000000000062 /* BackgroundURLSessionManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000062 /* BackgroundURLSessionManager.swift */; };
-		A10000010000000000000063 /* TaskQueueDebugView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000063 /* TaskQueueDebugView.swift */; };
-		A10000010000000000000064 /* ShakeGesture.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000064 /* ShakeGesture.swift */; };
 		A10000010000000000000040 /* libopus.a in Frameworks */ = {isa = PBXBuildFile; fileRef = A20000010000000000000040 /* libopus.a */; };
 		A10000010000000000000041 /* libopus_processor.a in Frameworks */ = {isa = PBXBuildFile; fileRef = A20000010000000000000041 /* libopus_processor.a */; };
 		A10000010000000000000042 /* libaily_kissfft_rms_filter-lib.a in Frameworks */ = {isa = PBXBuildFile; fileRef = A20000010000000000000042 /* libaily_kissfft_rms_filter-lib.a */; };
@@ -56,26 +64,79 @@
 		A10000010000000000000053 /* TopicView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000053 /* TopicView.swift */; };
 		A10000010000000000000054 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000054 /* SettingsView.swift */; };
 		A10000010000000000000055 /* GlobalStatusBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000055 /* GlobalStatusBar.swift */; };
+		A10000010000000000000060 /* TaskQueue.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000060 /* TaskQueue.swift */; };
+		A10000010000000000000061 /* BackgroundTaskManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000061 /* BackgroundTaskManager.swift */; };
+		A10000010000000000000062 /* BackgroundURLSessionManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000062 /* BackgroundURLSessionManager.swift */; };
+		A10000010000000000000063 /* TaskQueueDebugView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000063 /* TaskQueueDebugView.swift */; };
+		A10000010000000000000064 /* ShakeGesture.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000064 /* ShakeGesture.swift */; };
 		A10000010000000000000070 /* RecordingCardSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000070 /* RecordingCardSettingsView.swift */; };
 		A10000010000000000000071 /* RecordingCardSettingsViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000071 /* RecordingCardSettingsViewModel.swift */; };
 		A10000010000000000000072 /* RecordingCardFilesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000072 /* RecordingCardFilesView.swift */; };
 		A10000010000000000000073 /* WatchSyncView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000073 /* WatchSyncView.swift */; };
 		A10000010000000000000074 /* DevicePriorityService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000074 /* DevicePriorityService.swift */; };
+		AA72CF2DA6D224373CC86831 /* SwiftUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 0B6BE3CC2EDC0C924694D4CF /* SwiftUI.framework */; };
 		B10000010000000000000001 /* HemoryWatchApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000010000000000000001 /* HemoryWatchApp.swift */; };
-		B10000010000000000000002 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000010000000000000002 /* ContentView.swift */; };
 		B10000010000000000000003 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B20000010000000000000003 /* Assets.xcassets */; };
-		B10000010000000000000004 /* WatchAudioService.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000010000000000000005 /* WatchAudioService.swift */; };
-		B10000010000000000000005 /* WaveformView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000010000000000000006 /* WaveformView.swift */; };
+		B789418C3EF2EEB84225897C /* StartRecordingIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = BCA25EFE785D9DEFA2C29A31 /* StartRecordingIntent.swift */; };
+		B7C3218BB7FE71157902B002 /* WatchSessionManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 93BEBE7EE32EF16C11AC5BB0 /* WatchSessionManager.swift */; };
+		B9F66C39E7802052C6C489D1 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C6BE1B20388DAEBF833AD351 /* Foundation.framework */; };
+		E08D9FF2310EDBAC3A222EDB /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 1B2CB96D0FA828F744764E70 /* Assets.xcassets */; };
+		E6E9CB8A9EBC0F26AA22E8A6 /* MemoriesListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 248866B40A7CFD6EBFABBA35 /* MemoriesListView.swift */; };
+		EBD91E29A69D9310B1F21EBC /* AuraSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F253838E6ED84A6CCD38B8DE /* AuraSettingsView.swift */; };
+		F4AAE65134F26DC4582B2EBE /* AddCalendarSourceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE63E7A5B2B40480D191768D /* AddCalendarSourceView.swift */; };
 		F50A66EB3AA8DF74CE0B372C /* TopicDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7585FE0CC0C6D8A0171A1ECF /* TopicDetailView.swift */; };
+		F9A6E4EC2C0F14B2A85C5EA1 /* AuraPlaybackDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CDEE987D0C79976A76C2E4D5 /* AuraPlaybackDetailView.swift */; };
 /* End PBXBuildFile section */
 
+/* Begin PBXContainerItemProxy section */
+		F6FBE107AF576873758E3E4D /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A80000010000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 9CF31FA80A876067011B405F;
+			remoteInfo = "Hemory Watch Widget";
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		19305D3ECB4E8DA9565044FB /* Embed App Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				78ED70B382BA16675D6D25B8 /* Hemory Watch Widget.appex in Embed App Extensions */,
+			);
+			name = "Embed App Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
 /* Begin PBXFileReference section */
-		7585FE0CC0C6D8A0171A1ECF /* TopicDetailView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = TopicDetailView.swift; path = TopicDetailView.swift; sourceTree = "<group>"; };
+		0435F502591A2BAE6AB0FAF9 /* CalendarManager.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CalendarManager.swift; sourceTree = "<group>"; };
+		0A1FCFB95B5EC9FF4809FD4F /* Recording.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Recording.swift; path = Models/Recording.swift; sourceTree = "<group>"; };
+		0B6BE3CC2EDC0C924694D4CF /* SwiftUI.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; path = SwiftUI.framework; sourceTree = "<group>"; };
+		1B2CB96D0FA828F744764E70 /* Assets.xcassets */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		248866B40A7CFD6EBFABBA35 /* MemoriesListView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MemoriesListView.swift; path = Views/MemoriesListView.swift; sourceTree = "<group>"; };
+		25B55C1496D58CDA5B72CE16 /* CalendarSourceView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CalendarSourceView.swift; sourceTree = "<group>"; };
+		2610D11D8BEFD09B23C59E0F /* CalendarManager.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CalendarManager.swift; sourceTree = "<group>"; };
+		2808B795FEF0F585E7130485 /* CalendarSourceView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CalendarSourceView.swift; sourceTree = "<group>"; };
+		2D4FCA164485542B722932E7 /* CalendarSyncManager.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CalendarSyncManager.swift; sourceTree = "<group>"; };
+		2D6CE5BB133FCAB60CB546A5 /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		3CDBB27A6F244884CC652D2F /* SyncStatisticsView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SyncStatisticsView.swift; sourceTree = "<group>"; };
+		4444FC33CAD57D7476EC8D79 /* RecordingViewModel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = RecordingViewModel.swift; path = ViewModels/RecordingViewModel.swift; sourceTree = "<group>"; };
+		44EE3093FB586088788D1DBE /* CalendarView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CalendarView.swift; sourceTree = "<group>"; };
+		49B7E086D214A70749497AD0 /* WatchMainView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = WatchMainView.swift; path = Views/WatchMainView.swift; sourceTree = "<group>"; };
+		4B69BED5C9ED04D988BEBD6D /* BreathingAuraView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = BreathingAuraView.swift; path = Views/BreathingAuraView.swift; sourceTree = "<group>"; };
+		7017417315571BAE2C9BCC0E /* HemoryWidget.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = HemoryWidget.swift; sourceTree = "<group>"; };
+		7585FE0CC0C6D8A0171A1ECF /* TopicDetailView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TopicDetailView.swift; sourceTree = "<group>"; };
+		93BEBE7EE32EF16C11AC5BB0 /* WatchSessionManager.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = WatchSessionManager.swift; path = Services/WatchSessionManager.swift; sourceTree = "<group>"; };
+		9EE1FB1E9D73DDD1308D4CBF /* AddCalendarSourceView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AddCalendarSourceView.swift; sourceTree = "<group>"; };
+		9FD2FBB4CB723C7F9BD99366 /* WidgetKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; path = WidgetKit.framework; sourceTree = "<group>"; };
 		A20000010000000000000000 /* Hemory.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Hemory.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A20000010000000000000001 /* HemoryApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HemoryApp.swift; sourceTree = "<group>"; };
 		A20000010000000000000002 /* MainView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainView.swift; sourceTree = "<group>"; };
 		A20000010000000000000003 /* HomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeView.swift; sourceTree = "<group>"; };
-		A20000010000000000000004 /* CalendarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarView.swift; sourceTree = "<group>"; };
 		A20000010000000000000005 /* PersonaView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PersonaView.swift; sourceTree = "<group>"; };
 		A20000010000000000000006 /* AuthView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthView.swift; sourceTree = "<group>"; };
 		A20000010000000000000007 /* SidebarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarView.swift; sourceTree = "<group>"; };
@@ -88,6 +149,9 @@
 		A20000010000000000000014 /* EnvironmentConfig.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EnvironmentConfig.swift; sourceTree = "<group>"; };
 		A20000010000000000000015 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		A20000010000000000000016 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		A20000010000000000000017 /* WiFiManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WiFiManager.swift; sourceTree = "<group>"; };
+		A20000010000000000000018 /* RecordingCardSyncService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingCardSyncService.swift; sourceTree = "<group>"; };
+		A20000010000000000000019 /* BluetoothLogManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BluetoothLogManager.swift; sourceTree = "<group>"; };
 		A20000010000000000000020 /* BluetoothManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BluetoothManager.swift; sourceTree = "<group>"; };
 		A20000010000000000000021 /* TTSService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TTSService.swift; sourceTree = "<group>"; };
 		A20000010000000000000022 /* VADService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VADService.swift; sourceTree = "<group>"; };
@@ -105,11 +169,6 @@
 		A20000010000000000000034 /* LocalStorageService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalStorageService.swift; sourceTree = "<group>"; };
 		A20000010000000000000035 /* OpusProcessorWrapper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpusProcessorWrapper.swift; sourceTree = "<group>"; };
 		A20000010000000000000036 /* RecordingDeviceService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingDeviceService.swift; sourceTree = "<group>"; };
-		A20000010000000000000060 /* TaskQueue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskQueue.swift; sourceTree = "<group>"; };
-		A20000010000000000000061 /* BackgroundTaskManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundTaskManager.swift; sourceTree = "<group>"; };
-		A20000010000000000000062 /* BackgroundURLSessionManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundURLSessionManager.swift; sourceTree = "<group>"; };
-		A20000010000000000000063 /* TaskQueueDebugView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskQueueDebugView.swift; sourceTree = "<group>"; };
-		A20000010000000000000064 /* ShakeGesture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShakeGesture.swift; sourceTree = "<group>"; };
 		A20000010000000000000037 /* Hemory-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "Hemory-Bridging-Header.h"; sourceTree = "<group>"; };
 		A20000010000000000000038 /* opus_processor.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = opus_processor.h; sourceTree = "<group>"; };
 		A20000010000000000000040 /* libopus.a */ = {isa = PBXFileReference; lastKnownFileType = archive.ar; path = libopus.a; sourceTree = "<group>"; };
@@ -121,23 +180,41 @@
 		A20000010000000000000053 /* TopicView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TopicView.swift; sourceTree = "<group>"; };
 		A20000010000000000000054 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		A20000010000000000000055 /* GlobalStatusBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlobalStatusBar.swift; sourceTree = "<group>"; };
+		A20000010000000000000060 /* TaskQueue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskQueue.swift; sourceTree = "<group>"; };
+		A20000010000000000000061 /* BackgroundTaskManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundTaskManager.swift; sourceTree = "<group>"; };
+		A20000010000000000000062 /* BackgroundURLSessionManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundURLSessionManager.swift; sourceTree = "<group>"; };
+		A20000010000000000000063 /* TaskQueueDebugView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskQueueDebugView.swift; sourceTree = "<group>"; };
+		A20000010000000000000064 /* ShakeGesture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShakeGesture.swift; sourceTree = "<group>"; };
 		A20000010000000000000070 /* RecordingCardSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingCardSettingsView.swift; sourceTree = "<group>"; };
 		A20000010000000000000071 /* RecordingCardSettingsViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingCardSettingsViewModel.swift; sourceTree = "<group>"; };
 		A20000010000000000000072 /* RecordingCardFilesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingCardFilesView.swift; sourceTree = "<group>"; };
 		A20000010000000000000073 /* WatchSyncView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchSyncView.swift; sourceTree = "<group>"; };
 		A20000010000000000000074 /* DevicePriorityService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DevicePriorityService.swift; sourceTree = "<group>"; };
-		A20000010000000000000019 /* BluetoothLogManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BluetoothLogManager.swift; sourceTree = "<group>"; };
-		A20000010000000000000017 /* WiFiManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WiFiManager.swift; sourceTree = "<group>"; };
-		A20000010000000000000018 /* RecordingCardSyncService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingCardSyncService.swift; sourceTree = "<group>"; };
 		B20000010000000000000000 /* Hemory Watch App.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Hemory Watch App.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		B20000010000000000000001 /* HemoryWatchApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HemoryWatchApp.swift; sourceTree = "<group>"; };
-		B20000010000000000000002 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
 		B20000010000000000000003 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
-		B20000010000000000000005 /* WatchAudioService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchAudioService.swift; sourceTree = "<group>"; };
-		B20000010000000000000006 /* WaveformView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WaveformView.swift; sourceTree = "<group>"; };
+		BCA25EFE785D9DEFA2C29A31 /* StartRecordingIntent.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = StartRecordingIntent.swift; path = Intents/StartRecordingIntent.swift; sourceTree = "<group>"; };
+		C6BE1B20388DAEBF833AD351 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = Platforms/WatchOS.platform/Developer/SDKs/WatchOS11.0.sdk/System/Library/Frameworks/Foundation.framework; sourceTree = DEVELOPER_DIR; };
+		CDEE987D0C79976A76C2E4D5 /* AuraPlaybackDetailView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AuraPlaybackDetailView.swift; path = Views/AuraPlaybackDetailView.swift; sourceTree = "<group>"; };
+		D111C356ABDA9821E0E025A4 /* CalendarIntegrationExample.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CalendarIntegrationExample.swift; sourceTree = "<group>"; };
+		DE63E7A5B2B40480D191768D /* AddCalendarSourceView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AddCalendarSourceView.swift; sourceTree = "<group>"; };
+		DE92D8425D3C2E587487F7C7 /* Hemory Watch Widget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = "Hemory Watch Widget.appex"; sourceTree = BUILT_PRODUCTS_DIR; };
+		E48E8C31225FA01A94877098 /* HemoryShortcuts.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = HemoryShortcuts.swift; path = Intents/HemoryShortcuts.swift; sourceTree = "<group>"; };
+		E9D09C68B4C27DEEADCC7160 /* CalendarIntegrationExample.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CalendarIntegrationExample.swift; sourceTree = "<group>"; };
+		F253838E6ED84A6CCD38B8DE /* AuraSettingsView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AuraSettingsView.swift; path = Views/AuraSettingsView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
+		902F250849FF7756B3A3573C /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B9F66C39E7802052C6C489D1 /* Foundation.framework in Frameworks */,
+				1F3A95CD3ECE3FFD8A6CF9B1 /* WidgetKit.framework in Frameworks */,
+				AA72CF2DA6D224373CC86831 /* SwiftUI.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		A30000010000000000000001 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
@@ -158,12 +235,77 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		43B99149E5C2A3DCB54A4E7A /* Views */ = {
+			isa = PBXGroup;
+			children = (
+				4B69BED5C9ED04D988BEBD6D /* BreathingAuraView.swift */,
+				CDEE987D0C79976A76C2E4D5 /* AuraPlaybackDetailView.swift */,
+				49B7E086D214A70749497AD0 /* WatchMainView.swift */,
+				248866B40A7CFD6EBFABBA35 /* MemoriesListView.swift */,
+				F253838E6ED84A6CCD38B8DE /* AuraSettingsView.swift */,
+			);
+			name = Views;
+			sourceTree = "<group>";
+		};
+		693090A5163DB73BE817631D /* Services */ = {
+			isa = PBXGroup;
+			children = (
+				EB2EA86D847D76D6196BADF1 /* Calendar */,
+			);
+			name = Services;
+			sourceTree = "<group>";
+		};
+		6DC72F21ACC0E5C981AF1964 /* Calendar */ = {
+			isa = PBXGroup;
+			children = (
+				25B55C1496D58CDA5B72CE16 /* CalendarSourceView.swift */,
+				E9D09C68B4C27DEEADCC7160 /* CalendarIntegrationExample.swift */,
+				9EE1FB1E9D73DDD1308D4CBF /* AddCalendarSourceView.swift */,
+				2808B795FEF0F585E7130485 /* CalendarSourceView.swift */,
+				D111C356ABDA9821E0E025A4 /* CalendarIntegrationExample.swift */,
+				DE63E7A5B2B40480D191768D /* AddCalendarSourceView.swift */,
+				3CDBB27A6F244884CC652D2F /* SyncStatisticsView.swift */,
+			);
+			name = Calendar;
+			path = Views/Calendar;
+			sourceTree = "<group>";
+		};
+		856EEA3B232B9CBEEA8CF3CC /* Hemory Watch Widget */ = {
+			isa = PBXGroup;
+			children = (
+				7017417315571BAE2C9BCC0E /* HemoryWidget.swift */,
+				2D6CE5BB133FCAB60CB546A5 /* Info.plist */,
+				1B2CB96D0FA828F744764E70 /* Assets.xcassets */,
+			);
+			path = "Hemory Watch Widget";
+			sourceTree = "<group>";
+		};
+		9FAB37B57C80721A1B6C6094 /* Models */ = {
+			isa = PBXGroup;
+			children = (
+				0A1FCFB95B5EC9FF4809FD4F /* Recording.swift */,
+			);
+			name = Models;
+			sourceTree = "<group>";
+		};
+		A1881B33754B72A8FD58E15E /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+				B1E4DE84E93816297612B7AC /* watchOS */,
+				9FD2FBB4CB723C7F9BD99366 /* WidgetKit.framework */,
+				0B6BE3CC2EDC0C924694D4CF /* SwiftUI.framework */,
+			);
+			name = Frameworks;
+			sourceTree = "<group>";
+		};
 		A40000010000000000000001 = {
 			isa = PBXGroup;
 			children = (
 				A40000010000000000000002 /* Hemory */,
 				B40000010000000000000001 /* Hemory Watch App */,
 				A40000010000000000000099 /* Products */,
+				A1881B33754B72A8FD58E15E /* Frameworks */,
+				856EEA3B232B9CBEEA8CF3CC /* Hemory Watch Widget */,
 			);
 			sourceTree = "<group>";
 		};
@@ -179,6 +321,8 @@
 				A40000010000000000000006 /* Presentation */,
 				A40000010000000000000007 /* Resources */,
 				A40000010000000000000012 /* SDK */,
+				693090A5163DB73BE817631D /* Services */,
+				A90C0CC2027BEB8FE0841936 /* Views */,
 			);
 			path = Hemory;
 			sourceTree = "<group>";
@@ -280,7 +424,6 @@
 			children = (
 				A20000010000000000000002 /* MainView.swift */,
 				A20000010000000000000003 /* HomeView.swift */,
-				A20000010000000000000004 /* CalendarView.swift */,
 				A20000010000000000000005 /* PersonaView.swift */,
 				A20000010000000000000006 /* AuthView.swift */,
 				A20000010000000000000007 /* SidebarView.swift */,
@@ -293,6 +436,7 @@
 				A20000010000000000000073 /* WatchSyncView.swift */,
 				A20000010000000000000063 /* TaskQueueDebugView.swift */,
 				7585FE0CC0C6D8A0171A1ECF /* TopicDetailView.swift */,
+				44EE3093FB586088788D1DBE /* CalendarView.swift */,
 			);
 			path = Views;
 			sourceTree = "<group>";
@@ -318,14 +462,6 @@
 			path = Theme;
 			sourceTree = "<group>";
 		};
-		A40000010000000000000015 /* ViewModels */ = {
-			isa = PBXGroup;
-			children = (
-				A20000010000000000000071 /* RecordingCardSettingsViewModel.swift */,
-			);
-			path = ViewModels;
-			sourceTree = "<group>";
-		};
 		A40000010000000000000014 /* TaskQueue */ = {
 			isa = PBXGroup;
 			children = (
@@ -336,23 +472,50 @@
 			path = TaskQueue;
 			sourceTree = "<group>";
 		};
+		A40000010000000000000015 /* ViewModels */ = {
+			isa = PBXGroup;
+			children = (
+				A20000010000000000000071 /* RecordingCardSettingsViewModel.swift */,
+			);
+			path = ViewModels;
+			sourceTree = "<group>";
+		};
 		A40000010000000000000099 /* Products */ = {
 			isa = PBXGroup;
 			children = (
 				A20000010000000000000000 /* Hemory.app */,
 				B20000010000000000000000 /* Hemory Watch App.app */,
+				DE92D8425D3C2E587487F7C7 /* Hemory Watch Widget.appex */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		A90C0CC2027BEB8FE0841936 /* Views */ = {
+			isa = PBXGroup;
+			children = (
+				6DC72F21ACC0E5C981AF1964 /* Calendar */,
+			);
+			name = Views;
+			sourceTree = "<group>";
+		};
+		B1E4DE84E93816297612B7AC /* watchOS */ = {
+			isa = PBXGroup;
+			children = (
+				C6BE1B20388DAEBF833AD351 /* Foundation.framework */,
+			);
+			name = watchOS;
 			sourceTree = "<group>";
 		};
 		B40000010000000000000001 /* Hemory Watch App */ = {
 			isa = PBXGroup;
 			children = (
 				B20000010000000000000001 /* HemoryWatchApp.swift */,
-				B20000010000000000000002 /* ContentView.swift */,
-				B20000010000000000000005 /* WatchAudioService.swift */,
-				B20000010000000000000006 /* WaveformView.swift */,
 				B40000010000000000000002 /* Resources */,
+				9FAB37B57C80721A1B6C6094 /* Models */,
+				F03EAC179AD406CAA0671FEA /* Services */,
+				F9585B94B47BE3EF72F8FBC0 /* ViewModels */,
+				43B99149E5C2A3DCB54A4E7A /* Views */,
+				F354E711E0A8BDAC4F304281 /* Intents */,
 			);
 			path = "Hemory Watch App";
 			sourceTree = "<group>";
@@ -365,9 +528,62 @@
 			path = Resources;
 			sourceTree = "<group>";
 		};
+		EB2EA86D847D76D6196BADF1 /* Calendar */ = {
+			isa = PBXGroup;
+			children = (
+				2610D11D8BEFD09B23C59E0F /* CalendarManager.swift */,
+				0435F502591A2BAE6AB0FAF9 /* CalendarManager.swift */,
+				2D4FCA164485542B722932E7 /* CalendarSyncManager.swift */,
+			);
+			name = Calendar;
+			path = Services/Calendar;
+			sourceTree = "<group>";
+		};
+		F03EAC179AD406CAA0671FEA /* Services */ = {
+			isa = PBXGroup;
+			children = (
+				93BEBE7EE32EF16C11AC5BB0 /* WatchSessionManager.swift */,
+			);
+			name = Services;
+			sourceTree = "<group>";
+		};
+		F354E711E0A8BDAC4F304281 /* Intents */ = {
+			isa = PBXGroup;
+			children = (
+				BCA25EFE785D9DEFA2C29A31 /* StartRecordingIntent.swift */,
+				E48E8C31225FA01A94877098 /* HemoryShortcuts.swift */,
+			);
+			name = Intents;
+			sourceTree = "<group>";
+		};
+		F9585B94B47BE3EF72F8FBC0 /* ViewModels */ = {
+			isa = PBXGroup;
+			children = (
+				4444FC33CAD57D7476EC8D79 /* RecordingViewModel.swift */,
+			);
+			name = ViewModels;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
+		9CF31FA80A876067011B405F /* Hemory Watch Widget */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = F7712D16F59BAAB18C8C155D /* Build configuration list for PBXNativeTarget "Hemory Watch Widget" */;
+			buildPhases = (
+				047DE6F52167E94BFFD41EE1 /* Sources */,
+				902F250849FF7756B3A3573C /* Frameworks */,
+				D9FD81084A9450C4389586FC /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = "Hemory Watch Widget";
+			productName = "Hemory Watch Widget";
+			productReference = DE92D8425D3C2E587487F7C7 /* Hemory Watch Widget.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 		A50000010000000000000001 /* Hemory */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = A70000010000000000000001 /* Build configuration list for PBXNativeTarget "Hemory" */;
@@ -392,10 +608,12 @@
 				B60000010000000000000001 /* Sources */,
 				B30000010000000000000001 /* Frameworks */,
 				B60000010000000000000002 /* Resources */,
+				19305D3ECB4E8DA9565044FB /* Embed App Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				03E1D5B5AC71E04580087801 /* PBXTargetDependency */,
 			);
 			name = "Hemory Watch App";
 			productName = "Hemory Watch App";
@@ -436,6 +654,7 @@
 			targets = (
 				A50000010000000000000001 /* Hemory */,
 				B50000010000000000000001 /* Hemory Watch App */,
+				9CF31FA80A876067011B405F /* Hemory Watch Widget */,
 			);
 		};
 /* End PBXProject section */
@@ -457,9 +676,25 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		D9FD81084A9450C4389586FC /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				E08D9FF2310EDBAC3A222EDB /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
+		047DE6F52167E94BFFD41EE1 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				776F618B451EDAD334049B5A /* HemoryWidget.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		A60000010000000000000001 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -467,7 +702,6 @@
 				A10000010000000000000001 /* HemoryApp.swift in Sources */,
 				A10000010000000000000002 /* MainView.swift in Sources */,
 				A10000010000000000000003 /* HomeView.swift in Sources */,
-				A10000010000000000000004 /* CalendarView.swift in Sources */,
 				A10000010000000000000005 /* PersonaView.swift in Sources */,
 				A10000010000000000000006 /* AuthView.swift in Sources */,
 				A10000010000000000000007 /* SidebarView.swift in Sources */,
@@ -515,6 +749,13 @@
 				A10000010000000000000063 /* TaskQueueDebugView.swift in Sources */,
 				A10000010000000000000064 /* ShakeGesture.swift in Sources */,
 				F50A66EB3AA8DF74CE0B372C /* TopicDetailView.swift in Sources */,
+				1C3E00CA07F366E7BDBD0079 /* CalendarView.swift in Sources */,
+				1D6CBF4958766675B28D5CC2 /* CalendarManager.swift in Sources */,
+				3A19410CB11240D0C0EC2697 /* CalendarSourceView.swift in Sources */,
+				87D81A0739250029DF6152E6 /* CalendarIntegrationExample.swift in Sources */,
+				F4AAE65134F26DC4582B2EBE /* AddCalendarSourceView.swift in Sources */,
+				465E9EAE4EA0B3CA0447C6BA /* CalendarSyncManager.swift in Sources */,
+				5427C4FA5A6A02222429A7CC /* SyncStatisticsView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -523,15 +764,48 @@
 			buildActionMask = 2147483647;
 			files = (
 				B10000010000000000000001 /* HemoryWatchApp.swift in Sources */,
-				B10000010000000000000002 /* ContentView.swift in Sources */,
-				B10000010000000000000004 /* WatchAudioService.swift in Sources */,
-				B10000010000000000000005 /* WaveformView.swift in Sources */,
+				99524DF971E7DB4240B82ABA /* Recording.swift in Sources */,
+				B7C3218BB7FE71157902B002 /* WatchSessionManager.swift in Sources */,
+				9AF6C0022909D2A140179C7C /* RecordingViewModel.swift in Sources */,
+				082C7C37B0B69DCCFFE03755 /* BreathingAuraView.swift in Sources */,
+				F9A6E4EC2C0F14B2A85C5EA1 /* AuraPlaybackDetailView.swift in Sources */,
+				12C223BDB002F5544A7ECD1D /* WatchMainView.swift in Sources */,
+				E6E9CB8A9EBC0F26AA22E8A6 /* MemoriesListView.swift in Sources */,
+				EBD91E29A69D9310B1F21EBC /* AuraSettingsView.swift in Sources */,
+				B789418C3EF2EEB84225897C /* StartRecordingIntent.swift in Sources */,
+				26B3538D69B0C39F429BBF47 /* HemoryShortcuts.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
 
+/* Begin PBXTargetDependency section */
+		03E1D5B5AC71E04580087801 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			name = "Hemory Watch Widget";
+			target = 9CF31FA80A876067011B405F /* Hemory Watch Widget */;
+			targetProxy = F6FBE107AF576873758E3E4D /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
 /* Begin XCBuildConfiguration section */
+		1FF66F89366DA4AFC91531E3 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				ASSETCATALOG_COMPILER_WIDGET_BACKGROUND_COLOR_NAME = WidgetBackground;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = "Hemory Watch Widget/Info.plist";
+				PRODUCT_BUNDLE_IDENTIFIER = com.hemory.app.watchkitapp.widget;
+				PRODUCT_NAME = "Hemory Watch Widget";
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 10.0;
+			};
+			name = Debug;
+		};
 		A90000010000000000000001 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -662,7 +936,7 @@
 					"$(PROJECT_DIR)/Hemory/SDK",
 				);
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = cn.wiz.hemory;
+				PRODUCT_BUNDLE_IDENTIFIER = com.hemory.app;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
 				SWIFT_OBJC_BRIDGING_HEADER = "Hemory/Hemory-Bridging-Header.h";
@@ -690,7 +964,7 @@
 					"$(PROJECT_DIR)/Hemory/SDK",
 				);
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = cn.wiz.hemory;
+				PRODUCT_BUNDLE_IDENTIFIER = com.hemory.app;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
 				SWIFT_OBJC_BRIDGING_HEADER = "Hemory/Hemory-Bridging-Header.h";
@@ -705,19 +979,21 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = KCS8N3QJ92;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = "Hemory Watch App/Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = Hemory;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = cn.wiz.hemory.watchkitapp;
+				PRODUCT_BUNDLE_IDENTIFIER = com.hemory.app.watchkitapp;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = watchos;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = 4;
-				WATCHOS_DEPLOYMENT_TARGET = 10.0;
+				WATCHOS_DEPLOYMENT_TARGET = 26.0;
 			};
 			name = Debug;
 		};
@@ -727,18 +1003,38 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = KCS8N3QJ92;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = "Hemory Watch App/Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = Hemory;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = cn.wiz.hemory.watchkitapp;
+				PRODUCT_BUNDLE_IDENTIFIER = com.hemory.app.watchkitapp;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = watchos;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 26.0;
+			};
+			name = Release;
+		};
+		CDF2235C33DED54F31B506DB /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				ASSETCATALOG_COMPILER_WIDGET_BACKGROUND_COLOR_NAME = WidgetBackground;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = "Hemory Watch Widget/Info.plist";
+				PRODUCT_BUNDLE_IDENTIFIER = com.hemory.app.watchkitapp.widget;
+				PRODUCT_NAME = "Hemory Watch Widget";
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 4;
+				VALIDATE_PRODUCT = YES;
 				WATCHOS_DEPLOYMENT_TARGET = 10.0;
 			};
 			name = Release;
@@ -769,6 +1065,15 @@
 			buildConfigurations = (
 				B90000010000000000000001 /* Debug */,
 				B90000010000000000000002 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		F7712D16F59BAAB18C8C155D /* Build configuration list for PBXNativeTarget "Hemory Watch Widget" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				CDF2235C33DED54F31B506DB /* Release */,
+				1FF66F89366DA4AFC91531E3 /* Debug */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

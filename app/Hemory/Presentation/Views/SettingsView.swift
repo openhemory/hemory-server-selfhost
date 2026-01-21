@@ -254,12 +254,14 @@ struct SettingsView: View {
                 .padding(.horizontal, 4)
             
             CardView(padding: 0) {
-                SettingsRow(
-                    icon: "calendar",
-                    iconColor: .orange,
-                    title: "日历源管理",
-                    subtitle: "3个日历已连接"
-                )
+                NavigationLink(destination: CalendarSourceView()) {
+                    SettingsRow(
+                        icon: "calendar",
+                        iconColor: .orange,
+                        title: "日历源管理",
+                        subtitle: "管理日历源和订阅"
+                    )
+                }
             }
         }
     }

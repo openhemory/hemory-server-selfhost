@@ -108,10 +108,8 @@ struct MainView: View {
                 
                 // Calendar View
                 if showCalendar {
-                    CalendarFullScreenView(
-                        isPresented: $showCalendar,
-                        safeAreaTop: safeArea.top
-                    )
+                    CalendarSourceView()
+                        .transition(.move(edge: .trailing))
                 }
                 
                 // Ask AI Modal

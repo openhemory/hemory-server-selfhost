@@ -1,0 +1,324 @@
+#!/usr/bin/env python3
+"""
+cc-report - Code and Token Usage Report Tool
+统计项目的token消耗和代码变更情况
+"""
+
+import os
+import sys
+import json
+import argparse
+from datetime import datetime, timedelta
+from pathlib import Path
+import subprocess
+from typing import Dict, List, Tuple, Optional
+from collections import defaultdict
+
+
+class TokenTracker:
+    """Token使用追踪器"""
+    
+    def __init__(self, project_root: Path):
+        self.project_root = project_root
+        self.data_file = project_root / ".cc-report" / "token_usage.json"
+        self.data_file.parent.mkdir(exist_ok=True)
+        
+    def load_data(self) -> Dict:
+        """加载token使用数据"""
+        if self.data_file.exists():
+            with open(self.data_file, 'r') as f:
+                return json.load(f)
+        return {"records": []}
+    
+    def save_data(self, data: Dict):
+        """保存token使用数据"""
+        with open(self.data_file, 'w') as f:
+            json.dump(data, f, indent=2)
+    
+    def add_record(self, input_tokens: int, output_tokens: int, timestamp: Optional[str] = None):
+        """添加token使用记录"""
+        data = self.load_data()
+        record = {
+            "timestamp": timestamp or datetime.now().isoformat(),
+            "input_tokens": input_tokens,
+            "output_tokens": output_tokens,
+            "total_tokens": input_tokens + output_tokens
+        }
+        data["records"].append(record)
+        self.save_data(data)
+    
+    def get_stats(self, days: Optional[int] = None) -> Dict:
+        """获取token使用统计
+        
+        Args:
+            days: 统计最近几天的数据，None表示今天，0表示全部
+        """
+        data = self.load_data()
+        records = data.get("records", [])
+        
+        if not records:
+            return {
+                "total_tokens": 0,
+                "input_tokens": 0,
+                "output_tokens": 0,
+                "record_count": 0
+            }
+        
+        # 过滤时间范围
+        if days is not None:
+            if days == 0:  # 全部
+                filtered_records = records
+            else:
+                cutoff_date = datetime.now() - timedelta(days=days)
+                filtered_records = [
+                    r for r in records 
+                    if datetime.fromisoformat(r["timestamp"]) >= cutoff_date
+                ]
+        else:  # 今天
+            today = datetime.now().date()
+            filtered_records = [
+                r for r in records 
+                if datetime.fromisoformat(r["timestamp"]).date() == today
+            ]
+        
+        # 计算统计
+        total_input = sum(r["input_tokens"] for r in filtered_records)
+        total_output = sum(r["output_tokens"] for r in filtered_records)
+        
+        return {
+            "total_tokens": total_input + total_output,
+            "input_tokens": total_input,
+            "output_tokens": total_output,
+            "record_count": len(filtered_records)
+        }
+
+
+class GitStatsTracker:
+    """Git代码统计追踪器"""
+    
+    def __init__(self, project_root: Path):
+        self.project_root = project_root
+        
+    def _run_git_command(self, args: List[str]) -> str:
+        """运行git命令"""
+        try:
+            result = subprocess.run(
+                ["git"] + args,
+                cwd=self.project_root,
+                capture_output=True,
+                text=True,
+                check=True
+            )
+            return result.stdout.strip()
+        except subprocess.CalledProcessError as e:
+            print(f"Git命令执行失败: {e}", file=sys.stderr)
+            return ""
+    
+    def get_commits_since(self, since_date: str) -> List[str]:
+        """获取指定日期以来的提交"""
+        output = self._run_git_command([
+            "log",
+            f"--since={since_date}",
+            "--pretty=format:%H"
+        ])
+        return output.split('\n') if output else []
+    
+    def get_commit_stats(self, commit_hash: str) -> Tuple[int, int]:
+        """获取单个提交的统计信息
+        
+        Returns:
+            (additions, deletions)
+        """
+        output = self._run_git_command([
+            "show",
+            "--stat",
+            "--format=",
+            commit_hash
+        ])
+        
+        additions = 0
+        deletions = 0
+        
+        for line in output.split('\n'):
+            if '+' in line and '-' in line:
+                parts = line.split('|')
+                if len(parts) == 2:
+                    stats = parts[1].strip()
+                    if '+' in stats:
+                        plus_count = stats.count('+')
+                        minus_count = stats.count('-')
+                        additions += plus_count
+                        deletions += minus_count
+        
+        return additions, deletions
+    
+    def get_stats(self, days: Optional[int] = None) -> Dict:
+        """获取代码统计
+        
+        Args:
+            days: 统计最近几天的数据，None表示今天，0表示全部
+        """
+        # 确定时间范围
+        if days is None:  # 今天
+            since_date = datetime.now().date().isoformat()
+        elif days == 0:  # 全部
+            since_date = "1970-01-01"
+        else:
+            since_date = (datetime.now() - timedelta(days=days)).date().isoformat()
+        
+        # 获取提交列表
+        commits = self.get_commits_since(since_date)
+        
+        if not commits:
+            return {
+                "commit_count": 0,
+                "lines_added": 0,
+                "lines_deleted": 0,
+                "lines_modified": 0
+            }
+        
+        # 统计每个提交的变更
+        total_additions = 0
+        total_deletions = 0
+        
+        for commit in commits:
+            if commit:  # 跳过空行
+                additions, deletions = self.get_commit_stats(commit)
+                total_additions += additions
+                total_deletions += deletions
+        
+        return {
+            "commit_count": len(commits),
+            "lines_added": total_additions,
+            "lines_deleted": total_deletions,
+            "lines_modified": total_additions + total_deletions
+        }
+
+
+def find_project_root() -> Optional[Path]:
+    """查找项目根目录（包含.git的目录）"""
+    current = Path.cwd()
+    
+    while current != current.parent:
+        if (current / ".git").exists():
+            return current
+        current = current.parent
+    
+    return None
+
+
+def format_number(num: int) -> str:
+    """格式化数字，添加千位分隔符"""
+    return f"{num:,}"
+
+
+def print_report(token_stats: Dict, git_stats: Dict, period: str):
+    """打印报告"""
+    print("\n" + "=" * 60)
+    print(f"📊 代码与Token使用报告 - {period}")
+    print("=" * 60)
+    
+    print("\n🔤 Token使用统计:")
+    print(f"  总Token数:    {format_number(token_stats['total_tokens'])}")
+    print(f"  输入Token:    {format_number(token_stats['input_tokens'])}")
+    print(f"  输出Token:    {format_number(token_stats['output_tokens'])}")
+    print(f"  API调用次数:  {format_number(token_stats['record_count'])}")
+    
+    print("\n💻 代码变更统计:")
+    print(f"  提交次数:     {format_number(git_stats['commit_count'])}")
+    print(f"  新增代码行:   {format_number(git_stats['lines_added'])}")
+    print(f"  删除代码行:   {format_number(git_stats['lines_deleted'])}")
+    print(f"  修改代码行:   {format_number(git_stats['lines_modified'])}")
+    
+    print("\n" + "=" * 60 + "\n")
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="统计项目的token消耗和代码变更情况",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""
+示例:
+  cc-report              # 统计今天的数据
+  cc-report --days 7     # 统计过去7天的数据
+  cc-report --days 30    # 统计过去30天的数据
+  cc-report --all        # 统计全部数据
+  
+  # 添加token使用记录
+  cc-report --add-token --input 1000 --output 500
+        """
+    )
+    
+    parser.add_argument(
+        "--days",
+        type=int,
+        help="统计过去N天的数据"
+    )
+    
+    parser.add_argument(
+        "--all",
+        action="store_true",
+        help="统计全部数据"
+    )
+    
+    parser.add_argument(
+        "--add-token",
+        action="store_true",
+        help="添加token使用记录"
+    )
+    
+    parser.add_argument(
+        "--input",
+        type=int,
+        help="输入token数量"
+    )
+    
+    parser.add_argument(
+        "--output",
+        type=int,
+        help="输出token数量"
+    )
+    
+    args = parser.parse_args()
+    
+    # 查找项目根目录
+    project_root = find_project_root()
+    if not project_root:
+        print("错误: 未找到Git项目根目录", file=sys.stderr)
+        sys.exit(1)
+    
+    # 初始化追踪器
+    token_tracker = TokenTracker(project_root)
+    git_tracker = GitStatsTracker(project_root)
+    
+    # 处理添加token记录
+    if args.add_token:
+        if args.input is None or args.output is None:
+            print("错误: 添加token记录需要同时指定 --input 和 --output", file=sys.stderr)
+            sys.exit(1)
+        
+        token_tracker.add_record(args.input, args.output)
+        print(f"✅ 已添加token使用记录: 输入={args.input}, 输出={args.output}")
+        sys.exit(0)
+    
+    # 确定统计周期
+    if args.all:
+        days = 0
+        period = "全部时间"
+    elif args.days:
+        days = args.days
+        period = f"过去{days}天"
+    else:
+        days = None
+        period = "今天"
+    
+    # 获取统计数据
+    token_stats = token_tracker.get_stats(days)
+    git_stats = git_tracker.get_stats(days)
+    
+    # 打印报告
+    print_report(token_stats, git_stats, period)
+
+
+if __name__ == "__main__":
+    main()

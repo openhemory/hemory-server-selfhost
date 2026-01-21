@@ -1,0 +1,137 @@
+//
+//  AuraSettingsView.swift
+//  Hemory Watch App
+//
+//  v4.0 Settings view with new theme
+//
+
+import SwiftUI
+
+struct AuraSettingsView: View {
+    @Environment(\.dismiss) private var dismiss
+
+    // Auto resume setting
+    @AppStorage("autoResumeAfterInterruption") private var autoResume = true
+
+    var body: some View {
+        ZStack {
+            // Background
+            AuraTheme.backgroundGradient
+                .ignoresSafeArea()
+
+            VStack(spacing: 0) {
+                // Header with close button
+                HStack {
+                    AuraCornerButton(icon: "chevron.down", color: AuraTheme.lavender) {
+                        dismiss()
+                    }
+
+                    Spacer()
+                }
+                .padding(.horizontal, 12)
+                .padding(.top, -30)
+                .padding(.bottom, 6)
+
+                // Scrollable settings items
+                ScrollView {
+                    VStack(spacing: 8) {
+                        // Auto Resume Toggle
+                        AuraSettingsToggle(
+                            label: "Auto Resume",
+                            sublabel: "Continue recording after interruption",
+                            isOn: $autoResume
+                        )
+
+                        AuraSettingsItem(
+                            label: "Quality",
+                            value: "Voice Enhanced"
+                        )
+
+                        AuraSettingsItem(
+                            label: "Auto Sync",
+                            value: "Enabled"
+                        )
+
+                        AuraSettingsItem(
+                            label: "Storage",
+                            value: "Cloud + Local"
+                        )
+
+                        AuraSettingsItem(
+                            label: "Version",
+                            value: "4.0 (Breathing Aura)"
+                        )
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.bottom, 8)
+                }
+            }
+        }
+        .toolbar(.hidden)
+    }
+}
+
+// MARK: - Settings Toggle Item
+struct AuraSettingsToggle: View {
+    let label: String
+    let sublabel: String
+    @Binding var isOn: Bool
+
+    var body: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(label)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundColor(AuraTheme.amber.opacity(0.85))
+
+                Text(sublabel)
+                    .font(.system(size: 9))
+                    .foregroundColor(.white.opacity(0.4))
+                    .lineLimit(2)
+            }
+
+            Spacer()
+
+            Toggle("", isOn: $isOn)
+                .labelsHidden()
+                .tint(AuraTheme.softGreen)
+        }
+        .padding(10)
+        .background(Color.white.opacity(0.03))
+        .cornerRadius(10)
+        .overlay(
+            RoundedRectangle(cornerRadius: 10)
+                .stroke(AuraTheme.lavender.opacity(0.15), lineWidth: 1)
+        )
+    }
+}
+
+// MARK: - Settings Item
+struct AuraSettingsItem: View {
+    let label: String
+    let value: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(label)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundColor(AuraTheme.amber.opacity(0.85))
+
+            Text(value)
+                .font(.system(size: 11))
+                .foregroundColor(.white.opacity(0.5))
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(Color.white.opacity(0.03))
+        .cornerRadius(10)
+        .overlay(
+            RoundedRectangle(cornerRadius: 10)
+                .stroke(AuraTheme.lavender.opacity(0.15), lineWidth: 1)
+        )
+    }
+}
+
+#Preview {
+    AuraSettingsView()
+}

@@ -30,8 +30,17 @@
 	<key>WKApplication</key>
 	<true/>
 	<key>WKCompanionAppBundleIdentifier</key>
-	<string>com.hemorydesign.hemory</string>
+	<string>com.hemory.app</string>
 	<key>WKRunsIndependentlyOfCompanionApp</key>
 	<true/>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>himory</string>
+			</array>
+		</dict>
+	</array>
 </dict>
 </plist>

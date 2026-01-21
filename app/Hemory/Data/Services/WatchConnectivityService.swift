@@ -209,6 +209,12 @@ class WatchConnectivityService: NSObject, ObservableObject {
             return
         }
         
+        guard session.activationState == .activated else {
+            print("[WatchSync] WCSession not activated: \(session.activationState.rawValue)")
+            self.syncError = "Watch session not activated"
+            return
+        }
+        
         self.syncError = nil
         
         if session.isReachable {
@@ -239,7 +245,7 @@ class WatchConnectivityService: NSObject, ObservableObject {
                     }
                 }
             )
-        } else if session.isWatchAppInstalled {
+        } else if session.isPaired && session.isWatchAppInstalled {
             print("[WatchSync] Watch app not in foreground, sending wake-up request...")
             self.isSyncing = true
             self.syncError = "Please open Hemory on your Watch"
@@ -253,6 +259,9 @@ class WatchConnectivityService: NSObject, ObservableObject {
                     self.syncError = "Please open Hemory on your Watch to sync"
                 }
             }
+        } else if !session.isPaired {
+            print("[WatchSync] Watch not paired")
+            self.syncError = "Apple Watch not paired"
         } else {
             print("[WatchSync] Watch app not installed")
             self.syncError = "Hemory Watch app not installed"
@@ -287,6 +296,7 @@ class WatchConnectivityService: NSObject, ObservableObject {
             print("[WatchSync] All files synced successfully")
             self.isSyncing = false
             self.syncingFileName = nil
+            self.syncError = nil
             return
         }
         
@@ -296,9 +306,17 @@ class WatchConnectivityService: NSObject, ObservableObject {
     }
     
     func requestFileFromWatch(fileName: String) {
-        guard let session = session, session.isReachable else {
+        guard let session = session else {
+            print("[WatchSync] WCSession not available")
+            self.isSyncing = false
+            self.syncError = "Watch session not available"
+            return
+        }
+        
+        guard session.isReachable else {
             print("[WatchSync] Watch is not reachable for file request")
             self.isSyncing = false
+            self.syncError = "Watch not reachable. Please open Hemory on your Watch."
             return
         }
         
@@ -309,6 +327,14 @@ class WatchConnectivityService: NSObject, ObservableObject {
             replyHandler: { response in
                 if let status = response["status"] as? String {
                     print("[WatchSync] Watch response: \(status)")
+                } else if let error = response["error"] as? String {
+                    print("[WatchSync] Watch returned error: \(error)")
+                    Task { @MainActor in
+                        if !(self.pendingFiles.isEmpty) {
+                            self.pendingFiles.removeFirst()
+                        }
+                        self.requestNextFile()
+                    }
                 }
             },
             errorHandler: { [weak self] error in
