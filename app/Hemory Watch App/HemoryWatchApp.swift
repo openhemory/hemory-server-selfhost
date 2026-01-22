@@ -11,18 +11,34 @@ import SwiftUI
 @main
 struct HemoryWatchApp: App {
     @State private var shouldAutoRecord = false
+    @Environment(\.scenePhase) private var scenePhase
+    
+    // Shared recording view model for scene phase handling
+    @StateObject private var recordingViewModel = RecordingViewModel()
     
     init() {
         // Initialize WatchSessionManager early to establish connection with iPhone
         _ = WatchSessionManager.shared
+        // Initialize ExtendedRuntimeManager early
+        _ = ExtendedRuntimeManager.shared
     }
 
     var body: some Scene {
         WindowGroup {
             WatchMainView(shouldAutoRecord: $shouldAutoRecord)
+                .environmentObject(recordingViewModel)
                 .preferredColorScheme(.dark) // Force dark mode
                 .onOpenURL { url in
                     handleDeepLink(url)
+                }
+                .onChange(of: scenePhase) { oldPhase, newPhase in
+                    recordingViewModel.handleScenePhaseChange(to: newPhase)
+                    
+                    // Ensure WCSession is active when app becomes active
+                    if newPhase == .active {
+                        print("⌚️ [App] Scene became active, ensuring session is active...")
+                        WatchSessionManager.shared.ensureSessionActive()
+                    }
                 }
         }
     }

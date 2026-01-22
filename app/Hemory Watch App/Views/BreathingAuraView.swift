@@ -428,60 +428,15 @@ struct AuraRingsView: View {
     }
 }
 
-// MARK: - Saturn Surface Texture (土星表面条纹纹理)
+// MARK: - AppIcon Surface Texture (AppIcon图案)
 struct MoonSurfaceTexture: View {
     let size: CGFloat
 
     var body: some View {
-        ZStack {
-            // 土星横向条纹带
-            VStack(spacing: 0) {
-                // 顶部区域
-                Rectangle()
-                    .fill(Color.white.opacity(0.02))
-                    .frame(height: size * 0.12)
-
-                Rectangle()
-                    .fill(Color.black.opacity(0.08))
-                    .frame(height: size * 0.06)
-
-                Rectangle()
-                    .fill(Color.white.opacity(0.03))
-                    .frame(height: size * 0.10)
-
-                // 中部主要条纹
-                Rectangle()
-                    .fill(Color.black.opacity(0.06))
-                    .frame(height: size * 0.08)
-
-                Rectangle()
-                    .fill(Color.white.opacity(0.04))
-                    .frame(height: size * 0.14)
-
-                Rectangle()
-                    .fill(Color.black.opacity(0.10))
-                    .frame(height: size * 0.05)
-
-                Rectangle()
-                    .fill(Color.white.opacity(0.02))
-                    .frame(height: size * 0.12)
-
-                // 底部区域
-                Rectangle()
-                    .fill(Color.black.opacity(0.07))
-                    .frame(height: size * 0.08)
-
-                Rectangle()
-                    .fill(Color.white.opacity(0.03))
-                    .frame(height: size * 0.10)
-
-                Rectangle()
-                    .fill(Color.black.opacity(0.05))
-                    .frame(height: size * 0.15)
-            }
-            .blur(radius: 2)  // 柔化条纹边缘
-        }
-        .frame(width: size, height: size)
+        Image("HemoryLogo")
+            .resizable()
+            .aspectRatio(contentMode: .fill)
+            .frame(width: size, height: size)
     }
 }
 

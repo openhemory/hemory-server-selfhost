@@ -9,11 +9,9 @@
 import SwiftUI
 
 struct WatchMainView: View {
-    @StateObject private var viewModel = RecordingViewModel()
+    @EnvironmentObject var viewModel: RecordingViewModel
     @State private var currentPage: PageType = .main
-    @State private var selectedRecordingIndex: Int?
     @State private var showSettings = false
-    @State private var showDetail = false
 
     // Deep link support: auto-start recording
     @Binding var shouldAutoRecord: Bool
@@ -29,7 +27,6 @@ struct WatchMainView: View {
         case main       // Breathing Aura (was: recording)
         case fileList   // Memories list
         case settings
-        case detail
     }
 
     var body: some View {
@@ -55,7 +52,7 @@ struct WatchMainView: View {
                 if currentPage == .fileList {
                     MemoriesListView(
                         viewModel: viewModel,
-                        selectedRecordingIndex: $selectedRecordingIndex,
+                        selectedRecordingIndex: .constant(nil),
                         showSettings: $showSettings,
                         onBack: {
                             withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) {
@@ -68,11 +65,6 @@ struct WatchMainView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .edgesIgnoringSafeArea(.all)
-            .onChange(of: selectedRecordingIndex) { _, newIndex in
-                if newIndex != nil {
-                    showDetail = true
-                }
-            }
             .onChange(of: shouldAutoRecord) { _, shouldRecord in
                 if shouldRecord {
                     handleAutoRecord()
@@ -86,29 +78,6 @@ struct WatchMainView: View {
             }
             .sheet(isPresented: $showSettings) {
                 AuraSettingsView()
-            }
-            .sheet(isPresented: $showDetail) {
-                if let index = selectedRecordingIndex,
-                   index < viewModel.recordings.count {
-                    let recording = viewModel.recordings[index]
-                    AuraPlaybackDetailView(
-                        recording: recording,
-                        recordingURL: viewModel.getRecordingURL(for: recording),
-                        onDelete: {
-                            viewModel.deleteRecording(at: index)
-                            showDetail = false
-                            selectedRecordingIndex = nil
-                        },
-                        onSync: {
-                            viewModel.syncRecording(at: index)
-                        },
-                        isSyncing: viewModel.isSyncing(recording),
-                        syncProgress: viewModel.syncProgress
-                    )
-                    .onDisappear {
-                        selectedRecordingIndex = nil
-                    }
-                }
             }
         }
     }
@@ -148,4 +117,5 @@ struct WatchMainView: View {
 
 #Preview {
     WatchMainView()
+        .environmentObject(RecordingViewModel())
 }

@@ -3,6 +3,7 @@
 //  Hemory Watch App
 //
 //  v4.0 Memories list with new theme
+//  Shows grouped recordings (main + segments combined)
 //
 
 import SwiftUI
@@ -12,6 +13,9 @@ struct MemoriesListView: View {
     @Binding var selectedRecordingIndex: Int?
     @Binding var showSettings: Bool
     var onBack: (() -> Void)?
+    
+    // Selected group for detail view
+    @State private var selectedGroup: RecordingGroup?
 
     var body: some View {
         ZStack {
@@ -47,7 +51,7 @@ struct MemoriesListView: View {
                 // 滚动内容区域
                 ScrollView {
                     VStack(spacing: 8) {
-                        if viewModel.recordings.isEmpty {
+                        if viewModel.recordingGroups.isEmpty {
                             // Empty state
                             VStack(spacing: 12) {
                                 Circle()
@@ -66,15 +70,15 @@ struct MemoriesListView: View {
                             .frame(maxWidth: .infinity)
                             .padding(.top, 30)
                         } else {
-                            // Recordings list
-                            ForEach(Array(viewModel.recordings.enumerated()), id: \.element.id) { index, recording in
-                                MemoryItemRow(
-                                    recording: recording,
+                            // Recording groups list
+                            ForEach(viewModel.recordingGroups) { group in
+                                MemoryGroupRow(
+                                    group: group,
                                     onTap: {
-                                        selectedRecordingIndex = index
+                                        selectedGroup = group
                                     },
                                     onDelete: {
-                                        viewModel.deleteRecording(at: index)
+                                        viewModel.deleteRecordingGroup(group)
                                     }
                                 )
                             }
@@ -111,12 +115,31 @@ struct MemoriesListView: View {
                     }
                 }
         )
+        .sheet(isPresented: Binding(
+            get: { selectedGroup != nil },
+            set: { if !$0 { selectedGroup = nil } }
+        )) {
+            if let group = selectedGroup {
+                AuraPlaybackDetailView(
+                    group: group,
+                    onDelete: {
+                        viewModel.deleteRecordingGroup(group)
+                        selectedGroup = nil
+                    },
+                    onSync: {
+                        viewModel.syncRecordingGroup(group)
+                    },
+                    isSyncing: viewModel.isGroupSyncing(group),
+                    syncProgress: viewModel.syncProgress
+                )
+            }
+        }
     }
 }
 
-// MARK: - Memory Item Row
-struct MemoryItemRow: View {
-    let recording: Recording
+// MARK: - Memory Group Row (displays grouped recordings)
+struct MemoryGroupRow: View {
+    let group: RecordingGroup
     var onTap: () -> Void
     var onDelete: () -> Void
 
@@ -147,22 +170,36 @@ struct MemoryItemRow: View {
             // Main content
             HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(formatRecordingTime(recording.startTime))
+                    Text(formatRecordingTime(group.mainRecording.startTime))
                         .font(.system(size: 13, weight: .medium))
                         .foregroundColor(AuraTheme.amber.opacity(0.9))
 
-                    Text("• \(formatDuration(recording.duration))")
-                        .font(.system(size: 11))
-                        .foregroundColor(.white.opacity(0.5))
+                    HStack(spacing: 4) {
+                        Text("• \(formatDuration(group.totalDuration))")
+                            .font(.system(size: 11))
+                            .foregroundColor(.white.opacity(0.5))
+                        
+                        // Show segment count if there are segments
+                        if group.totalCount > 1 {
+                            Text("(\(group.totalCount) parts)")
+                                .font(.system(size: 10))
+                                .foregroundColor(AuraTheme.lavender.opacity(0.6))
+                        }
+                    }
                 }
 
                 Spacer()
 
                 // Sync status
-                if recording.isSynced {
+                if group.allSynced {
                     Image(systemName: "checkmark")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundColor(AuraTheme.softGreen.opacity(0.8))
+                } else if group.mainRecording.isSynced || group.segments.contains(where: { $0.isSynced }) {
+                    // Partially synced
+                    Image(systemName: "arrow.triangle.2.circlepath")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(AuraTheme.amber.opacity(0.8))
                 }
             }
             .padding(.horizontal, 10)
@@ -228,9 +265,15 @@ struct MemoryItemRow: View {
     }
 
     private func formatDuration(_ seconds: Int) -> String {
-        let minutes = seconds / 60
+        let hours = seconds / 3600
+        let minutes = (seconds % 3600) / 60
         let secs = seconds % 60
-        return String(format: "%d:%02d", minutes, secs)
+        
+        if hours > 0 {
+            return String(format: "%d:%02d:%02d", hours, minutes, secs)
+        } else {
+            return String(format: "%d:%02d", minutes, secs)
+        }
     }
 }
 

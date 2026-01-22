@@ -33,10 +33,42 @@ class WatchSessionManager: NSObject, ObservableObject {
     }
 
     private func setupSession() {
+        #if targetEnvironment(simulator)
+        print("⚠️ [WatchSession] Running on SIMULATOR - WatchConnectivity will NOT work!")
+        print("⚠️ [WatchSession] Please test on real devices for sync functionality")
+        return
+        #endif
+        
         if WCSession.isSupported() {
             session = WCSession.default
             session?.delegate = self
             session?.activate()
+            print("⌚️ [WatchSession] WCSession setup complete, activating...")
+        } else {
+            print("❌ [WatchSession] WCSession not supported on this device")
+        }
+    }
+    
+    /// Re-activate session if needed (call when app becomes active)
+    func ensureSessionActive() {
+        #if targetEnvironment(simulator)
+        print("⚠️ [WatchSession] Simulator - skipping session check")
+        return
+        #endif
+        
+        guard let session = session else {
+            print("❌ [WatchSession] No session, calling setupSession...")
+            setupSession()
+            return
+        }
+        
+        print("⌚️ [WatchSession] Checking session state...")
+        print("⌚️ [WatchSession] activationState: \(session.activationState.rawValue)")
+        print("⌚️ [WatchSession] isReachable: \(session.isReachable)")
+        
+        if session.activationState != .activated {
+            print("⌚️ [WatchSession] Session not activated, re-activating...")
+            session.activate()
         }
     }
 
@@ -50,6 +82,16 @@ class WatchSessionManager: NSObject, ObservableObject {
 
         guard session.activationState == .activated else {
             print("❌ WCSession not activated")
+            onSyncComplete?(fileName, false)
+            return
+        }
+        
+        // Check if companion app is installed
+        print("📱 [SYNC] isCompanionAppInstalled: \(session.isCompanionAppInstalled)")
+        print("📱 [SYNC] isReachable: \(session.isReachable)")
+        
+        guard session.isCompanionAppInstalled else {
+            print("❌ Companion app not installed")
             onSyncComplete?(fileName, false)
             return
         }
@@ -122,17 +164,18 @@ class WatchSessionManager: NSObject, ObservableObject {
         }
     }
 
-    /// Start completion timeout - if didFinish doesn't fire within 3 seconds, assume success
+    /// Start completion timeout - if didFinish doesn't fire within 10 seconds, mark as failed
     private func startCompletionTimeout() {
         completionTimeoutTimer?.invalidate()
-        completionTimeoutTimer = Timer.scheduledTimer(withTimeInterval: 3.0, repeats: false) { [weak self] _ in
+        completionTimeoutTimer = Timer.scheduledTimer(withTimeInterval: 10.0, repeats: false) { [weak self] _ in
             guard let self = self else { return }
 
-            // If we still have a current transfer and it's at 100%, assume it succeeded
-            if self.currentFileTransfer != nil && self.syncProgress >= 1.0 {
-                print("⏰ Completion timeout - assuming transfer succeeded")
+            // If we still have a current transfer after timeout, mark as failed
+            // Don't assume success - wait for iOS confirmation via syncComplete message
+            if self.currentFileTransfer != nil {
+                print("⏰ Completion timeout - transfer may have failed (no confirmation received)")
                 let fileName = self.currentTransferFileName ?? "unknown"
-                self.handleTransferCompletion(fileName: fileName, success: true)
+                self.handleTransferCompletion(fileName: fileName, success: false)
             }
         }
     }
@@ -180,10 +223,25 @@ class WatchSessionManager: NSObject, ObservableObject {
 extension WatchSessionManager: WCSessionDelegate {
     func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {
         if let error = error {
-            print("❌ Watch WCSession activation failed: \(error)")
+            print("❌ [WatchSession] Activation failed: \(error)")
+            print("❌ [WatchSession] Error domain: \((error as NSError).domain)")
+            print("❌ [WatchSession] Error code: \((error as NSError).code)")
+            print("❌ [WatchSession] Error description: \(error.localizedDescription)")
+            
+            // Try to re-activate after a delay
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
+                print("⌚️ [WatchSession] Attempting to re-activate after error...")
+                self?.session?.activate()
+            }
         } else {
-            print("✅ Watch WCSession activated: \(activationState.rawValue)")
-            print("📱 iPhone reachable: \(session.isReachable)")
+            print("✅ [WatchSession] Activated successfully!")
+            print("⌚️ ========== Watch Session Status ==========")
+            print("⌚️ Activation state: \(activationState.rawValue) (0=notActivated, 1=inactive, 2=activated)")
+            print("⌚️ iPhone reachable: \(session.isReachable)")
+            #if os(watchOS)
+            print("⌚️ Companion app installed: \(session.isCompanionAppInstalled)")
+            #endif
+            print("⌚️ ============================================")
             DispatchQueue.main.async {
                 self.isPhoneReachable = session.isReachable
             }
@@ -193,7 +251,26 @@ extension WatchSessionManager: WCSessionDelegate {
     func sessionReachabilityDidChange(_ session: WCSession) {
         DispatchQueue.main.async {
             self.isPhoneReachable = session.isReachable
-            print("📱 Phone reachability changed: \(session.isReachable)")
+            print("📱 ========== Reachability Changed ==========")
+            print("📱 Phone reachable: \(session.isReachable)")
+            print("📱 ============================================")
+        }
+    }
+    
+    // Handle userInfo from iPhone (for sync confirmations when Watch was not reachable)
+    func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any] = [:]) {
+        print("📱 Received userInfo: \(userInfo)")
+        if let action = userInfo["action"] as? String {
+            switch action {
+            case "syncComplete":
+                if let fileName = userInfo["fileName"] as? String,
+                   let success = userInfo["success"] as? Bool {
+                    print("📱 Received syncComplete (userInfo): \(fileName), success: \(success)")
+                    handleTransferCompletion(fileName: fileName, success: success)
+                }
+            default:
+                break
+            }
         }
     }
 
@@ -286,6 +363,7 @@ extension WatchSessionManager: WCSessionDelegate {
         }
 
         let recFilesPath = documentsPath.appendingPathComponent("rec_files", isDirectory: true)
+        print("📁 ========== Watch File List Debug ==========")
         print("📁 rec_files path: \(recFilesPath.path)")
         print("📁 Directory exists: \(fileManager.fileExists(atPath: recFilesPath.path))")
 
@@ -304,7 +382,11 @@ extension WatchSessionManager: WCSessionDelegate {
 
             print("📁 Total files in directory: \(files.count)")
             for file in files {
-                print("  - \(file.lastPathComponent) (ext: \(file.pathExtension.lowercased()))")
+                let ext = file.pathExtension.lowercased()
+                let fileName = file.lastPathComponent
+                let attributes = try? fileManager.attributesOfItem(atPath: file.path)
+                let fileSize = attributes?[.size] as? Int64 ?? 0
+                print("📁   - \(fileName) (ext: \(ext), size: \(fileSize) bytes)")
             }
 
             // Filter wav files only, exclude temp files (starting with "_")
@@ -330,6 +412,7 @@ extension WatchSessionManager: WCSessionDelegate {
             }
 
             print("📋 Returning \(fileList.count) wav files to iPhone")
+            print("📁 ============================================")
             replyHandler(["fileList": fileList])
 
         } catch {
@@ -340,23 +423,36 @@ extension WatchSessionManager: WCSessionDelegate {
 
     /// Handle file request from iPhone
     private func handleRequestFile(fileName: String, replyHandler: @escaping ([String: Any]) -> Void) {
+        print("📱 ========== File Transfer Request ==========")
         print("📱 iPhone requested file: \(fileName)")
 
         let fileManager = FileManager.default
         guard let documentsPath = fileManager.urls(for: .documentDirectory, in: .userDomainMask).first else {
+            print("❌ Cannot access documents directory")
             replyHandler(["error": "Cannot access documents directory"])
             return
         }
 
         let fileURL = documentsPath.appendingPathComponent("rec_files", isDirectory: true).appendingPathComponent(fileName)
+        print("📁 File path: \(fileURL.path)")
+        print("📁 File exists: \(fileManager.fileExists(atPath: fileURL.path))")
 
         guard fileManager.fileExists(atPath: fileURL.path) else {
             print("❌ File not found: \(fileName)")
+            print("📱 ============================================")
             replyHandler(["error": "File not found"])
             return
         }
+        
+        // Get file size before transfer
+        if let attrs = try? fileManager.attributesOfItem(atPath: fileURL.path),
+           let size = attrs[.size] as? Int64 {
+            print("📁 File size: \(size) bytes")
+        }
 
         // Transfer file to iPhone
+        print("📤 Starting file transfer...")
+        print("📱 ============================================")
         transferRecording(fileURL: fileURL, fileName: fileName)
         replyHandler(["status": "transferring"])
     }

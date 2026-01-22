@@ -32,49 +32,12 @@ struct HemoryEntry: TimelineEntry {
     let date: Date
 }
 
-// MARK: - Saturn Icon (土星图标)
+// MARK: - Hemory Icon (代码绘制的气泡Logo)
 struct SaturnIcon: View {
     let size: CGFloat
 
     var body: some View {
-        ZStack {
-            // 星球本体（深蓝色）
-            Circle()
-                .fill(
-                    RadialGradient(
-                        colors: [
-                            Color(red: 0.12, green: 0.14, blue: 0.22),
-                            Color(red: 0.06, green: 0.08, blue: 0.14)
-                        ],
-                        center: UnitPoint(x: 0.4, y: 0.35),
-                        startRadius: 0,
-                        endRadius: size * 0.5
-                    )
-                )
-                .frame(width: size, height: size)
-
-            // 底部蓝色光弧
-            Circle()
-                .trim(from: 0.55, to: 0.95)
-                .stroke(
-                    AngularGradient(
-                        colors: [
-                            Color.cyan.opacity(0),
-                            Color.cyan.opacity(0.5),
-                            Color.cyan,
-                            Color.cyan.opacity(0.5),
-                            Color.cyan.opacity(0)
-                        ],
-                        center: .center,
-                        startAngle: .degrees(198),
-                        endAngle: .degrees(342)
-                    ),
-                    style: StrokeStyle(lineWidth: size * 0.08, lineCap: .round)
-                )
-                .frame(width: size, height: size)
-                .shadow(color: .cyan.opacity(0.5), radius: 3)
-        }
-        .rotationEffect(.degrees(180))  // 旋转180度，光弧在底部
+        HemoryLogoView(size: size, color: .white)
     }
 }
 
@@ -131,15 +94,9 @@ struct RectangularComplicationView: View {
         HStack(spacing: 8) {
             SaturnIcon(size: 28)
 
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Hi,mory!")
-                    .font(.system(size: 14, weight: .bold))
-                    .foregroundStyle(.white)
-
-                Text("点击开始记录")
-                    .font(.system(size: 10))
-                    .foregroundStyle(.white.opacity(0.7))
-            }
+            Text("Start Listening")
+                .font(.system(size: 16, weight: .bold))
+                .foregroundStyle(.white)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .widgetURL(URL(string: "himory://record"))
@@ -150,8 +107,7 @@ struct RectangularComplicationView: View {
 struct InlineComplicationView: View {
     var body: some View {
         HStack(spacing: 4) {
-            Image(systemName: "circle.fill")
-                .font(.system(size: 8))
+            HemoryLogoView(size: 12, color: .cyan)
             Text("Hi,mory!")
         }
         .foregroundStyle(.cyan)

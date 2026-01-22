@@ -19,6 +19,50 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
     @Published var recordings: [Recording] = []
     @Published var syncingFileName: String?
     @Published var syncProgress: Double = 0
+    
+    // MARK: - Grouped Recordings (for display)
+    
+    /// Group recordings by session (main file + segments)
+    var recordingGroups: [RecordingGroup] {
+        var groups: [String: RecordingGroup] = [:]
+        
+        for recording in recordings {
+            let baseName = recording.baseName
+            
+            if recording.isSegment {
+                // This is a segment, add to existing group or create placeholder
+                if var group = groups[baseName] {
+                    group.segments.append(recording)
+                    group.segments.sort { $0.segmentIndex < $1.segmentIndex }
+                    groups[baseName] = group
+                } else {
+                    // Segment without main file (shouldn't happen, but handle gracefully)
+                    // We'll wait for the main file to appear
+                }
+            } else {
+                // This is a main file
+                if var group = groups[baseName] {
+                    // Group exists (segments added first), update main recording
+                    groups[baseName] = RecordingGroup(
+                        id: baseName,
+                        mainRecording: recording,
+                        segments: group.segments.sorted { $0.segmentIndex < $1.segmentIndex }
+                    )
+                } else {
+                    // Create new group
+                    groups[baseName] = RecordingGroup(
+                        id: baseName,
+                        mainRecording: recording,
+                        segments: []
+                    )
+                }
+            }
+        }
+        
+        // Sort groups by main recording start time (newest first)
+        return groups.values
+            .sorted { $0.mainRecording.startTime > $1.mainRecording.startTime }
+    }
 
     // MARK: - Long Press Stop
     @Published var isPreparingToStop = false  // User tapped to stop, counting down
@@ -125,10 +169,22 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
     private let criticalStorageThresholdMB: Double = 10 // 10MB - auto stop
 
     // Segment recording for safety (save every N seconds)
-    private let segmentDurationSeconds: Int = 60  // Save segment every 60 seconds
+    private let segmentDurationSeconds: Int = 60  // Flush to disk every 60 seconds
     private var lastSegmentTime: Int = 0
+    
+    // Auto-split recording every hour to match extended runtime session limit
+    private let maxRecordingDurationSeconds: Int = 55 * 60  // 55 minutes (leave 5min buffer before session expires)
+    private var shouldAutoRestartAfterSave: Bool = false  // Flag to restart recording after auto-save
+    
+    // Recording session naming (for auto-split)
+    private var sessionBaseFileName: String?  // Base name without extension, e.g., "rec_20260122_143000"
+    private var sessionSegmentIndex: Int = 0  // 0 = first segment (no suffix), 1+ = "_01", "_02", etc.
 
     private var audioRecorder: AVAudioRecorder?
+    private var preparedRecorder: AVAudioRecorder?  // Pre-prepared recorder for instant start
+    private var preparedRecorderURL: URL?
+    private var isAudioSessionActive = false  // Track if audio session is already active
+    
     private var timer: Timer?
     private var safetyTimer: Timer?  // Timer for battery/storage monitoring
     private var recordingStartTime: Date?
@@ -136,6 +192,9 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
     private var pauseStartTime: Date?
     private var currentRecordingURL: URL?
     private var cancellables = Set<AnyCancellable>()
+    
+    // Extended Runtime for background recording
+    private let extendedRuntimeManager = ExtendedRuntimeManager.shared
 
     // Audio format settings
     // 8000 Hz is telephone quality, excellent for voice/speech recognition
@@ -171,6 +230,7 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         setupProgressObserver()
         setupBatteryMonitoring()
         setupAudioSessionInterruptionObserver()  // Handle mic preemption
+        setupExtendedRuntimeCallbacks()  // Handle background session events
         updateStorageInfo()
         cleanupOldSyncedRecordings()  // Auto cleanup on launch
 
@@ -180,63 +240,41 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
 
     // MARK: - Audio Session Warm-up (Reduce First Recording Delay)
 
-    /// Pre-initialize audio session to avoid delay on first recording
+    /// Pre-initialize audio session and recorder to avoid delay on first recording
     private func warmUpAudioSession() {
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let self = self else { return }
             let audioSession = AVAudioSession.sharedInstance()
 
             do {
                 // Pre-configure audio session
-                try audioSession.setCategory(.record, mode: .default, options: [])
+                // Use .playAndRecord to allow playback without interrupting recording
+                try audioSession.setCategory(.playAndRecord, mode: .default, options: [])
 
                 // Request microphone permission early using AVAudioApplication (watchOS 10.0+)
-                // This will prompt user if not already granted
                 if #available(watchOS 10.0, *) {
-                    AVAudioApplication.requestRecordPermission { granted in
+                    AVAudioApplication.requestRecordPermission { [weak self] granted in
+                        guard let self = self else { return }
                         if granted {
                             print("🎤 Microphone permission granted")
-
-                            // Pre-activate session briefly to warm up hardware
-                            DispatchQueue.global(qos: .userInitiated).async {
-                                do {
-                                    try audioSession.setActive(true, options: [])
-                                    // Give hardware time to initialize
-                                    Thread.sleep(forTimeInterval: 0.1)
-                                    try audioSession.setActive(false, options: .notifyOthersOnDeactivation)
-                                    print("✅ Audio session warmed up successfully")
-                                } catch {
-                                    print("⚠️ Audio session warm-up failed: \(error)")
-                                }
-                            }
+                            self.prepareRecorderForInstantStart()
                         } else {
                             print("⚠️ Microphone permission denied")
                             DispatchQueue.main.async {
-                                self?.warningMessage = "MICROPHONE ACCESS DENIED"
+                                self.warningMessage = "MICROPHONE ACCESS DENIED"
                             }
                         }
                     }
                 } else {
-                    // Fallback for older watchOS versions
-                    audioSession.requestRecordPermission { granted in
+                    audioSession.requestRecordPermission { [weak self] granted in
+                        guard let self = self else { return }
                         if granted {
                             print("🎤 Microphone permission granted")
-
-                            // Pre-activate session briefly to warm up hardware
-                            DispatchQueue.global(qos: .userInitiated).async {
-                                do {
-                                    try audioSession.setActive(true, options: [])
-                                    // Give hardware time to initialize
-                                    Thread.sleep(forTimeInterval: 0.1)
-                                    try audioSession.setActive(false, options: .notifyOthersOnDeactivation)
-                                    print("✅ Audio session warmed up successfully")
-                                } catch {
-                                    print("⚠️ Audio session warm-up failed: \(error)")
-                                }
-                            }
+                            self.prepareRecorderForInstantStart()
                         } else {
                             print("⚠️ Microphone permission denied")
                             DispatchQueue.main.async {
-                                self?.warningMessage = "MICROPHONE ACCESS DENIED"
+                                self.warningMessage = "MICROPHONE ACCESS DENIED"
                             }
                         }
                     }
@@ -246,9 +284,124 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
             }
         }
     }
+    
+    /// Pre-prepare a recorder so recording can start instantly
+    private func prepareRecorderForInstantStart() {
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let self = self else { return }
+            
+            do {
+                let audioSession = AVAudioSession.sharedInstance()
+                
+                // Activate audio session and keep it active
+                try audioSession.setActive(true, options: [])
+                self.isAudioSessionActive = true
+                
+                // Generate a temp file for pre-prepared recorder
+                let tempFileName = "_prepared_temp.wav"
+                let tempURL = self.recFilesDirectory.appendingPathComponent(tempFileName)
+                
+                // Use Linear PCM (WAV) format
+                let settings: [String: Any] = [
+                    AVFormatIDKey: Int(kAudioFormatLinearPCM),
+                    AVSampleRateKey: self.sampleRate,
+                    AVNumberOfChannelsKey: self.channels,
+                    AVLinearPCMBitDepthKey: 16,
+                    AVLinearPCMIsFloatKey: false,
+                    AVLinearPCMIsBigEndianKey: false,
+                    AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue
+                ]
+                
+                let recorder = try AVAudioRecorder(url: tempURL, settings: settings)
+                recorder.isMeteringEnabled = true
+                
+                // Prepare to record - this initializes the hardware
+                if recorder.prepareToRecord() {
+                    DispatchQueue.main.async {
+                        self.preparedRecorder = recorder
+                        self.preparedRecorderURL = tempURL
+                        print("✅ Recorder pre-prepared for instant start")
+                    }
+                }
+            } catch {
+                print("⚠️ Failed to pre-prepare recorder: \(error)")
+            }
+        }
+    }
 
     deinit {
         NotificationCenter.default.removeObserver(self)
+        extendedRuntimeManager.stopSession()
+    }
+
+    // MARK: - Extended Runtime Session (Background Recording)
+    
+    /// Setup callbacks for extended runtime session events
+    private func setupExtendedRuntimeCallbacks() {
+        // Called ~30 seconds before session expires
+        // Try to restart session to continue background recording
+        extendedRuntimeManager.onSessionWillExpire = { [weak self] in
+            guard let self = self else { return }
+            print("⚠️ [BACKGROUND] Extended session will expire - attempting to extend")
+            
+            if self.isRecording {
+                // Save current segment for safety
+                self.saveCurrentSegment()
+                
+                // Try to start a new session to continue recording
+                // The current session will end, but we'll start a new one
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+                    guard let self = self, self.isRecording else { return }
+                    self.extendedRuntimeManager.startSession()
+                    print("🔄 [BACKGROUND] Attempting to restart extended session")
+                }
+            }
+        }
+        
+        // Called when session ends (interrupted, expired, or system suppressed)
+        extendedRuntimeManager.onSessionDidEnd = { [weak self] error in
+            guard let self = self else { return }
+            print("🔴 [BACKGROUND] Extended session ended - error: \(error?.localizedDescription ?? "none")")
+            
+            if self.isRecording {
+                // Session ended while recording - try to restart immediately
+                // Don't stop recording, just try to get a new session
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                    guard let self = self, self.isRecording else { return }
+                    self.extendedRuntimeManager.startSession()
+                    print("🔄 [BACKGROUND] Restarting extended session after end")
+                }
+            }
+        }
+        
+        print("🕐 Extended runtime callbacks configured")
+    }
+    
+    // MARK: - Scene Phase Handling (App Lifecycle)
+    
+    /// Call this when app enters background
+    func handleScenePhaseChange(to phase: ScenePhase) {
+        switch phase {
+        case .active:
+            print("📱 [LIFECYCLE] App became active")
+            // If we were recording and session expired, the recording was already saved
+            
+        case .inactive:
+            print("📱 [LIFECYCLE] App became inactive")
+            // App is transitioning - could be entering background or returning from control center
+            
+        case .background:
+            print("📱 [LIFECYCLE] App entered background")
+            // Extended runtime session keeps recording alive
+            // If session wasn't started, recording will be interrupted by system
+            if isRecording && !extendedRuntimeManager.isRunning {
+                print("⚠️ [LIFECYCLE] Recording active but no extended session - starting one")
+                extendedRuntimeManager.startSession()
+            }
+            
+        @unknown default:
+            break
+        }
     }
 
     // MARK: - Audio Session Interruption Handling (Apple Recommended)
@@ -508,15 +661,41 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         stopRecording()
     }
 
-    /// Check if we need to save a segment (for crash safety)
+    /// Check if we need to save a segment (for crash safety) or auto-split (for background session)
     private func checkAndSaveSegment() {
         guard isRecording && !isPaused else { return }
 
-        // Save segment every segmentDurationSeconds
+        // Check if we need to auto-split recording (every ~55 minutes to stay within session limit)
+        if elapsedSeconds >= maxRecordingDurationSeconds {
+            print("⏰ [AUTO-SPLIT] Recording reached \(elapsedSeconds)s, auto-splitting...")
+            autoSplitRecording()
+            return
+        }
+
+        // Save segment every segmentDurationSeconds (flush to disk for safety)
         if elapsedSeconds > 0 && elapsedSeconds - lastSegmentTime >= segmentDurationSeconds {
             saveCurrentSegment()
             lastSegmentTime = elapsedSeconds
         }
+    }
+    
+    /// Auto-split recording: save current recording and immediately start a new one
+    private func autoSplitRecording() {
+        guard isRecording else { return }
+        
+        print("🔄 [AUTO-SPLIT] Saving segment \(sessionSegmentIndex) and starting new one...")
+        
+        // Increment segment index for next recording
+        sessionSegmentIndex += 1
+        
+        // Set flag to auto-restart after save
+        shouldAutoRestartAfterSave = true
+        
+        // Stop current recording (will trigger delegate callback)
+        stopRecording()
+        
+        // Haptic feedback to notify user
+        WKInterfaceDevice.current().play(.notification)
     }
 
     /// Save current recording segment without stopping
@@ -634,9 +813,6 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
     }
 
     func startRecording() {
-        // Haptic feedback for recording start (two long vibrations with interval)
-        playExtendedHaptic(.notification, count: 2, interval: 0.3)
-
         // Update UI state immediately for responsiveness
         recordingStartTime = Date()
         isRecording = true
@@ -645,63 +821,122 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         pausedDuration = 0
         lastSegmentTime = 0  // Reset segment tracking
 
-        // Setup audio session and recorder in background to avoid UI blocking
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            guard let self = self else { return }
+        // Haptic feedback in background (don't block recording start)
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            self?.playExtendedHaptic(.notification, count: 2, interval: 0.3)
+        }
 
-            let audioSession = AVAudioSession.sharedInstance()
-            do {
-                // Use .record category for watch recording
-                try audioSession.setCategory(.record, mode: .default, options: [])
+        // Generate filename
+        let baseName = self.generateFileName()
+        let tempFileName = "_" + baseName
+        let audioFileURL = self.recFilesDirectory.appendingPathComponent(tempFileName)
+        self.currentRecordingURL = audioFileURL
 
-                // Activate audio session
-                try audioSession.setActive(true, options: [])
+        // Try to use pre-prepared recorder for instant start
+        if let preparedRecorder = preparedRecorder, isAudioSessionActive {
+            // Rename the prepared temp file to actual recording file
+            let preparedURL = preparedRecorderURL
+            
+            // Stop and release the prepared recorder
+            preparedRecorder.stop()
+            self.preparedRecorder = nil
+            self.preparedRecorderURL = nil
+            
+            // Delete the temp file if it exists
+            if let url = preparedURL {
+                try? FileManager.default.removeItem(at: url)
+            }
+            
+            // Create new recorder with actual filename (fast since session is already active)
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                guard let self = self else { return }
+                self.createAndStartRecorder(at: audioFileURL)
+            }
+        } else {
+            // Fallback: full initialization (slower)
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                guard let self = self else { return }
+                self.initializeAndStartRecording(at: audioFileURL)
+            }
+        }
+    }
+    
+    /// Create recorder and start recording (audio session already active)
+    private func createAndStartRecorder(at audioFileURL: URL) {
+        do {
+            // Use Linear PCM (WAV) format
+            let settings: [String: Any] = [
+                AVFormatIDKey: Int(kAudioFormatLinearPCM),
+                AVSampleRateKey: self.sampleRate,
+                AVNumberOfChannelsKey: self.channels,
+                AVLinearPCMBitDepthKey: 16,
+                AVLinearPCMIsFloatKey: false,
+                AVLinearPCMIsBigEndianKey: false,
+                AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue
+            ]
 
-                // Generate filename with "_" prefix to indicate incomplete recording
-                let baseName = self.generateFileName()
-                let tempFileName = "_" + baseName
-                let audioFileURL = self.recFilesDirectory.appendingPathComponent(tempFileName)
+            let recorder = try AVAudioRecorder(url: audioFileURL, settings: settings)
+            recorder.delegate = self
+            recorder.isMeteringEnabled = true
+            _ = recorder.prepareToRecord()
 
+            if recorder.record() {
                 DispatchQueue.main.async {
-                    self.currentRecordingURL = audioFileURL
+                    self.audioRecorder = recorder
+                    self.startTimer()
+                    self.startSafetyMonitoring()
+                    self.extendedRuntimeManager.startSession()
+                    print("🎙️ [FAST] Started WAV recording to: \(audioFileURL.path)")
                 }
+            } else {
+                throw NSError(domain: "RecordingError", code: -1)
+            }
+        } catch {
+            print("❌ Failed to start recording: \(error)")
+            // Fallback to full initialization
+            self.initializeAndStartRecording(at: audioFileURL)
+        }
+    }
+    
+    /// Full initialization and start recording (slower, used as fallback)
+    private func initializeAndStartRecording(at audioFileURL: URL) {
+        let audioSession = AVAudioSession.sharedInstance()
+        do {
+            try audioSession.setCategory(.playAndRecord, mode: .default, options: [])
+            try audioSession.setActive(true, options: [])
+            self.isAudioSessionActive = true
 
-                // Use Linear PCM (WAV) format - header is at the start, safe from corruption
-                let settings: [String: Any] = [
-                    AVFormatIDKey: Int(kAudioFormatLinearPCM),
-                    AVSampleRateKey: self.sampleRate,
-                    AVNumberOfChannelsKey: self.channels,
-                    AVLinearPCMBitDepthKey: 16,
-                    AVLinearPCMIsFloatKey: false,
-                    AVLinearPCMIsBigEndianKey: false,
-                    AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue
-                ]
+            let settings: [String: Any] = [
+                AVFormatIDKey: Int(kAudioFormatLinearPCM),
+                AVSampleRateKey: self.sampleRate,
+                AVNumberOfChannelsKey: self.channels,
+                AVLinearPCMBitDepthKey: 16,
+                AVLinearPCMIsFloatKey: false,
+                AVLinearPCMIsBigEndianKey: false,
+                AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue
+            ]
 
-                let recorder = try AVAudioRecorder(url: audioFileURL, settings: settings)
-                recorder.delegate = self
-                recorder.isMeteringEnabled = true
+            let recorder = try AVAudioRecorder(url: audioFileURL, settings: settings)
+            recorder.delegate = self
+            recorder.isMeteringEnabled = true
+            _ = recorder.prepareToRecord()
 
-                // Apple recommended: prepareToRecord() creates file and initializes hardware
-                _ = recorder.prepareToRecord()
-
-                // Start recording
-                if recorder.record() {
-                    DispatchQueue.main.async {
-                        self.audioRecorder = recorder
-                        self.startTimer()
-                        self.startSafetyMonitoring()
-                        print("🎙️ Started WAV recording to: \(audioFileURL.path)")
-                    }
-                } else {
-                    throw NSError(domain: "RecordingError", code: -1, userInfo: [NSLocalizedDescriptionKey: "record() returned false"])
-                }
-
-            } catch {
-                print("❌ Failed to start recording: \(error)")
+            if recorder.record() {
                 DispatchQueue.main.async {
-                    self.isRecording = false
-                    self.warningMessage = "RECORDING FAILED"
+                    self.audioRecorder = recorder
+                    self.startTimer()
+                    self.startSafetyMonitoring()
+                    self.extendedRuntimeManager.startSession()
+                    print("🎙️ [FULL] Started WAV recording to: \(audioFileURL.path)")
                 }
+            } else {
+                throw NSError(domain: "RecordingError", code: -1)
+            }
+        } catch {
+            print("❌ Failed to start recording: \(error)")
+            DispatchQueue.main.async {
+                self.isRecording = false
+                self.warningMessage = "RECORDING FAILED"
             }
         }
     }
@@ -732,13 +967,20 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
     func stopRecording() {
         guard isRecording else { return }
 
-        // Haptic feedback for recording stop (long vibration)
-        playExtendedHaptic(.notification, count: 4, interval: 0.15)
+        // Haptic feedback for recording stop (long vibration) - only if not auto-split
+        if !shouldAutoRestartAfterSave {
+            playExtendedHaptic(.notification, count: 4, interval: 0.15)
+        }
 
         isRecording = false
         isPaused = false
         stopTimer()
         stopSafetyMonitoring()  // Stop battery/storage monitoring
+        
+        // Only stop extended session if not auto-splitting
+        if !shouldAutoRestartAfterSave {
+            extendedRuntimeManager.stopSession()  // Stop background session
+        }
 
         // Store pending info for delegate callback
         if let startTime = recordingStartTime,
@@ -860,12 +1102,25 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         recordings.insert(recording, at: 0)
         print("✅ Saved WAV recording: \(recording.fileName), size: \(fileSize), success: \(success)")
 
-        // Reset state
-        resetRecordingState()
+        // Check if we should auto-restart (for auto-split functionality)
+        let needsAutoRestart = shouldAutoRestartAfterSave
+        shouldAutoRestartAfterSave = false
+
+        // Reset state (but preserve session naming if auto-splitting)
+        resetRecordingState(preserveSessionNaming: needsAutoRestart)
+        
+        // Auto-restart recording if this was an auto-split
+        if needsAutoRestart {
+            print("🔄 [AUTO-SPLIT] Auto-restarting recording with segment \(sessionSegmentIndex)...")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                self?.startRecording()
+            }
+        }
     }
 
     /// Reset all recording state
-    private func resetRecordingState() {
+    /// - Parameter preserveSessionNaming: If true, keeps sessionBaseFileName and sessionSegmentIndex for auto-split continuation
+    private func resetRecordingState(preserveSessionNaming: Bool = false) {
         elapsedSeconds = 0
         recordingStartTime = nil
         pausedDuration = 0
@@ -873,6 +1128,12 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         currentRecordingURL = nil
         lastSegmentTime = 0
         pendingRecordingInfo = nil
+        
+        // Reset session naming only if not continuing (not auto-split)
+        if !preserveSessionNaming {
+            sessionBaseFileName = nil
+            sessionSegmentIndex = 0
+        }
 
         // Deactivate audio session with notification to other apps
         do {
@@ -966,6 +1227,47 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
 
         // Remove from list
         recordings.remove(at: index)
+    }
+    
+    /// Delete an entire recording group (main file + all segments)
+    func deleteRecordingGroup(_ group: RecordingGroup) {
+        for recording in group.allRecordings {
+            let fileURL = recFilesDirectory.appendingPathComponent(recording.fileName)
+            
+            // Delete file from disk
+            do {
+                if FileManager.default.fileExists(atPath: fileURL.path) {
+                    try FileManager.default.removeItem(at: fileURL)
+                    print("Deleted file: \(fileURL.path)")
+                }
+            } catch {
+                print("Failed to delete file: \(error)")
+            }
+            
+            // Remove from list
+            if let index = recordings.firstIndex(where: { $0.id == recording.id }) {
+                recordings.remove(at: index)
+            }
+        }
+        print("✅ Deleted recording group: \(group.id) (\(group.totalCount) files)")
+    }
+    
+    /// Sync an entire recording group (main file + all segments)
+    func syncRecordingGroup(_ group: RecordingGroup) {
+        // Sync all recordings in the group, starting with main
+        for recording in group.allRecordings {
+            if !recording.isSynced {
+                if let index = recordings.firstIndex(where: { $0.id == recording.id }) {
+                    syncRecording(at: index)
+                    return  // Only start one sync at a time
+                }
+            }
+        }
+    }
+    
+    /// Check if any recording in the group is currently syncing
+    func isGroupSyncing(_ group: RecordingGroup) -> Bool {
+        return group.allRecordings.contains { syncingFileName == $0.fileName }
     }
 
     // MARK: - Load Recordings from Disk
@@ -1218,10 +1520,31 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
 
     // MARK: - Helpers
 
-    private func generateFileName() -> String {
+    /// Generate base file name for a new recording session
+    private func generateBaseFileName() -> String {
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyyMMdd_HHmmss"
-        return "rec_\(formatter.string(from: Date())).wav"
+        return "rec_\(formatter.string(from: Date()))"
+    }
+    
+    /// Generate file name for current segment
+    /// First segment: rec_yyyyMMdd_HHmmss.wav
+    /// Subsequent segments: rec_yyyyMMdd_HHmmss_01.wav, rec_yyyyMMdd_HHmmss_02.wav, etc.
+    private func generateFileName() -> String {
+        guard let baseName = sessionBaseFileName else {
+            // New session - generate base name
+            let newBaseName = generateBaseFileName()
+            sessionBaseFileName = newBaseName
+            sessionSegmentIndex = 0
+            return "\(newBaseName).wav"
+        }
+        
+        // Continuing session - use base name with segment suffix
+        if sessionSegmentIndex == 0 {
+            return "\(baseName).wav"
+        } else {
+            return "\(baseName)_\(String(format: "%02d", sessionSegmentIndex)).wav"
+        }
     }
 
     private func getFileSize(url: URL) -> String {

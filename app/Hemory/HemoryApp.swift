@@ -42,6 +42,10 @@ class AppDelegate: NSObject, UIApplicationDelegate {
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
     ) -> Bool {
+        // Initialize WatchConnectivity in AppDelegate for earliest possible activation
+        _ = WatchConnectivityService.shared
+        print("[App] WatchConnectivityService initialized in AppDelegate")
+        
         BackgroundTaskManager.shared.registerBackgroundTasks()
         return true
     }
