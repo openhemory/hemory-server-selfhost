@@ -117,23 +117,16 @@ struct AuraPlaybackDetailView: View {
                     .padding(.horizontal, 14)
                     .padding(.top, 30)
 
-                    // Recording info - show segment info when multiple
+                    // Recording info - always show segment info
                     VStack(spacing: 3) {
-                        Text(formatDateTime(recording.startTime))
+                        Text(formatDateTime(currentRecording.startTime))
                             .font(.system(size: screenSize * 0.075, weight: .medium))
                             .foregroundColor(AuraTheme.amber.opacity(0.9))
 
-                        if segmentCount > 1 {
-                            // Show current segment info
-                            Text("Part \(currentSegmentIndex + 1)/\(segmentCount)")
-                                .font(.system(size: screenSize * 0.05, weight: .medium))
-                                .foregroundColor(AuraTheme.lavender.opacity(0.8))
-                        } else {
-                            Text(recording.fileName)
-                                .font(.system(size: screenSize * 0.045))
-                                .foregroundColor(.white.opacity(0.4))
-                                .lineLimit(1)
-                        }
+                        // Always show segment indicator
+                        Text("Part \(currentSegmentIndex + 1)/\(segmentCount)")
+                            .font(.system(size: screenSize * 0.05, weight: .medium))
+                            .foregroundColor(AuraTheme.lavender.opacity(segmentCount > 1 ? 0.8 : 0.5))
                     }
                     .padding(.top, 10)
 
@@ -150,6 +143,8 @@ struct AuraPlaybackDetailView: View {
                         hasMultipleSegments: segmentCount > 1,
                         canGoPrevious: canGoPrevious,
                         canGoNext: canGoNext,
+                        currentSegmentIndex: currentSegmentIndex,
+                        totalSegments: segmentCount,
                         onPlayPause: {
                             if player.isPlaying {
                                 player.pause()
@@ -173,11 +168,11 @@ struct AuraPlaybackDetailView: View {
 
                     Spacer()
 
-                    // Duration display with global time
+                    // Duration display with global time - always show segment info
                     AuraDurationDisplay(
                         currentTime: globalCurrentTime,
                         duration: totalDuration,
-                        segmentInfo: segmentCount > 1 ? (current: currentSegmentIndex + 1, total: segmentCount, segmentTime: player.currentTime, segmentDuration: currentRecording.duration) : nil,
+                        segmentInfo: (current: currentSegmentIndex + 1, total: segmentCount, segmentTime: player.currentTime, segmentDuration: currentRecording.duration),
                         isPlaying: player.isPlaying,
                         screenSize: screenSize
                     )
@@ -257,6 +252,8 @@ struct AuraPlaybackControls: View {
     var hasMultipleSegments: Bool = false
     var canGoPrevious: Bool = false
     var canGoNext: Bool = false
+    var currentSegmentIndex: Int = 0
+    var totalSegments: Int = 1
     let onPlayPause: () -> Void
     let onPreviousSegment: () -> Void
     let onNextSegment: () -> Void
@@ -275,17 +272,11 @@ struct AuraPlaybackControls: View {
 
         VStack(spacing: screenSize * 0.04) {
             HStack(spacing: screenSize * 0.06) {
-                // Previous segment / Skip backward button
+                // Previous segment button (always show segment navigation style)
                 Button(action: onPreviousSegment) {
-                    if hasMultipleSegments {
-                        Image(systemName: "backward.end.fill")
-                            .font(.system(size: screenSize * 0.045, weight: .semibold))
-                            .foregroundColor(canGoPrevious ? AuraTheme.lavender.opacity(0.9) : AuraTheme.lavender.opacity(0.3))
-                    } else {
-                        Text("-15")
-                            .font(.system(size: screenSize * 0.045, weight: .semibold))
-                            .foregroundColor(AuraTheme.lavender.opacity(0.9))
-                    }
+                    Image(systemName: "backward.end.fill")
+                        .font(.system(size: screenSize * 0.045, weight: .semibold))
+                        .foregroundColor(canGoPrevious ? AuraTheme.lavender.opacity(0.9) : AuraTheme.lavender.opacity(0.3))
                 }
                 .frame(width: skipSize, height: skipSize)
                 .background(AuraTheme.lavender.opacity(0.15))
@@ -296,7 +287,7 @@ struct AuraPlaybackControls: View {
                 )
                 .buttonStyle(.plain)
                 .opacity(isSyncing ? 0.3 : 1)
-                .disabled(isSyncing || (hasMultipleSegments && !canGoPrevious))
+                .disabled(isSyncing || !canGoPrevious)
 
                 // Progress ring with play/pause button
                 ZStack {
@@ -364,17 +355,11 @@ struct AuraPlaybackControls: View {
                     .disabled(isSyncing)
                 }
 
-                // Next segment / Skip forward button
+                // Next segment button (always show segment navigation style)
                 Button(action: onNextSegment) {
-                    if hasMultipleSegments {
-                        Image(systemName: "forward.end.fill")
-                            .font(.system(size: screenSize * 0.045, weight: .semibold))
-                            .foregroundColor(canGoNext ? AuraTheme.lavender.opacity(0.9) : AuraTheme.lavender.opacity(0.3))
-                    } else {
-                        Text("+15")
-                            .font(.system(size: screenSize * 0.045, weight: .semibold))
-                            .foregroundColor(AuraTheme.lavender.opacity(0.9))
-                    }
+                    Image(systemName: "forward.end.fill")
+                        .font(.system(size: screenSize * 0.045, weight: .semibold))
+                        .foregroundColor(canGoNext ? AuraTheme.lavender.opacity(0.9) : AuraTheme.lavender.opacity(0.3))
                 }
                 .frame(width: skipSize, height: skipSize)
                 .background(AuraTheme.lavender.opacity(0.15))
@@ -385,7 +370,7 @@ struct AuraPlaybackControls: View {
                 )
                 .buttonStyle(.plain)
                 .opacity(isSyncing ? 0.3 : 1)
-                .disabled(isSyncing || (hasMultipleSegments && !canGoNext))
+                .disabled(isSyncing || !canGoNext)
             }
 
             // Sync progress text (below buttons)
@@ -457,12 +442,20 @@ struct AuraDurationDisplay: View {
                     .monospacedDigit()
             }
             
-            // Show segment info when playing multi-segment recording
+            // Always show segment info (Part X/Y format)
             if let info = segmentInfo {
-                Text("Part \(info.current): \(formatTime(info.segmentTime))/\(formatTime(info.segmentDuration))")
-                    .font(.system(size: screenSize * 0.04))
-                    .foregroundColor(AuraTheme.lavender.opacity(0.7))
-                    .monospacedDigit()
+                if info.total > 1 {
+                    // Multiple segments: show current part time
+                    Text("Part \(info.current)/\(info.total): \(formatTime(info.segmentTime))/\(formatTime(info.segmentDuration))")
+                        .font(.system(size: screenSize * 0.04))
+                        .foregroundColor(AuraTheme.lavender.opacity(0.7))
+                        .monospacedDigit()
+                } else {
+                    // Single segment: just show "Part 1/1" without detailed time
+                    Text("Part 1/1")
+                        .font(.system(size: screenSize * 0.04))
+                        .foregroundColor(AuraTheme.lavender.opacity(0.5))
+                }
             }
         }
     }

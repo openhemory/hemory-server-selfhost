@@ -7,6 +7,7 @@
 
 import Foundation
 import WatchConnectivity
+import WatchKit
 import Combine
 
 class WatchSessionManager: NSObject, ObservableObject {
@@ -16,19 +17,40 @@ class WatchSessionManager: NSObject, ObservableObject {
     @Published var isPhoneReachable = false
     @Published var transferringFileNames: Set<String> = []
     @Published var syncProgress: Double = 0
+    @Published var isBackgroundSyncActive = false
+    
+    // MARK: - High-Speed Transfer Mode Settings
+    /// Enable parallel file transfers for faster sync (default: true)
+    var enableParallelTransfers: Bool = true
+    /// Maximum concurrent transfers (WCSession supports up to 5 concurrent transfers efficiently)
+    let maxConcurrentTransfers: Int = 3
+    /// Auto-sync recordings when complete (push mode, faster than pull mode)
+    var autoSyncOnRecordingComplete: Bool = true
 
-    // Current file transfer
+    // Current file transfers (support multiple parallel transfers)
+    private var activeTransfers: [String: WCSessionFileTransfer] = [:]
+    private var transferProgressTimers: [String: Timer] = [:]
+    private var lastLoggedProgress: [String: Int] = [:]
+    private var completionTimeoutTimers: [String: Timer] = [:]
+    
+    // Legacy single-transfer support (deprecated, for backward compatibility)
     private var currentFileTransfer: WCSessionFileTransfer?
     private var progressTimer: Timer?
-    private var lastLoggedProgress: Int = -1  // Track last logged progress to avoid spam
-    private var completionTimeoutTimer: Timer?  // Timeout for waiting didFinish callback
-    private var currentTransferFileName: String?  // Track current transferring file name
+    private var currentTransferFileName: String?
+
+    // Background sync session
+    private var syncExtendedSession: WKExtendedRuntimeSession?
+    
+    // Pending sync queue (for background continuation)
+    private var pendingSyncFiles: [String] = []
+    private let pendingSyncKey = "pendingSyncFiles"
 
     // Callback for sync completion
     var onSyncComplete: ((String, Bool) -> Void)?
 
     private override init() {
         super.init()
+        loadPendingSyncFiles()
         setupSession()
     }
 
@@ -49,7 +71,78 @@ class WatchSessionManager: NSObject, ObservableObject {
         }
     }
     
-    /// Re-activate session if needed (call when app becomes active)
+    // MARK: - Pending Sync Persistence
+    
+    private func loadPendingSyncFiles() {
+        pendingSyncFiles = UserDefaults.standard.stringArray(forKey: pendingSyncKey) ?? []
+        if !pendingSyncFiles.isEmpty {
+            print("⌚️ [WatchSession] Loaded \(pendingSyncFiles.count) pending sync files")
+        }
+    }
+    
+    private func savePendingSyncFiles() {
+        UserDefaults.standard.set(pendingSyncFiles, forKey: pendingSyncKey)
+    }
+    
+    func addToPendingSync(fileName: String) {
+        if !pendingSyncFiles.contains(fileName) {
+            pendingSyncFiles.append(fileName)
+            savePendingSyncFiles()
+            print("⌚️ [WatchSession] Added to pending sync: \(fileName)")
+        }
+    }
+    
+    func removeFromPendingSync(fileName: String) {
+        pendingSyncFiles.removeAll { $0 == fileName }
+        savePendingSyncFiles()
+    }
+    
+    func getPendingSyncFiles() -> [String] {
+        return pendingSyncFiles
+    }
+    
+    // MARK: - Background Sync Session
+    
+    func startBackgroundSyncSession() {
+        guard syncExtendedSession == nil || syncExtendedSession?.state != .running else {
+            print("⌚️ [WatchSession] Background sync session already running")
+            return
+        }
+        
+        syncExtendedSession?.invalidate()
+        syncExtendedSession = WKExtendedRuntimeSession()
+        syncExtendedSession?.delegate = self
+        syncExtendedSession?.start()
+        
+        DispatchQueue.main.async {
+            self.isBackgroundSyncActive = true
+        }
+        print("🚀 [WatchSession] Starting background sync session")
+    }
+    
+    func stopBackgroundSyncSession() {
+        guard let session = syncExtendedSession else {
+            return
+        }
+        
+        // Only invalidate if session is actually running or scheduled
+        let currentState = session.state
+        if currentState == .running || currentState == .scheduled {
+            session.invalidate()
+            print("🛑 [WatchSession] Stopped background sync session (was \(currentState.rawValue))")
+        } else {
+            print("ℹ️ [WatchSession] Sync session not running (state: \(currentState.rawValue)), skipping invalidate")
+        }
+        
+        syncExtendedSession = nil
+        
+        DispatchQueue.main.async {
+            self.isBackgroundSyncActive = false
+        }
+    }
+    
+    // MARK: - Session Management
+    
     func ensureSessionActive() {
         #if targetEnvironment(simulator)
         print("⚠️ [WatchSession] Simulator - skipping session check")
@@ -70,9 +163,36 @@ class WatchSessionManager: NSObject, ObservableObject {
             print("⌚️ [WatchSession] Session not activated, re-activating...")
             session.activate()
         }
+        
+        // Resume pending syncs if any
+        if !pendingSyncFiles.isEmpty && session.isReachable {
+            print("⌚️ [WatchSession] Resuming \(pendingSyncFiles.count) pending syncs")
+            resumePendingSyncs()
+        }
+    }
+    
+    private func resumePendingSyncs() {
+        guard let firstFile = pendingSyncFiles.first else { return }
+        
+        let fileManager = FileManager.default
+        guard let documentsPath = fileManager.urls(for: .documentDirectory, in: .userDomainMask).first else {
+            return
+        }
+        
+        let fileURL = documentsPath.appendingPathComponent("rec_files", isDirectory: true).appendingPathComponent(firstFile)
+        
+        if fileManager.fileExists(atPath: fileURL.path) {
+            transferRecording(fileURL: fileURL, fileName: firstFile)
+        } else {
+            removeFromPendingSync(fileName: firstFile)
+            resumePendingSyncs()
+        }
     }
 
-    /// Transfer a recording file to iPhone
+    /// Transfer a recording file to iPhone (High-Speed Mode)
+    /// - Uses parallel transfers when enabled for faster sync
+    /// - Does NOT require isReachable - WCSession queues transfers automatically
+    /// - Transfers continue in background even when Watch app is not active
     func transferRecording(fileURL: URL, fileName: String) {
         guard let session = session else {
             print("❌ WCSession not available")
@@ -81,14 +201,16 @@ class WatchSessionManager: NSObject, ObservableObject {
         }
 
         guard session.activationState == .activated else {
-            print("❌ WCSession not activated")
-            onSyncComplete?(fileName, false)
+            print("❌ WCSession not activated, queuing for later")
+            addToPendingSync(fileName: fileName)
+            // Don't call onSyncComplete with failure - file is queued for later
             return
         }
         
-        // Check if companion app is installed
         print("📱 [SYNC] isCompanionAppInstalled: \(session.isCompanionAppInstalled)")
         print("📱 [SYNC] isReachable: \(session.isReachable)")
+        print("📱 [SYNC] outstandingFileTransfers: \(session.outstandingFileTransfers.count)")
+        print("📱 [SYNC] parallelTransfers: \(enableParallelTransfers), maxConcurrent: \(maxConcurrentTransfers)")
         
         guard session.isCompanionAppInstalled else {
             print("❌ Companion app not installed")
@@ -96,124 +218,219 @@ class WatchSessionManager: NSObject, ObservableObject {
             return
         }
 
-        // Check if file exists
         guard FileManager.default.fileExists(atPath: fileURL.path) else {
             print("❌ File not found: \(fileURL.path)")
             onSyncComplete?(fileName, false)
             return
         }
-
-        // Get file size for logging
-        let fileSize = (try? FileManager.default.attributesOfItem(atPath: fileURL.path)[.size] as? Int64) ?? 0
-        print("📤 Starting transfer: \(fileName), size: \(fileSize) bytes")
-
-        // Mark as transferring
-        DispatchQueue.main.async {
-            self.transferringFileNames.insert(fileName)
-            self.syncProgress = 0
+        
+        // Skip if already transferring this file
+        if activeTransfers[fileName] != nil || transferringFileNames.contains(fileName) {
+            print("ℹ️ [SYNC] Already transferring: \(fileName)")
+            return
+        }
+        
+        // Check concurrent transfer limit (only if parallel mode enabled)
+        if enableParallelTransfers && activeTransfers.count >= maxConcurrentTransfers {
+            print("⏳ [SYNC] Max concurrent transfers reached (\(maxConcurrentTransfers)), queuing: \(fileName)")
+            addToPendingSync(fileName: fileName)
+            return
         }
 
-        // Store current file name for timeout handling
-        currentTransferFileName = fileName
+        let fileSize = (try? FileManager.default.attributesOfItem(atPath: fileURL.path)[.size] as? Int64) ?? 0
+        print("📤 [HIGH-SPEED] Starting transfer: \(fileName), size: \(fileSize) bytes")
 
-        // Transfer file with metadata
+        // Start background session for transfer
+        startBackgroundSyncSession()
+        
+        // Add to pending sync for recovery (will be removed on success)
+        addToPendingSync(fileName: fileName)
+
+        DispatchQueue.main.async {
+            self.transferringFileNames.insert(fileName)
+        }
+
         let metadata: [String: Any] = [
             "fileName": fileName,
             "fileSize": fileSize,
-            "timestamp": Date().timeIntervalSince1970
+            "timestamp": Date().timeIntervalSince1970,
+            "highSpeedMode": true  // Flag for iPhone to know this is push mode
         ]
 
-        currentFileTransfer = session.transferFile(fileURL, metadata: metadata)
-
-        // Start progress monitoring
-        startProgressMonitoring()
+        // Start the transfer - WCSession handles queuing if not reachable
+        let transfer = session.transferFile(fileURL, metadata: metadata)
+        activeTransfers[fileName] = transfer
+        
+        // Start progress monitoring for this specific transfer
+        startProgressMonitoring(for: fileName, transfer: transfer)
+        
+        // Legacy support
+        currentFileTransfer = transfer
+        currentTransferFileName = fileName
     }
-
-    /// Start monitoring transfer progress
-    private func startProgressMonitoring() {
-        stopProgressMonitoring()
-        lastLoggedProgress = -1
-
-        progressTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
-            guard let self = self else { return }
-
-            if let transfer = self.currentFileTransfer {
-                let progress = transfer.progress.fractionCompleted
-                let progressPercent = Int(progress * 100)
-
-                DispatchQueue.main.async {
-                    self.syncProgress = progress
-                }
-
-                // Log progress at 20% intervals, but only once per level
-                if progressPercent % 20 == 0 && progressPercent != self.lastLoggedProgress {
-                    self.lastLoggedProgress = progressPercent
-                    print("📊 Transfer progress: \(progressPercent)%")
-
-                    // If we've reached 100%, start a timeout timer for completion
-                    if progressPercent >= 100 {
-                        print("✅ Transfer data sent, waiting for iPhone confirmation...")
-                        self.startCompletionTimeout()
-                    }
-                }
-            } else {
-                // No active transfer, stop monitoring
-                print("ℹ️ No active transfer, stopping progress monitor")
-                self.stopProgressMonitoring()
+    
+    // MARK: - Batch Transfer (High-Speed Mode)
+    
+    /// Transfer multiple files in parallel for faster sync
+    /// - Parameter files: Array of (fileURL, fileName) tuples
+    func transferRecordingsBatch(files: [(URL, String)]) {
+        guard enableParallelTransfers else {
+            // Fallback to sequential if parallel disabled
+            for (url, name) in files {
+                transferRecording(fileURL: url, fileName: name)
             }
+            return
+        }
+        
+        print("🚀 [HIGH-SPEED] Starting batch transfer of \(files.count) files")
+        
+        for (url, name) in files.prefix(maxConcurrentTransfers) {
+            transferRecording(fileURL: url, fileName: name)
+        }
+        
+        // Queue remaining files
+        for (_, name) in files.dropFirst(maxConcurrentTransfers) {
+            addToPendingSync(fileName: name)
         }
     }
+    
+    /// Auto-sync a newly completed recording (called from RecordingViewModel)
+    func autoSyncNewRecording(fileURL: URL, fileName: String) {
+        guard autoSyncOnRecordingComplete else {
+            print("ℹ️ [AUTO-SYNC] Disabled, skipping: \(fileName)")
+            return
+        }
+        
+        print("🔄 [AUTO-SYNC] Auto-syncing new recording: \(fileName)")
+        transferRecording(fileURL: fileURL, fileName: fileName)
+    }
 
-    /// Start completion timeout - if didFinish doesn't fire within 10 seconds, mark as failed
-    private func startCompletionTimeout() {
-        completionTimeoutTimer?.invalidate()
-        completionTimeoutTimer = Timer.scheduledTimer(withTimeInterval: 10.0, repeats: false) { [weak self] _ in
+    // MARK: - Progress Monitoring (High-Speed Parallel Transfer Support)
+    
+    private func startProgressMonitoring(for fileName: String, transfer: WCSessionFileTransfer) {
+        // Stop existing timer for this file if any
+        transferProgressTimers[fileName]?.invalidate()
+        lastLoggedProgress[fileName] = -1
+
+        let timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] timer in
+            guard let self = self else {
+                timer.invalidate()
+                return
+            }
+
+            let progress = transfer.progress.fractionCompleted
+            let progressPercent = Int(progress * 100)
+
+            // Update overall sync progress (average of all active transfers)
+            DispatchQueue.main.async {
+                if self.activeTransfers.isEmpty {
+                    self.syncProgress = progress
+                } else {
+                    let totalProgress = self.activeTransfers.values.reduce(0.0) { $0 + $1.progress.fractionCompleted }
+                    self.syncProgress = totalProgress / Double(self.activeTransfers.count)
+                }
+            }
+
+            let lastProgress = self.lastLoggedProgress[fileName] ?? -1
+            if progressPercent % 20 == 0 && progressPercent != lastProgress {
+                self.lastLoggedProgress[fileName] = progressPercent
+                print("📊 [\(fileName)] Transfer progress: \(progressPercent)%")
+
+                if progressPercent >= 100 {
+                    print("✅ [\(fileName)] Transfer data sent, waiting for confirmation...")
+                    self.startCompletionTimeout(for: fileName)
+                }
+            }
+        }
+        
+        transferProgressTimers[fileName] = timer
+    }
+    
+    private func startCompletionTimeout(for fileName: String) {
+        completionTimeoutTimers[fileName]?.invalidate()
+        
+        // Reduced timeout to 30 seconds for faster failure detection
+        completionTimeoutTimers[fileName] = Timer.scheduledTimer(withTimeInterval: 30.0, repeats: false) { [weak self] _ in
             guard let self = self else { return }
 
-            // If we still have a current transfer after timeout, mark as failed
-            // Don't assume success - wait for iOS confirmation via syncComplete message
-            if self.currentFileTransfer != nil {
-                print("⏰ Completion timeout - transfer may have failed (no confirmation received)")
-                let fileName = self.currentTransferFileName ?? "unknown"
+            if self.activeTransfers[fileName] != nil {
+                print("⏰ [\(fileName)] Completion timeout - transfer may have failed")
                 self.handleTransferCompletion(fileName: fileName, success: false)
             }
         }
     }
+    
+    private func stopProgressMonitoring(for fileName: String) {
+        transferProgressTimers[fileName]?.invalidate()
+        transferProgressTimers.removeValue(forKey: fileName)
+        completionTimeoutTimers[fileName]?.invalidate()
+        completionTimeoutTimers.removeValue(forKey: fileName)
+        lastLoggedProgress.removeValue(forKey: fileName)
+    }
 
-    /// Handle transfer completion (called by didFinish or timeout)
+    private func startProgressMonitoring() {
+        // Legacy method - redirect to new implementation if we have a current transfer
+        guard let fileName = currentTransferFileName, let transfer = currentFileTransfer else {
+            return
+        }
+        startProgressMonitoring(for: fileName, transfer: transfer)
+    }
+
+    private func startCompletionTimeout() {
+        // Legacy method - redirect to new implementation
+        guard let fileName = currentTransferFileName else { return }
+        startCompletionTimeout(for: fileName)
+    }
+
     private func handleTransferCompletion(fileName: String, success: Bool) {
-        stopProgressMonitoring()
-        completionTimeoutTimer?.invalidate()
-        completionTimeoutTimer = nil
+        // Stop monitoring for this specific file
+        stopProgressMonitoring(for: fileName)
+        
+        // Remove from active transfers
+        activeTransfers.removeValue(forKey: fileName)
 
         DispatchQueue.main.async {
             self.transferringFileNames.remove(fileName)
-            self.currentFileTransfer = nil
-            self.currentTransferFileName = nil
-            self.syncProgress = success ? 1.0 : 0
+            
+            // Legacy cleanup
+            if self.currentTransferFileName == fileName {
+                self.currentFileTransfer = nil
+                self.currentTransferFileName = nil
+            }
+            
+            // Update progress based on remaining transfers
+            if self.activeTransfers.isEmpty {
+                self.syncProgress = success ? 1.0 : 0
+            }
         }
 
         if success {
-            print("✅ File transfer completed: \(fileName)")
+            print("✅ [HIGH-SPEED] File transfer completed: \(fileName)")
+            removeFromPendingSync(fileName: fileName)
+            
+            // Start next pending transfer if any (parallel mode)
+            if !pendingSyncFiles.isEmpty && activeTransfers.count < maxConcurrentTransfers {
+                resumePendingSyncs()
+            } else if pendingSyncFiles.isEmpty && activeTransfers.isEmpty {
+                stopBackgroundSyncSession()
+            }
         } else {
-            print("❌ File transfer failed: \(fileName)")
+            print("❌ [HIGH-SPEED] File transfer failed: \(fileName)")
+            // Keep in pending for retry
         }
 
         onSyncComplete?(fileName, success)
     }
 
-    /// Stop monitoring transfer progress
     private func stopProgressMonitoring() {
         progressTimer?.invalidate()
         progressTimer = nil
     }
 
-    /// Check if a file is currently being transferred
     func isTransferring(fileName: String) -> Bool {
         return transferringFileNames.contains(fileName)
     }
 
-    /// Get current sync progress (0.0 - 1.0)
     func getCurrentProgress() -> Double {
         return syncProgress
     }
@@ -257,7 +474,7 @@ extension WatchSessionManager: WCSessionDelegate {
         }
     }
     
-    // Handle userInfo from iPhone (for sync confirmations when Watch was not reachable)
+    // Handle userInfo from iPhone (for sync confirmations and file requests when Watch was not reachable)
     func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any] = [:]) {
         print("📱 Received userInfo: \(userInfo)")
         if let action = userInfo["action"] as? String {
@@ -268,10 +485,93 @@ extension WatchSessionManager: WCSessionDelegate {
                     print("📱 Received syncComplete (userInfo): \(fileName), success: \(success)")
                     handleTransferCompletion(fileName: fileName, success: success)
                 }
+            case "wakeUp":
+                // iPhone is requesting us to wake up and respond
+                print("📱 Received wakeUp request from iPhone")
+                if let requestFileList = userInfo["requestFileList"] as? Bool, requestFileList {
+                    // iPhone wants our file list - respond by pushing all unsynced files
+                    print("📱 iPhone requested file list via userInfo - initiating auto-push of all files")
+                    DispatchQueue.main.async {
+                        self.pushAllUnsyncedFiles()
+                    }
+                }
+            case "requestFile":
+                // iPhone is requesting a specific file
+                if let fileName = userInfo["fileName"] as? String {
+                    print("📱 Received requestFile (userInfo): \(fileName)")
+                    DispatchQueue.main.async {
+                        self.handleRequestFileFromUserInfo(fileName: fileName)
+                    }
+                }
             default:
                 break
             }
         }
+    }
+    
+    // MARK: - Auto-Push Files (High-Speed Mode)
+    
+    /// Push all unsynced files to iPhone (called when iPhone requests file list but Watch wasn't directly reachable)
+    private func pushAllUnsyncedFiles() {
+        let fileManager = FileManager.default
+        guard let documentsPath = fileManager.urls(for: .documentDirectory, in: .userDomainMask).first else {
+            print("❌ Cannot access documents directory")
+            return
+        }
+        
+        let recFilesPath = documentsPath.appendingPathComponent("rec_files", isDirectory: true)
+        
+        do {
+            if !fileManager.fileExists(atPath: recFilesPath.path) {
+                try fileManager.createDirectory(at: recFilesPath, withIntermediateDirectories: true)
+            }
+            
+            let files = try fileManager.contentsOfDirectory(
+                at: recFilesPath,
+                includingPropertiesForKeys: [.fileSizeKey, .creationDateKey],
+                options: [.skipsHiddenFiles]
+            )
+            
+            // Filter WAV files only, exclude temp files
+            let wavFiles = files.filter {
+                let ext = $0.pathExtension.lowercased()
+                let fileName = $0.lastPathComponent
+                return ext == "wav" && !fileName.hasPrefix("_")
+            }
+            
+            if wavFiles.isEmpty {
+                print("📱 No WAV files to push")
+                return
+            }
+            
+            print("📱 Auto-pushing \(wavFiles.count) files to iPhone")
+            
+            // Use batch transfer for efficiency
+            let filesToTransfer = wavFiles.map { ($0, $0.lastPathComponent) }
+            transferRecordingsBatch(files: filesToTransfer)
+            
+        } catch {
+            print("❌ Failed to list files for auto-push: \(error)")
+        }
+    }
+    
+    /// Handle file request received via userInfo (when Watch wasn't directly reachable)
+    private func handleRequestFileFromUserInfo(fileName: String) {
+        let fileManager = FileManager.default
+        guard let documentsPath = fileManager.urls(for: .documentDirectory, in: .userDomainMask).first else {
+            print("❌ Cannot access documents directory")
+            return
+        }
+        
+        let fileURL = documentsPath.appendingPathComponent("rec_files", isDirectory: true).appendingPathComponent(fileName)
+        
+        guard fileManager.fileExists(atPath: fileURL.path) else {
+            print("❌ File not found: \(fileName)")
+            return
+        }
+        
+        print("📤 Transferring requested file: \(fileName)")
+        transferRecording(fileURL: fileURL, fileName: fileName)
     }
 
     // Called when file transfer completes
@@ -455,5 +755,57 @@ extension WatchSessionManager: WCSessionDelegate {
         print("📱 ============================================")
         transferRecording(fileURL: fileURL, fileName: fileName)
         replyHandler(["status": "transferring"])
+    }
+}
+
+// MARK: - WKExtendedRuntimeSessionDelegate
+extension WatchSessionManager: WKExtendedRuntimeSessionDelegate {
+    func extendedRuntimeSessionDidStart(_ extendedRuntimeSession: WKExtendedRuntimeSession) {
+        DispatchQueue.main.async {
+            self.isBackgroundSyncActive = true
+        }
+        print("✅ [WatchSession] Background sync session started")
+    }
+    
+    func extendedRuntimeSessionWillExpire(_ extendedRuntimeSession: WKExtendedRuntimeSession) {
+        print("⚠️ [WatchSession] Background sync session will expire soon")
+        // Try to restart session if there are pending syncs
+        if !pendingSyncFiles.isEmpty {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+                self?.startBackgroundSyncSession()
+            }
+        }
+    }
+    
+    func extendedRuntimeSession(_ extendedRuntimeSession: WKExtendedRuntimeSession,
+                                 didInvalidateWith reason: WKExtendedRuntimeSessionInvalidationReason,
+                                 error: Error?) {
+        DispatchQueue.main.async {
+            self.isBackgroundSyncActive = false
+        }
+        
+        let reasonString: String
+        switch reason {
+        case .none: reasonString = "none"
+        case .sessionInProgress: reasonString = "sessionInProgress"
+        case .expired: reasonString = "expired"
+        case .error: reasonString = "error"
+        case .resignedFrontmost: reasonString = "resignedFrontmost"
+        case .suppressedBySystem: reasonString = "suppressedBySystem"
+        @unknown default: reasonString = "unknown(\(reason.rawValue))"
+        }
+        
+        print("🔴 [WatchSession] Background sync session ended - reason: \(reasonString), error: \(error?.localizedDescription ?? "none")")
+        
+        // Try to restart if there are pending syncs and session expired normally
+        if !pendingSyncFiles.isEmpty && (reason == .expired || reason == .none) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
+                guard let self = self else { return }
+                if !self.pendingSyncFiles.isEmpty {
+                    print("🔄 [WatchSession] Restarting background sync session for pending files")
+                    self.startBackgroundSyncSession()
+                }
+            }
+        }
     }
 }

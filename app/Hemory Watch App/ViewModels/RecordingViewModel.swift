@@ -20,6 +20,19 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
     @Published var syncingFileName: String?
     @Published var syncProgress: Double = 0
     
+    // MARK: - Current Recording Session Info (for UI display)
+    
+    /// Current segment index (0 = first segment, 1+ = subsequent segments)
+    @Published private(set) var currentSegmentIndex: Int = 0
+    
+    /// Cumulative duration of all previous segments in the current session (seconds)
+    @Published private(set) var previousSegmentsDuration: Int = 0
+    
+    /// Total elapsed time across all segments in current session
+    var totalSessionElapsedSeconds: Int {
+        previousSegmentsDuration + elapsedSeconds
+    }
+    
     // MARK: - Grouped Recordings (for display)
     
     /// Group recordings by session (main file + segments)
@@ -142,7 +155,7 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         }
     }
 
-    /// Dismiss warning and optionally resume recording
+    /// Dismiss warning and optionally resume recording as a new segment in the same session
     func dismissWarningAndResume() {
         let shouldResume = autoResumeAfterInterruption && interruptionType.canAutoResume
 
@@ -151,7 +164,16 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         if shouldResume {
             // Small delay to let UI update
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
-                self?.startRecording()
+                guard let self = self else { return }
+                
+                // Continue in the same session with a new segment
+                if self.sessionBaseFileName != nil {
+                    // Increment segment index for the new segment
+                    self.sessionSegmentIndex += 1
+                    print("🔄 Resuming recording as segment \(self.sessionSegmentIndex) in session \(self.sessionBaseFileName ?? "")")
+                }
+                
+                self.startRecording()
                 print("🔄 Auto-resumed recording after interruption")
             }
         }
@@ -685,8 +707,12 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         
         print("🔄 [AUTO-SPLIT] Saving segment \(sessionSegmentIndex) and starting new one...")
         
+        // Track cumulative duration before splitting
+        previousSegmentsDuration += elapsedSeconds
+        
         // Increment segment index for next recording
         sessionSegmentIndex += 1
+        currentSegmentIndex = sessionSegmentIndex  // Update published property
         
         // Set flag to auto-restart after save
         shouldAutoRestartAfterSave = true
@@ -1105,6 +1131,13 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         // Check if we should auto-restart (for auto-split functionality)
         let needsAutoRestart = shouldAutoRestartAfterSave
         shouldAutoRestartAfterSave = false
+        
+        // HIGH-SPEED MODE: Auto-sync newly completed recording immediately
+        // This uses push mode (Watch initiates transfer) instead of pull mode (iPhone requests)
+        // Push mode is significantly faster as it eliminates request-response overhead
+        if !needsAutoRestart {  // Don't auto-sync during auto-split, wait for final segment
+            WatchSessionManager.shared.autoSyncNewRecording(fileURL: actualURL, fileName: recording.fileName)
+        }
 
         // Reset state (but preserve session naming if auto-splitting)
         resetRecordingState(preserveSessionNaming: needsAutoRestart)
@@ -1133,6 +1166,8 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         if !preserveSessionNaming {
             sessionBaseFileName = nil
             sessionSegmentIndex = 0
+            currentSegmentIndex = 0
+            previousSegmentsDuration = 0
         }
 
         // Deactivate audio session with notification to other apps

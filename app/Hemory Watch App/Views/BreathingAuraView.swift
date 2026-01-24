@@ -122,9 +122,20 @@ struct BreathingAuraView: View {
                     // Only show hint when actively recording AND (user tapped OR holding to stop)
                     else if isActive && (showStopHint || viewModel.isPreparingToStop) {
                         // Show elapsed recording time
-                        Text(formatElapsedTime(viewModel.elapsedSeconds))
-                            .font(.system(size: screenSize * 0.09, weight: .medium, design: .monospaced))
-                            .foregroundColor(.white.opacity(0.9))
+                        if viewModel.currentSegmentIndex > 0 {
+                            // Multiple segments: show total time and current segment time
+                            Text(formatElapsedTime(viewModel.totalSessionElapsedSeconds))
+                                .font(.system(size: screenSize * 0.09, weight: .medium, design: .monospaced))
+                                .foregroundColor(.white.opacity(0.9))
+                            Text("Part \(viewModel.currentSegmentIndex + 1): \(formatElapsedTime(viewModel.elapsedSeconds))")
+                                .font(.system(size: screenSize * 0.05, weight: .regular, design: .monospaced))
+                                .foregroundColor(AuraTheme.lavender.opacity(0.8))
+                        } else {
+                            // First segment: just show elapsed time
+                            Text(formatElapsedTime(viewModel.elapsedSeconds))
+                                .font(.system(size: screenSize * 0.09, weight: .medium, design: .monospaced))
+                                .foregroundColor(.white.opacity(0.9))
+                        }
                         Text("Hold 2s to stop")
                             .font(.system(size: screenSize * 0.06, weight: .medium))
                             .foregroundColor(AuraTheme.amber)
@@ -139,6 +150,7 @@ struct BreathingAuraView: View {
                 .animation(.easeInOut(duration: 0.2), value: showStopHint)
                 .animation(.easeInOut(duration: 0.2), value: viewModel.isPreparingToStop)
                 .animation(.easeInOut(duration: 0.2), value: viewModel.showTooShortHint)
+                .animation(.easeInOut(duration: 0.2), value: viewModel.currentSegmentIndex)
 
                 // Sci-Fi Interruption Warning Overlay
                 if viewModel.showInterruptionWarning {
