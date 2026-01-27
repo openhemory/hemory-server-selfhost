@@ -13,6 +13,7 @@ enum TaskType: String, Codable, Sendable {
     case recordingCardConnect   // 录音卡连接
     case recordingCardFileList  // 录音卡文件列表
     case recordingCardSync      // 录音卡文件同步
+    case watchFileSync          // Watch 文件同步
 }
 
 // MARK: - 任务状态
@@ -177,6 +178,9 @@ struct AnyQueueableTask: Codable, Identifiable, Sendable {
             return task
         case .recordingCardSync:
             guard let task = decode(as: RecordingCardSyncTask.self) else { throw TaskError.decodingFailed }
+            return task
+        case .watchFileSync:
+            guard let task = decode(as: WatchFileSyncTask.self) else { throw TaskError.decodingFailed }
             return task
         }
     }
@@ -677,6 +681,94 @@ actor TaskQueueService {
             }
         } catch {
             print("[TaskQueue] Restore failed: \(error)")
+        }
+    }
+}
+
+// MARK: - Watch 文件同步任务
+
+struct WatchFileSyncTask: QueueableTask {
+    var base: BaseTaskData
+    let fileName: String
+    let fileSize: Int64
+    let createdAt: Date
+    
+    var id: UUID { base.id }
+    var type: TaskType { .watchFileSync }
+    var priority: TaskPriority { base.priority }
+    var status: TaskStatus { get { base.status } set { base.status = newValue } }
+    var progress: Double { get { base.progress } set { base.progress = newValue } }
+    var retryCount: Int { get { base.retryCount } set { base.retryCount = newValue } }
+    var maxRetries: Int { base.maxRetries }
+    var taskCreatedAt: Date { base.createdAt }
+    var errorMessage: String? { get { base.errorMessage } set { base.errorMessage = newValue } }
+    
+    init(fileName: String, fileSize: Int64, createdAt: Date, priority: TaskPriority = .normal) {
+        self.base = BaseTaskData(priority: priority, maxRetries: 5)
+        self.fileName = fileName
+        self.fileSize = fileSize
+        self.createdAt = createdAt
+    }
+    
+    func execute(onProgress: @escaping @Sendable (Double) -> Void) async throws {
+        onProgress(0.1)
+        
+        let name = fileName
+        
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            Task { @MainActor in
+                let service = WatchConnectivityService.shared
+                
+                // Check if file already exists locally
+                let localFiles = service.receivedFiles
+                if localFiles.contains(where: { $0.fileName == name }) {
+                    print("[WatchSyncTask] File already synced: \(name)")
+                    onProgress(1.0)
+                    continuation.resume()
+                    return
+                }
+                
+                // Check if Watch is reachable
+                guard service.isReachable else {
+                    continuation.resume(throwing: TaskError.networkError("Watch not reachable"))
+                    return
+                }
+                
+                // Setup completion handler
+                var observerToken: NSObjectProtocol?
+                var timeoutTask: Task<Void, Never>?
+                
+                observerToken = NotificationCenter.default.addObserver(
+                    forName: .watchFileReceived,
+                    object: nil,
+                    queue: .main
+                ) { notification in
+                    if let receivedName = notification.userInfo?["fileName"] as? String,
+                       receivedName == name {
+                        timeoutTask?.cancel()
+                        if let token = observerToken {
+                            NotificationCenter.default.removeObserver(token)
+                        }
+                        onProgress(1.0)
+                        continuation.resume()
+                    }
+                }
+                
+                // Setup timeout (5 minutes for large files)
+                timeoutTask = Task {
+                    try? await Task.sleep(nanoseconds: 5 * 60 * 1_000_000_000)
+                    if !Task.isCancelled {
+                        if let token = observerToken {
+                            NotificationCenter.default.removeObserver(token)
+                        }
+                        continuation.resume(throwing: TaskError.timeout)
+                    }
+                }
+                
+                // Request file from Watch
+                onProgress(0.2)
+                service.requestFileFromWatch(fileName: name)
+            }
         }
     }
 }

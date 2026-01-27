@@ -37,44 +37,54 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
     
     /// Group recordings by session (main file + segments)
     var recordingGroups: [RecordingGroup] {
-        var groups: [String: RecordingGroup] = [:]
+        // First pass: separate main files and segments
+        var mainFiles: [String: Recording] = [:]
+        var segmentsByBase: [String: [Recording]] = [:]
         
         for recording in recordings {
             let baseName = recording.baseName
             
             if recording.isSegment {
-                // This is a segment, add to existing group or create placeholder
-                if var group = groups[baseName] {
-                    group.segments.append(recording)
-                    group.segments.sort { $0.segmentIndex < $1.segmentIndex }
-                    groups[baseName] = group
-                } else {
-                    // Segment without main file (shouldn't happen, but handle gracefully)
-                    // We'll wait for the main file to appear
+                // This is a segment
+                if segmentsByBase[baseName] == nil {
+                    segmentsByBase[baseName] = []
                 }
+                segmentsByBase[baseName]?.append(recording)
             } else {
                 // This is a main file
-                if var group = groups[baseName] {
-                    // Group exists (segments added first), update main recording
-                    groups[baseName] = RecordingGroup(
-                        id: baseName,
-                        mainRecording: recording,
-                        segments: group.segments.sorted { $0.segmentIndex < $1.segmentIndex }
-                    )
-                } else {
-                    // Create new group
-                    groups[baseName] = RecordingGroup(
-                        id: baseName,
-                        mainRecording: recording,
-                        segments: []
-                    )
-                }
+                mainFiles[baseName] = recording
+            }
+        }
+        
+        // Second pass: create groups
+        var groups: [RecordingGroup] = []
+        
+        // Process all main files
+        for (baseName, mainRecording) in mainFiles {
+            let segments = (segmentsByBase[baseName] ?? []).sorted { $0.segmentIndex < $1.segmentIndex }
+            groups.append(RecordingGroup(
+                id: baseName,
+                mainRecording: mainRecording,
+                segments: segments
+            ))
+        }
+        
+        // Handle orphaned segments (segments without main file)
+        // Use the first segment as the "main" recording
+        for (baseName, segments) in segmentsByBase {
+            if mainFiles[baseName] == nil && !segments.isEmpty {
+                let sortedSegments = segments.sorted { $0.segmentIndex < $1.segmentIndex }
+                // Use first segment as main, rest as segments
+                groups.append(RecordingGroup(
+                    id: baseName,
+                    mainRecording: sortedSegments[0],
+                    segments: Array(sortedSegments.dropFirst())
+                ))
             }
         }
         
         // Sort groups by main recording start time (newest first)
-        return groups.values
-            .sorted { $0.mainRecording.startTime > $1.mainRecording.startTime }
+        return groups.sorted { $0.mainRecording.startTime > $1.mainRecording.startTime }
     }
 
     // MARK: - Long Press Stop
@@ -1135,9 +1145,8 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         // HIGH-SPEED MODE: Auto-sync newly completed recording immediately
         // This uses push mode (Watch initiates transfer) instead of pull mode (iPhone requests)
         // Push mode is significantly faster as it eliminates request-response overhead
-        if !needsAutoRestart {  // Don't auto-sync during auto-split, wait for final segment
-            WatchSessionManager.shared.autoSyncNewRecording(fileURL: actualURL, fileName: recording.fileName)
-        }
+        // Note: Also sync intermediate segments during auto-split to avoid data loss
+        WatchSessionManager.shared.autoSyncNewRecording(fileURL: actualURL, fileName: recording.fileName)
 
         // Reset state (but preserve session naming if auto-splitting)
         resetRecordingState(preserveSessionNaming: needsAutoRestart)

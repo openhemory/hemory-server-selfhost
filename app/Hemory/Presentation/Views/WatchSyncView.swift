@@ -46,10 +46,8 @@ struct WatchSyncView: View {
         .onAppear {
             watchService.refreshConnectionStatus()
             watchService.refreshReceivedFiles()
-            // Auto request file list if connected
-            if watchService.canSyncWithWatch && watchService.isReachable {
-                watchService.requestFileListFromWatch()
-            }
+            // Don't auto-request file list - let user trigger sync manually
+            // or continue from existing queue tasks
         }
     }
     
@@ -151,7 +149,7 @@ struct WatchSyncView: View {
             
             Spacer()
             
-            // 刷新按钮
+            // 刷新按钮 - 会清理队列重新同步
             Button {
                 watchService.requestFileListFromWatch()
             } label: {
@@ -186,28 +184,22 @@ struct WatchSyncView: View {
                     Text(error)
                         .font(HemoryFont.small())
                         .foregroundColor(.white.opacity(0.8))
-                } else if let fileName = watchService.syncingFileName {
+                } else if let fileName = watchService.currentSyncingFile {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("同步中: \(fileName)")
                             .font(HemoryFont.small())
                             .foregroundColor(.white.opacity(0.8))
-                        
-                        if watchService.syncingFileSize > 0 {
-                            Text(formatFileSize(watchService.syncingFileSize))
-                                .font(HemoryFont.caption())
-                                .foregroundColor(.white.opacity(0.6))
-                        }
                     }
-                } else {
-                    Text("获取文件列表...")
+                } else if watchService.isSyncing {
+                    Text("准备同步...")
                         .font(HemoryFont.small())
                         .foregroundColor(.white.opacity(0.8))
                 }
                 
                 Spacer()
                 
-                if !watchService.pendingFiles.isEmpty {
-                    Text("剩余 \(watchService.pendingFiles.count) 个")
+                if watchService.pendingSyncCount > 0 {
+                    Text("剩余 \(watchService.pendingSyncCount) 个")
                         .font(HemoryFont.small())
                         .foregroundColor(.white.opacity(0.6))
                 }
@@ -224,8 +216,7 @@ struct WatchSyncView: View {
             }
             
             // Progress bar
-            if watchService.isSyncing && watchService.totalSyncBytes > 0 {
-                let progress = Double(watchService.syncedBytes) / Double(watchService.totalSyncBytes)
+            if watchService.isSyncing && watchService.currentSyncProgress > 0 {
                 GeometryReader { geo in
                     ZStack(alignment: .leading) {
                         RoundedRectangle(cornerRadius: 2)
@@ -234,25 +225,15 @@ struct WatchSyncView: View {
                         
                         RoundedRectangle(cornerRadius: 2)
                             .fill(Color.hemoryBlue)
-                            .frame(width: geo.size.width * progress, height: 4)
+                            .frame(width: geo.size.width * watchService.currentSyncProgress, height: 4)
                     }
                 }
                 .frame(height: 4)
-                
-                HStack {
-                    Text("\(formatFileSize(watchService.syncedBytes)) / \(formatFileSize(watchService.totalSyncBytes))")
-                        .font(HemoryFont.caption())
-                        .foregroundColor(.white.opacity(0.5))
-                    Spacer()
-                    Text("\(Int(progress * 100))%")
-                        .font(HemoryFont.caption())
-                        .foregroundColor(.white.opacity(0.5))
-                }
             }
         }
         .padding(.horizontal, HemorySpacing.md)
-        .padding(.vertical, 10)
-        .background(watchService.syncError != nil ? Color.orange.opacity(0.3) : Color.hemoryBlue.opacity(0.3))
+        .padding(.vertical, HemorySpacing.sm)
+        .background(Color.hemoryBlue.opacity(0.15))
     }
     
     // MARK: - Empty State
@@ -406,6 +387,7 @@ struct WatchFileRowView: View {
         case .synced: return "checkmark.circle.fill"
         case .onWatchOnly: return "applewatch"
         case .onPhoneOnly: return "iphone"
+        case .pending: return "clock.arrow.circlepath"
         }
     }
     
@@ -414,6 +396,7 @@ struct WatchFileRowView: View {
         case .synced: return .hemoryGreen
         case .onWatchOnly: return .hemoryYellow
         case .onPhoneOnly: return .hemoryGray400
+        case .pending: return .hemoryBlue
         }
     }
     
@@ -422,6 +405,7 @@ struct WatchFileRowView: View {
         case .synced: return Color.hemoryGreen.opacity(0.15)
         case .onWatchOnly: return Color.hemoryYellow.opacity(0.15)
         case .onPhoneOnly: return Color.hemoryGray600.opacity(0.2)
+        case .pending: return Color.hemoryBlue.opacity(0.15)
         }
     }
     
@@ -451,6 +435,14 @@ struct WatchFileRowView: View {
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
                 .background(Color.hemoryGray600.opacity(0.3))
+                .clipShape(Capsule())
+        case .pending:
+            Text("等待同步")
+                .font(HemoryFont.small())
+                .foregroundColor(.hemoryBlue)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(Color.hemoryBlue.opacity(0.15))
                 .clipShape(Capsule())
         }
     }

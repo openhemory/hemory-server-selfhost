@@ -57,14 +57,20 @@ class ExtendedRuntimeManager: NSObject, ObservableObject {
     /// Stop extended runtime session
     /// Call this when recording stops
     func stopSession() {
-        guard let session = session else {
+        guard let currentSession = session else {
             print("ℹ️ [EXT_SESSION] No session to stop")
+            isSessionActive = false
+            sessionState = .notStarted
             return
         }
         
-        if sessionState == .running || sessionState == .scheduled {
-            session.invalidate()
-            print("🛑 [EXT_SESSION] Session invalidated")
+        // Only invalidate if session is actually running
+        let currentState = currentSession.state
+        if currentState == .running || currentState == .scheduled {
+            currentSession.invalidate()
+            print("🛑 [EXT_SESSION] Session invalidated (was \(currentState.rawValue))")
+        } else {
+            print("ℹ️ [EXT_SESSION] Session not running (state: \(currentState.rawValue)), skipping invalidate")
         }
         
         self.session = nil
