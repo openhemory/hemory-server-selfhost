@@ -2,14 +2,17 @@ import React, { useEffect, useState } from 'react';
 import { Sparkles, X, ArrowRight, Loader2, Home as HomeIcon, Layers, Users } from 'lucide-react';
 import GlobalStyles from './components/atoms/GlobalStyles';
 import Sidebar from './components/sections/Sidebar';
-import HomeView from './components/sections/HomeTab';
-import CalendarView from './components/sections/CalendarTab';
-import TopicView from './components/sections/TopicTab';
-import TopicDetailView from './components/sections/TopicDetailTab';
-import PersonaView from './components/sections/PersonaTab';
-import DetailView from './components/sections/DetailTab';
-import WatchFilesView from './components/sections/WatchFilesTab';
-import CardDeviceView from './components/sections/CardDeviceTab';
+import HomeView from './components/sections/HomeView';
+import CalendarView from './components/sections/CalendarView';
+import TopicView from './components/sections/TopicView';
+import TopicDetailView from './components/sections/TopicDetailView';
+import PersonaView from './components/sections/PersonaView';
+import DetailView from './components/sections/DetailView';
+import WatchSyncView from './components/sections/WatchSyncView';
+import RecordingCardSettingsView from './components/sections/RecordingCardSettingsView';
+import SettingsView from './components/sections/SettingsView';
+import AuthView from './components/sections/AuthView';
+import AskAIModal from './components/sections/AskAIModal';
 import { SystemShareSheet, AnalysisModal, ShareModal } from './components/sections/modals';
 import { callGeminiAPI } from './services/gemini';
 import { TRANSCRIPT_DATA } from './data/transcript';
@@ -130,8 +133,8 @@ export default function App() {
             {currentView === 'topic' && <TopicView handleAnalyzeTopic={handleAnalyzeTopic} setCurrentView={setCurrentView} setSelectedTopic={setSelectedTopic} />}
             {currentView === 'topicDetail' && selectedTopic && <TopicDetailView topic={selectedTopic} onBack={() => setCurrentView('topic')} onMeetingClick={(rec) => handleMeetingClick(rec, 'topicDetail')} />}
             {currentView === 'persona' && <PersonaView handleAnalyzePersona={handleAnalyzePersona} onConversationSelect={handlePersonaConversationSelect} />}
-            {currentView === 'watchFiles' && <WatchFilesView onBack={handleBackFromWatchFiles} />}
-            {currentView === 'cardDevice' && <CardDeviceView onBack={handleBackFromCardDevice} />}
+            {currentView === 'watchFiles' && <WatchSyncView onBack={handleBackFromWatchFiles} />}
+            {currentView === 'cardDevice' && <RecordingCardSettingsView onBack={handleBackFromCardDevice} />}
             {currentView === 'detail' && (
               <DetailView
                 onBack={handleBackFromDetail}
