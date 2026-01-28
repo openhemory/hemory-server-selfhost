@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Fingerprint, Mic, X, Play, Square, Check, RefreshCw, Plus } from 'lucide-react';
+import { Inspect } from '../atoms/ComponentInspector';
 import { PERSONAS_DATA } from '../../data/personas';
 
 const PersonaView = ({ handleAnalyzePersona, onConversationSelect = () => {} }) => {
@@ -70,19 +71,23 @@ const PersonaView = ({ handleAnalyzePersona, onConversationSelect = () => {} }) 
   return (
     <div className="relative h-full w-full bg-gray-950 px-4 pt-6 overflow-y-auto no-scrollbar pb-24">
       <div className="mb-6"><h2 className="text-3xl font-bold text-white mb-1">Persona</h2><p className="text-gray-500 text-xs">我的关系图谱</p></div>
-      <div className="bg-gray-900/50 border border-gray-800 rounded-3xl p-5 mb-8 flex items-center justify-between relative overflow-hidden">
-        <div className="z-10">
-          <div className="text-xs text-gray-500 font-bold mb-2">我的声纹 ID</div>
-          <div className="flex items-center text-blue-400 font-mono text-lg font-bold"><Fingerprint className="w-5 h-5 mr-2" />USER_8829_XP</div>
+      <Inspect name="VoiceprintCard">
+        <div className="bg-gray-900/50 border border-gray-800 rounded-3xl p-5 mb-8 flex items-center justify-between relative overflow-hidden">
+          <div className="z-10">
+            <div className="text-xs text-gray-500 font-bold mb-2">我的声纹 ID</div>
+            <div className="flex items-center text-blue-400 font-mono text-lg font-bold"><Fingerprint className="w-5 h-5 mr-2" />USER_8829_XP</div>
+          </div>
+          <Inspect name="VoiceprintMicButton" inline>
+            <button
+              onClick={() => { resetRecording(); setShowVoiceModal(true); }}
+              className="w-12 h-12 rounded-full bg-gray-800 flex items-center justify-center text-blue-400 hover:bg-blue-600 hover:text-white transition-all z-10"
+            >
+              <Mic className="w-5 h-5" />
+            </button>
+          </Inspect>
+          <div className="absolute top-0 right-0 w-32 h-32 bg-blue-900/10 rounded-full blur-3xl -mr-10 -mt-10 pointer-events-none" />
         </div>
-        <button
-          onClick={() => { resetRecording(); setShowVoiceModal(true); }}
-          className="w-12 h-12 rounded-full bg-gray-800 flex items-center justify-center text-blue-400 hover:bg-blue-600 hover:text-white transition-all z-10"
-        >
-          <Mic className="w-5 h-5" />
-        </button>
-        <div className="absolute top-0 right-0 w-32 h-32 bg-blue-900/10 rounded-full blur-3xl -mr-10 -mt-10 pointer-events-none" />
-      </div>
+      </Inspect>
 
       {showPersonaDetail && selectedPersona && (
         <div className="absolute inset-0 z-40 bg-black/60 backdrop-blur-sm flex items-end" onClick={() => { setShowPersonaDetail(false); setSelectedPersona(null); }}>
@@ -156,18 +161,22 @@ const PersonaView = ({ handleAnalyzePersona, onConversationSelect = () => {} }) 
             </div>
 
             <div className="space-y-2">
-              <button
-                onClick={() => handleAnalyzePersona(selectedPersona)}
-                className="w-full py-2.5 rounded-2xl bg-blue-600 hover:bg-blue-500 text-white text-sm font-semibold transition-colors"
-              >
-                分析此会话人
-              </button>
-              <button
-                onClick={() => handleAnalyzePersona(selectedPersona)}
-                className="w-full py-2.5 rounded-2xl bg-gray-800 border border-gray-700 hover:bg-gray-750 text-white text-sm font-semibold transition-colors"
-              >
-                向 AI 追问更多
-              </button>
+              <Inspect name="AnalyzePersonaButton" inline>
+                <button
+                  onClick={() => handleAnalyzePersona(selectedPersona)}
+                  className="w-full py-2.5 rounded-2xl bg-blue-600 hover:bg-blue-500 text-white text-sm font-semibold transition-colors"
+                >
+                  分析此会话人
+                </button>
+              </Inspect>
+              <Inspect name="AskAIMoreButton" inline>
+                <button
+                  onClick={() => handleAnalyzePersona(selectedPersona)}
+                  className="w-full py-2.5 rounded-2xl bg-gray-800 border border-gray-700 hover:bg-gray-750 text-white text-sm font-semibold transition-colors"
+                >
+                  向 AI 追问更多
+                </button>
+              </Inspect>
             </div>
           </div>
         </div>

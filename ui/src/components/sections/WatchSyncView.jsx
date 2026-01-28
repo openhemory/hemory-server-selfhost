@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { Inspect } from '../atoms/ComponentInspector';
 import { ArrowLeft, RefreshCw, Mic, CheckCircle2, Watch, Loader2, AlertCircle, Wifi } from 'lucide-react';
 
 const WATCH_FILES = [
@@ -31,20 +32,24 @@ const WatchFilesView = ({ onBack }) => {
       <div className="relative z-10 h-full flex flex-col">
         {/* Header */}
         <div className="relative px-4 pt-6 pb-4 h-16 flex items-center">
-          <button onClick={onBack} className="w-10 h-10 rounded-full bg-white/5 border border-white/10 flex items-center justify-center text-gray-200 hover:bg-white/10 transition-colors">
-            <ArrowLeft className="w-5 h-5" />
-          </button>
+          <Inspect name="BackButton" inline>
+            <button onClick={onBack} className="w-10 h-10 rounded-full bg-white/5 border border-white/10 flex items-center justify-center text-gray-200 hover:bg-white/10 transition-colors">
+              <ArrowLeft className="w-5 h-5" />
+            </button>
+          </Inspect>
           <div className="absolute inset-x-12 text-center pointer-events-none">
             <div className="text-sm font-semibold text-gray-100">手表文件同步</div>
           </div>
           <div className="flex-1" />
-          <button 
-            onClick={handleSync}
-            disabled={isSyncing}
-            className="w-10 h-10 rounded-full bg-white/5 border border-white/10 flex items-center justify-center text-gray-200 hover:bg-white/10 transition-colors disabled:opacity-50"
-          >
-            <RefreshCw className={`w-5 h-5 ${isSyncing ? 'animate-spin' : ''}`} />
-          </button>
+          <Inspect name="SyncButton" inline>
+            <button 
+              onClick={handleSync}
+              disabled={isSyncing}
+              className="w-10 h-10 rounded-full bg-white/5 border border-white/10 flex items-center justify-center text-gray-200 hover:bg-white/10 transition-colors disabled:opacity-50"
+            >
+              <RefreshCw className={`w-5 h-5 ${isSyncing ? 'animate-spin' : ''}`} />
+            </button>
+          </Inspect>
         </div>
 
         {/* Device Info Bar */}

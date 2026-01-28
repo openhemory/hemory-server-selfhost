@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { Inspect } from '../atoms/ComponentInspector';
 import { ArrowLeft, RefreshCw, Search, XCircle, Battery, HardDrive, Hash, WifiOff, Clock3, Info, Bluetooth, Loader2, AlertTriangle } from 'lucide-react';
 
 const DEVICE_INFO = {

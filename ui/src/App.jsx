@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Sparkles, X, ArrowRight, Loader2, Home as HomeIcon, Layers, Users } from 'lucide-react';
 import GlobalStyles from './components/atoms/GlobalStyles';
+import ComponentInspector, { Inspect } from './components/atoms/ComponentInspector';
 import Sidebar from './components/sections/Sidebar';
 import HomeView from './components/sections/HomeView';
 import CalendarView from './components/sections/CalendarView';
@@ -128,25 +129,27 @@ export default function App() {
           <div className="hidden md:block absolute top-0 left-1/2 transform -translate-x-1/2 w-32 h-7 bg-black rounded-b-2xl z-50 pointer-events-none"></div>
           <Sidebar isOpen={isSidebarOpen} onClose={() => setIsSidebarOpen(false)} onLogout={() => window.location.reload()} onOpenWatchFiles={handleOpenWatchFiles} onOpenCardDevice={handleOpenCardDevice} />
           <div className="flex-1 overflow-hidden relative">
-            {currentView === 'home' && <HomeView processingProgress={processingProgress} setCurrentView={setCurrentView} setIsSidebarOpen={setIsSidebarOpen} isRecording={isRecording} toggleRecording={toggleRecording} onShare={handleShare} onTopicClick={handleTopicClick} onMeetingClick={(rec) => handleMeetingClick(rec, 'home')} />}
-            {currentView === 'calendar' && <CalendarView setCurrentView={setCurrentView} onShare={handleShare} onTopicClick={handleTopicClick} onMeetingClick={(rec) => handleMeetingClick(rec, 'calendar')} />}
-            {currentView === 'topic' && <TopicView handleAnalyzeTopic={handleAnalyzeTopic} setCurrentView={setCurrentView} setSelectedTopic={setSelectedTopic} />}
-            {currentView === 'topicDetail' && selectedTopic && <TopicDetailView topic={selectedTopic} onBack={() => setCurrentView('topic')} onMeetingClick={(rec) => handleMeetingClick(rec, 'topicDetail')} />}
-            {currentView === 'persona' && <PersonaView handleAnalyzePersona={handleAnalyzePersona} onConversationSelect={handlePersonaConversationSelect} />}
-            {currentView === 'watchFiles' && <WatchSyncView onBack={handleBackFromWatchFiles} />}
-            {currentView === 'cardDevice' && <RecordingCardSettingsView onBack={handleBackFromCardDevice} />}
+            {currentView === 'home' && <ComponentInspector name="HomeView"><HomeView processingProgress={processingProgress} setCurrentView={setCurrentView} setIsSidebarOpen={setIsSidebarOpen} isRecording={isRecording} toggleRecording={toggleRecording} onShare={handleShare} onTopicClick={handleTopicClick} onMeetingClick={(rec) => handleMeetingClick(rec, 'home')} /></ComponentInspector>}
+            {currentView === 'calendar' && <ComponentInspector name="CalendarView"><CalendarView setCurrentView={setCurrentView} onShare={handleShare} onTopicClick={handleTopicClick} onMeetingClick={(rec) => handleMeetingClick(rec, 'calendar')} /></ComponentInspector>}
+            {currentView === 'topic' && <ComponentInspector name="TopicView"><TopicView handleAnalyzeTopic={handleAnalyzeTopic} setCurrentView={setCurrentView} setSelectedTopic={setSelectedTopic} /></ComponentInspector>}
+            {currentView === 'topicDetail' && selectedTopic && <ComponentInspector name="TopicDetailView"><TopicDetailView topic={selectedTopic} onBack={() => setCurrentView('topic')} onMeetingClick={(rec) => handleMeetingClick(rec, 'topicDetail')} /></ComponentInspector>}
+            {currentView === 'persona' && <ComponentInspector name="PersonaView"><PersonaView handleAnalyzePersona={handleAnalyzePersona} onConversationSelect={handlePersonaConversationSelect} /></ComponentInspector>}
+            {currentView === 'watchFiles' && <ComponentInspector name="WatchSyncView"><WatchSyncView onBack={handleBackFromWatchFiles} /></ComponentInspector>}
+            {currentView === 'cardDevice' && <ComponentInspector name="RecordingCardSettingsView"><RecordingCardSettingsView onBack={handleBackFromCardDevice} /></ComponentInspector>}
             {currentView === 'detail' && (
-              <DetailView
-                onBack={handleBackFromDetail}
-                activeSummaryTab={activeSummaryTab}
-                setActiveSummaryTab={setActiveSummaryTab}
-                summaryData={summaryData}
-                isGeneratingSummary={isGeneratingSummary}
-                handleGenerateSummary={handleGenerateSummary}
-                meeting={currentMeeting}
-                onShare={handleShare}
-                onDelete={handleDeleteMeeting}
-              />
+              <ComponentInspector name="DetailView">
+                <DetailView
+                  onBack={handleBackFromDetail}
+                  activeSummaryTab={activeSummaryTab}
+                  setActiveSummaryTab={setActiveSummaryTab}
+                  summaryData={summaryData}
+                  isGeneratingSummary={isGeneratingSummary}
+                  handleGenerateSummary={handleGenerateSummary}
+                  meeting={currentMeeting}
+                  onShare={handleShare}
+                  onDelete={handleDeleteMeeting}
+                />
+              </ComponentInspector>
             )}
           </div>
           {confirmDelete && (
@@ -186,13 +189,15 @@ export default function App() {
           {currentView !== 'detail' && currentView !== 'topicDetail' && currentView !== 'calendar' && currentView !== 'watchFiles' && currentView !== 'cardDevice' && (
             <div className="absolute bottom-6 left-0 right-0 px-6 flex items-center justify-between z-30 pointer-events-none">
               <div className="flex bg-white/10 backdrop-blur-md border border-white/20 rounded-full p-1 shadow-xl pointer-events-auto">
-                <button onClick={() => setCurrentView('home')} className={`px-4 py-2.5 rounded-full transition-all flex items-center justify-center ${currentView === 'home' ? 'bg-white/20 text-white shadow-md' : 'text-gray-200 hover:text-white'}`}><HomeIcon className="w-5 h-5" /></button>
-                <button onClick={() => setCurrentView('topic')} className={`px-4 py-2.5 rounded-full transition-all flex items-center justify-center ${currentView === 'topic' || currentView === 'topicDetail' ? 'bg-white/20 text-white shadow-md' : 'text-gray-200 hover:text-white'}`}><Layers className="w-5 h-5" /></button>
-                <button onClick={() => setCurrentView('persona')} className={`px-4 py-2.5 rounded-full transition-all flex items-center justify-center ${currentView === 'persona' ? 'bg-white/20 text-white shadow-md' : 'text-gray-200 hover:text-white'}`}><Users className="w-5 h-5" /></button>
+                <Inspect name="HomeNavButton" inline><button onClick={() => setCurrentView('home')} className={`px-4 py-2.5 rounded-full transition-all flex items-center justify-center ${currentView === 'home' ? 'bg-white/20 text-white shadow-md' : 'text-gray-200 hover:text-white'}`}><HomeIcon className="w-5 h-5" /></button></Inspect>
+                <Inspect name="TopicNavButton" inline><button onClick={() => setCurrentView('topic')} className={`px-4 py-2.5 rounded-full transition-all flex items-center justify-center ${currentView === 'topic' || currentView === 'topicDetail' ? 'bg-white/20 text-white shadow-md' : 'text-gray-200 hover:text-white'}`}><Layers className="w-5 h-5" /></button></Inspect>
+                <Inspect name="PersonaNavButton" inline><button onClick={() => setCurrentView('persona')} className={`px-4 py-2.5 rounded-full transition-all flex items-center justify-center ${currentView === 'persona' ? 'bg-white/20 text-white shadow-md' : 'text-gray-200 hover:text-white'}`}><Users className="w-5 h-5" /></button></Inspect>
               </div>
-              <button onClick={() => setShowAskModal(true)} className="w-12 h-12 bg-white/90 hover:bg-white text-blue-600 rounded-full flex items-center justify-center shadow-lg shadow-black/20 active:scale-95 transition-all pointer-events-auto">
-                <Sparkles className="w-5 h-5" />
-              </button>
+              <Inspect name="AskAIButton" inline>
+                <button onClick={() => setShowAskModal(true)} className="w-12 h-12 bg-white/90 hover:bg-white text-blue-600 rounded-full flex items-center justify-center shadow-lg shadow-black/20 active:scale-95 transition-all pointer-events-auto">
+                  <Sparkles className="w-5 h-5" />
+                </button>
+              </Inspect>
             </div>
           )}
         </div>

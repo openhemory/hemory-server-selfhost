@@ -2,6 +2,7 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { Zap, Plus, X, Clock, ChevronRight, Mic, Edit2, Trash2, BellRing, Sparkles, Loader2, Menu, Calendar, Square } from 'lucide-react';
 import { callGeminiAPI } from '../../services/gemini';
 import CassetteRecorder from '../atoms/CassetteRecorder';
+import { Inspect } from '../atoms/ComponentInspector';
 
 const PIXELS_PER_MINUTE = 0.8;
 const HOUR_HEIGHT = 60 * PIXELS_PER_MINUTE;
@@ -97,7 +98,7 @@ const InsightModal = ({ isOpen, onClose, events }) => {
             <Sparkles size={20} />
             AI 每日洞察
           </div>
-          <button onClick={onClose} className="text-gray-500 hover:text-white"><X size={20} /></button>
+          <Inspect name="CloseButton" inline><button onClick={onClose} className="text-gray-500 hover:text-white"><X size={20} /></button></Inspect>
         </div>
         <div className="min-h-[100px] text-gray-300 text-sm leading-relaxed">
           {loading ? (
@@ -110,9 +111,11 @@ const InsightModal = ({ isOpen, onClose, events }) => {
           )}
         </div>
         <div className="mt-6">
-          <button onClick={onClose} className="w-full bg-blue-600/20 hover:bg-blue-600/30 text-blue-400 py-2.5 rounded-xl font-medium transition-colors text-sm">
-            知道了
-          </button>
+          <Inspect name="GotItButton" inline>
+            <button onClick={onClose} className="w-full bg-blue-600/20 hover:bg-blue-600/30 text-blue-400 py-2.5 rounded-xl font-medium transition-colors text-sm">
+              知道了
+            </button>
+          </Inspect>
         </div>
       </div>
     </div>
@@ -121,29 +124,37 @@ const InsightModal = ({ isOpen, onClose, events }) => {
 
 const Header = ({ onOpenInsight, onOpenSidebar, onOpenCalendar, isRecording, onToggleRecording }) => (
   <div className="flex items-center justify-between px-6 py-6 sticky top-0 z-20 bg-[#05050A]/90 backdrop-blur-md">
-    <button 
-      onClick={onOpenSidebar}
-      className="w-10 h-10 rounded-full bg-white/10 backdrop-blur-md border border-white/20 flex items-center justify-center text-white hover:bg-white/20 transition-colors"
-    >
-      <Menu className="w-5 h-5" />
-    </button>
-    <div className="text-blue-400 font-medium text-sm flex items-center gap-2">
-      <span className="w-1.5 h-1.5 rounded-full bg-blue-500"></span>
-      今天
-    </div>
-    <div className="flex items-center space-x-3">
+    <Inspect name="MenuButton" inline>
       <button 
-        onClick={onOpenCalendar}
+        onClick={onOpenSidebar}
         className="w-10 h-10 rounded-full bg-white/10 backdrop-blur-md border border-white/20 flex items-center justify-center text-white hover:bg-white/20 transition-colors"
       >
-        <Calendar className="w-5 h-5" />
+        <Menu className="w-5 h-5" />
       </button>
-      <button 
-        onClick={onToggleRecording}
-        className={`w-10 h-10 rounded-full backdrop-blur-md border flex items-center justify-center text-white transition-all shadow-lg ${isRecording ? 'bg-red-500 border-red-400 shadow-red-900/50 animate-pulse' : 'bg-blue-600/90 border-blue-400/50 hover:bg-blue-500 shadow-blue-900/30'}`}
-      >
-        {isRecording ? <Square className="w-4 h-4 fill-white" /> : <Mic className="w-5 h-5" />}
-      </button>
+    </Inspect>
+    <Inspect name="TodayLabel" inline>
+      <div className="text-blue-400 font-medium text-sm flex items-center gap-2">
+        <span className="w-1.5 h-1.5 rounded-full bg-blue-500"></span>
+        今天
+      </div>
+    </Inspect>
+    <div className="flex items-center space-x-3">
+      <Inspect name="CalendarButton" inline>
+        <button 
+          onClick={onOpenCalendar}
+          className="w-10 h-10 rounded-full bg-white/10 backdrop-blur-md border border-white/20 flex items-center justify-center text-white hover:bg-white/20 transition-colors"
+        >
+          <Calendar className="w-5 h-5" />
+        </button>
+      </Inspect>
+      <Inspect name="RecordButton" inline>
+        <button 
+          onClick={onToggleRecording}
+          className={`w-10 h-10 rounded-full backdrop-blur-md border flex items-center justify-center text-white transition-all shadow-lg ${isRecording ? 'bg-red-500 border-red-400 shadow-red-900/50 animate-pulse' : 'bg-blue-600/90 border-blue-400/50 hover:bg-blue-500 shadow-blue-900/30'}`}
+        >
+          {isRecording ? <Square className="w-4 h-4 fill-white" /> : <Mic className="w-5 h-5" />}
+        </button>
+      </Inspect>
     </div>
   </div>
 );
@@ -280,18 +291,22 @@ const ScheduleModal = ({ isOpen, onClose, initialHour, onConfirm }) => {
         </div>
 
         <div className="flex gap-3">
-          <button onClick={onClose} className="flex-1 bg-[#252530] text-gray-300 py-3 rounded-xl font-medium hover:bg-[#2A2A35] transition-colors">
-            取消
-          </button>
-          <button 
-            onClick={() => { 
-              const finalTitle = title.trim() || "新会议预约";
-              onConfirm(finalTitle, isAutoRecord); 
-            }}
-            className="flex-1 bg-blue-600 text-white py-3 rounded-xl font-medium shadow-[0_0_20px_rgba(37,99,235,0.4)] hover:bg-blue-500 active:scale-95 transition-all"
-          >
-            确认预约
-          </button>
+          <Inspect name="CancelButton" inline>
+            <button onClick={onClose} className="flex-1 bg-[#252530] text-gray-300 py-3 rounded-xl font-medium hover:bg-[#2A2A35] transition-colors">
+              取消
+            </button>
+          </Inspect>
+          <Inspect name="ConfirmButton" inline>
+            <button 
+              onClick={() => { 
+                const finalTitle = title.trim() || "新会议预约";
+                onConfirm(finalTitle, isAutoRecord); 
+              }}
+              className="flex-1 bg-blue-600 text-white py-3 rounded-xl font-medium shadow-[0_0_20px_rgba(37,99,235,0.4)] hover:bg-blue-500 active:scale-95 transition-all"
+            >
+              确认预约
+            </button>
+          </Inspect>
         </div>
       </div>
     </div>
@@ -317,8 +332,8 @@ const SessionCard = ({ event, onClick }) => {
             </div>
           </div>
           <div className="flex gap-4">
-            <button className="text-gray-600 hover:text-white transition-colors"><Edit2 size={16} /></button>
-            <button className="text-gray-600 hover:text-red-400 transition-colors"><Trash2 size={16} /></button>
+            <Inspect name="EditButton" inline><button className="text-gray-600 hover:text-white transition-colors"><Edit2 size={16} /></button></Inspect>
+            <Inspect name="DeleteButton" inline><button className="text-gray-600 hover:text-red-400 transition-colors"><Trash2 size={16} /></button></Inspect>
           </div>
         </div>
         <h3 className="text-2xl font-bold text-white mt-3 mb-4 tracking-tight">{event.title}</h3>
@@ -521,7 +536,11 @@ const TimeFlowLayout = ({ events, onHourClick, onMeetingClick }) => {
                 {item.data.type !== 'scheduled' && (
                   <div className="text-sm font-medium text-gray-500 font-mono mb-2 pl-0">{item.data.startTime}</div>
                 )}
-                <div className="flex-grow relative w-full"><SessionCard event={item.data} onClick={() => onMeetingClick && onMeetingClick(item.data)} /></div>
+                <div className="flex-grow relative w-full">
+                  <Inspect name="SessionCard">
+                    <SessionCard event={item.data} onClick={() => onMeetingClick && onMeetingClick(item.data)} />
+                  </Inspect>
+                </div>
               </div>
             )}
           </div>
@@ -572,26 +591,36 @@ const HomeView = ({ setIsSidebarOpen, setCurrentView, isRecording, toggleRecordi
         <div className="absolute top-0 right-0 w-64 h-64 bg-blue-600/10 rounded-full blur-[100px] pointer-events-none"></div>
         <div className="absolute bottom-1/3 left-[-50px] w-80 h-80 bg-purple-600/10 rounded-full blur-[120px] pointer-events-none"></div>
         
-        <Header 
-          onOpenInsight={() => setIsInsightOpen(true)} 
-          onOpenSidebar={() => setIsSidebarOpen(true)} 
-          onOpenCalendar={() => setCurrentView('calendar')}
-          isRecording={isRecording}
-          onToggleRecording={toggleRecording}
-        />
+        <Inspect name="Header">
+          <Header 
+            onOpenInsight={() => setIsInsightOpen(true)} 
+            onOpenSidebar={() => setIsSidebarOpen(true)} 
+            onOpenCalendar={() => setCurrentView('calendar')}
+            isRecording={isRecording}
+            onToggleRecording={toggleRecording}
+          />
+        </Inspect>
         
         <main className="relative z-10 mt-2">
           {isRecording && (
             <div className="px-6 mb-4">
-              <CassetteRecorder />
+              <Inspect name="CassetteRecorder">
+                <CassetteRecorder />
+              </Inspect>
             </div>
           )}
-          <TimeFlowLayout events={events} onHourClick={handleHourClick} onMeetingClick={onMeetingClick} />
+          <Inspect name="TimeFlowLayout">
+            <TimeFlowLayout events={events} onHourClick={handleHourClick} onMeetingClick={onMeetingClick} />
+          </Inspect>
         </main>
         
-        <ScheduleModal isOpen={modalData.isOpen} initialHour={modalData.hour} onClose={handleCloseModal} onConfirm={handleConfirmSchedule} />
+        <Inspect name="ScheduleModal">
+          <ScheduleModal isOpen={modalData.isOpen} initialHour={modalData.hour} onClose={handleCloseModal} onConfirm={handleConfirmSchedule} />
+        </Inspect>
         
-        <InsightModal isOpen={isInsightOpen} onClose={() => setIsInsightOpen(false)} events={events} />
+        <Inspect name="InsightModal">
+          <InsightModal isOpen={isInsightOpen} onClose={() => setIsInsightOpen(false)} events={events} />
+        </Inspect>
       </div>
     </div>
   );

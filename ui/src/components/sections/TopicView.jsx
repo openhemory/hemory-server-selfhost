@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react';
 import { Clock } from 'lucide-react';
+import { Inspect } from '../atoms/ComponentInspector';
 import { TOPICS_DATA } from '../../data/topics';
 import { RECENT_RECORDINGS } from '../../data/recordings';
 
@@ -21,11 +22,11 @@ const TopicView = ({ setCurrentView, setSelectedTopic }) => {
       <div className="mb-6"><h2 className="text-3xl font-bold text-white mb-1">Topics</h2><p className="text-gray-500 text-xs">对话主题聚类与洞察</p></div>
       <div className="space-y-6">
         {topicsWithStats.map((topic) => (
-          <div
-            key={topic.id}
-            onClick={() => { setSelectedTopic(topic); setCurrentView('topicDetail'); }}
-            className={`bg-gradient-to-br ${topic.color} p-6 rounded-2xl cursor-pointer group hover:scale-[1.02] transition-all duration-300 shadow-2xl relative overflow-hidden flex flex-col`}
-          >
+          <Inspect key={topic.id} name="TopicCard">
+            <div
+              onClick={() => { setSelectedTopic(topic); setCurrentView('topicDetail'); }}
+              className={`bg-gradient-to-br ${topic.color} p-6 rounded-2xl cursor-pointer group hover:scale-[1.02] transition-all duration-300 shadow-2xl relative overflow-hidden flex flex-col`}
+            >
             <div className="absolute top-0 right-0 w-40 h-40 bg-white/10 rounded-full blur-3xl -mr-10 -mt-10 pointer-events-none" />
             <div className="flex flex-col h-full relative z-10">
               <div className="flex items-center text-[10px] text-white/70 font-medium mb-3"><Clock className="w-3 h-3 mr-1.5" /> {topic.lastUpdate}</div>
@@ -63,6 +64,7 @@ const TopicView = ({ setCurrentView, setSelectedTopic }) => {
               <div className="mt-auto pt-4 w-full"><div className="flex gap-2 overflow-hidden flex-nowrap mask-linear w-full">{topic.keywords.map((k) => (<span key={k} className="px-3 py-1.5 rounded-xl bg-black/10 backdrop-blur-md text-[10px] font-bold text-white/90 border border-white/5 whitespace-nowrap">#{k}</span>))}</div></div>
             </div>
           </div>
+          </Inspect>
         ))}
       </div>
     </div>

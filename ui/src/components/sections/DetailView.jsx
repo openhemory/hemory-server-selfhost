@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { Sparkles, Award, FileText, ListTodo, ChevronLeft, Share, Trash2, ChevronRight } from 'lucide-react';
+import { Inspect } from '../atoms/ComponentInspector';
 import { MEETING_DETAIL_MOCK } from '../../data/meetingDetail';
 import { TRANSCRIPT_DATA } from '../../data/transcript';
 
@@ -327,24 +328,31 @@ const DetailView = ({ onBack, activeSummaryTab, setActiveSummaryTab, summaryData
   return (
     <div className="relative h-full w-full bg-gray-950 flex flex-col">
       <div className="px-3 py-4 flex items-center justify-between bg-gray-950 z-10 sticky top-0">
-        <button onClick={onBack} className="p-2 -ml-2 rounded-full hover:bg-gray-800 text-white transition-colors">
-          <ChevronLeft className="w-6 h-6" />
-        </button>
+        <Inspect name="BackButton" inline>
+          <button onClick={onBack} className="p-2 -ml-2 rounded-full hover:bg-gray-800 text-white transition-colors">
+            <ChevronLeft className="w-6 h-6" />
+          </button>
+        </Inspect>
         <h2 className="text-white font-bold text-base tracking-wide">{meeting?.title || '会话详情'}</h2>
         <div className="flex gap-2">
-          <button className="p-2 rounded-full hover:bg-gray-800 text-white transition-colors" onClick={() => onShare && onShare(fallbackMeeting)}>
-            <Share className="w-5 h-5" />
-          </button>
-          <button className="p-2 -mr-2 rounded-full hover:bg-gray-800 text-red-400 transition-colors" onClick={() => onDelete && onDelete()}>
-            <Trash2 className="w-5 h-5" />
-          </button>
+          <Inspect name="ShareButton" inline>
+            <button className="p-2 rounded-full hover:bg-gray-800 text-white transition-colors" onClick={() => onShare && onShare(fallbackMeeting)}>
+              <Share className="w-5 h-5" />
+            </button>
+          </Inspect>
+          <Inspect name="DeleteButton" inline>
+            <button className="p-2 -mr-2 rounded-full hover:bg-gray-800 text-red-400 transition-colors" onClick={() => onDelete && onDelete()}>
+              <Trash2 className="w-5 h-5" />
+            </button>
+          </Inspect>
         </div>
       </div>
 
       <div className="flex-1 overflow-y-auto no-scrollbar px-3 pt-2">
         <div className="mt-1 animate-in fade-in slide-in-from-bottom duration-500 space-y-4">
-          <SummaryActionCard
-            summary={summaryData?.overview || MEETING_DETAIL_MOCK.memo}
+          <Inspect name="SummaryActionCard">
+            <SummaryActionCard
+              summary={summaryData?.overview || MEETING_DETAIL_MOCK.memo}
             decisions={MEETING_DETAIL_MOCK.keyDecisions}
             isOpen={isSummaryOpen}
             onToggle={() => setIsSummaryOpen((v) => !v)}
@@ -355,24 +363,29 @@ const DetailView = ({ onBack, activeSummaryTab, setActiveSummaryTab, summaryData
                 : `${summaryData?.overview || MEETING_DETAIL_MOCK.memo}\n\nAI 全文纪要（模拟）：\n- 议题概览：团队确认 V2.0 导入流程以“无感”体验为目标，采用顶部微状态提示。\n- 关键讨论：${MEETING_DETAIL_MOCK.highlights[0]?.text || ''}\n- 决策要点：${MEETING_DETAIL_MOCK.keyDecisions.join('；')}`
             }
             titleOverride={summaryTitle}
-          />
+            />
+          </Inspect>
 
           {!isInspiration && (
-            <HighlightsSection
+            <Inspect name="HighlightsSection">
+              <HighlightsSection
               highlights={highlights}
               onMarkerClick={(user) => {
                 setActiveSpeakerChat(user);
                 setShowChatModal(true);
                 setTimeout(() => scrollToSpeaker(user), 50);
               }}
-            />
+              />
+            </Inspect>
           )}
 
           {!isChatMeeting && !isInspiration && (
             <>
-              <div onClick={() => setShowQualityDetail(true)}>
-                <ScoreCard score={MEETING_DETAIL_MOCK.quality.score} />
-              </div>
+              <Inspect name="ScoreCard">
+                <div onClick={() => setShowQualityDetail(true)}>
+                  <ScoreCard score={MEETING_DETAIL_MOCK.quality.score} />
+                </div>
+              </Inspect>
             </>
           )}
         </div>
