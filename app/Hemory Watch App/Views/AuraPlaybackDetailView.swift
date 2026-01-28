@@ -2,17 +2,15 @@
 //  AuraPlaybackDetailView.swift
 //  Hemory Watch App
 //
-//  v4.0 Playback detail view with new theme
-//  Supports multi-segment recordings with segment navigation
+//  v4.0 Playback detail view
 //
 
 import SwiftUI
-import Combine
 import AVFoundation
 
 struct AuraPlaybackDetailView: View {
-    let recordingGroup: RecordingGroup?  // Full group for multi-segment support
-    let recording: Recording  // Main recording (for backwards compatibility)
+    let group: RecordingGroup
+    @ObservedObject var viewModel: RecordingViewModel
     var onDelete: (() -> Void)?
     var onSync: (() -> Void)?
     var isSyncing: Bool
@@ -20,80 +18,49 @@ struct AuraPlaybackDetailView: View {
     @Environment(\.dismiss) var dismiss
     @StateObject private var player = AuraAudioPlayer()
     
-    // Current segment index (0 = main, 1+ = segments)
     @State private var currentSegmentIndex: Int = 0
     
-    /// All recordings in order (main first, then segments)
     private var allRecordings: [Recording] {
-        recordingGroup?.allRecordings ?? [recording]
+        group.allRecordings
     }
     
-    /// Current recording being played
     private var currentRecording: Recording {
-        guard currentSegmentIndex < allRecordings.count else { return recording }
+        guard currentSegmentIndex < allRecordings.count else { return group.mainRecording }
         return allRecordings[currentSegmentIndex]
     }
     
-    /// URL for current recording
     private var currentRecordingURL: URL {
-        let documentsPath = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        return documentsPath
-            .appendingPathComponent("rec_files", isDirectory: true)
-            .appendingPathComponent(currentRecording.fileName)
+        viewModel.getRecordingURL(for: currentRecording)
     }
     
-    /// Total duration of all segments
     private var totalDuration: Int {
-        recordingGroup?.totalDuration ?? recording.duration
+        group.totalDuration
     }
     
-    /// Number of segments
     private var segmentCount: Int {
-        recordingGroup?.totalCount ?? 1
+        group.totalCount
     }
     
-    /// Calculate cumulative time offset for current segment
     private var cumulativeTimeOffset: Int {
         var offset = 0
         for i in 0..<currentSegmentIndex {
             if i < allRecordings.count {
-                offset += allRecordings[i].duration
+                offset += Int(allRecordings[i].duration)
             }
         }
         return offset
     }
     
-    /// Global playback time (across all segments)
     private var globalCurrentTime: Int {
         cumulativeTimeOffset + player.currentTime
     }
     
-    /// Can navigate to previous segment
     private var canGoPrevious: Bool {
         currentSegmentIndex > 0
     }
     
-    /// Can navigate to next segment
     private var canGoNext: Bool {
         currentSegmentIndex < allRecordings.count - 1
-    }
-
-    init(recording: Recording, recordingURL: URL? = nil, totalDuration: Int? = nil, segmentCount: Int? = nil, onDelete: (() -> Void)? = nil, onSync: (() -> Void)? = nil, isSyncing: Bool = false, syncProgress: Double = 0) {
-        self.recording = recording
-        self.recordingGroup = nil
-        self.onDelete = onDelete
-        self.onSync = onSync
-        self.isSyncing = isSyncing
-        self.syncProgress = syncProgress
-    }
-    
-    init(group: RecordingGroup, onDelete: (() -> Void)? = nil, onSync: (() -> Void)? = nil, isSyncing: Bool = false, syncProgress: Double = 0) {
-        self.recordingGroup = group
-        self.recording = group.mainRecording
-        self.onDelete = onDelete
-        self.onSync = onSync
-        self.isSyncing = isSyncing
-        self.syncProgress = syncProgress
     }
 
     var body: some View {
@@ -101,12 +68,10 @@ struct AuraPlaybackDetailView: View {
             let screenSize = min(geometry.size.width, geometry.size.height)
 
             ZStack {
-                // Background
                 AuraTheme.backgroundGradient
                     .edgesIgnoringSafeArea(.all)
 
                 VStack(spacing: 0) {
-                    // Top row: Back button
                     HStack {
                         AuraCornerButton(icon: "chevron.down", color: AuraTheme.lavender) {
                             player.stop()
@@ -117,13 +82,11 @@ struct AuraPlaybackDetailView: View {
                     .padding(.horizontal, 14)
                     .padding(.top, 30)
 
-                    // Recording info - always show segment info
                     VStack(spacing: 3) {
-                        Text(formatDateTime(currentRecording.startTime))
+                        Text(formatDateTime(currentRecording.createdAt))
                             .font(.system(size: screenSize * 0.075, weight: .medium))
                             .foregroundColor(AuraTheme.amber.opacity(0.9))
 
-                        // Always show segment indicator
                         Text("Part \(currentSegmentIndex + 1)/\(segmentCount)")
                             .font(.system(size: screenSize * 0.05, weight: .medium))
                             .foregroundColor(AuraTheme.lavender.opacity(segmentCount > 1 ? 0.8 : 0.5))
@@ -132,11 +95,10 @@ struct AuraPlaybackDetailView: View {
 
                     Spacer()
 
-                    // Playback controls with segment navigation
                     AuraPlaybackControls(
                         isPlaying: $player.isPlaying,
                         currentTime: $player.currentTime,
-                        duration: currentRecording.duration,
+                        duration: Int(currentRecording.duration),
                         screenSize: screenSize,
                         isSyncing: isSyncing,
                         syncProgress: syncProgress,
@@ -168,19 +130,16 @@ struct AuraPlaybackDetailView: View {
 
                     Spacer()
 
-                    // Duration display with global time - always show segment info
                     AuraDurationDisplay(
                         currentTime: globalCurrentTime,
                         duration: totalDuration,
-                        segmentInfo: (current: currentSegmentIndex + 1, total: segmentCount, segmentTime: player.currentTime, segmentDuration: currentRecording.duration),
+                        segmentInfo: (current: currentSegmentIndex + 1, total: segmentCount, segmentTime: player.currentTime, segmentDuration: Int(currentRecording.duration)),
                         isPlaying: player.isPlaying,
                         screenSize: screenSize
                     )
                     .padding(.bottom, 10)
 
-                    // Bottom row: Delete and Sync
                     HStack {
-                        // Delete button
                         AuraCornerButton(
                             icon: "trash",
                             color: Color(red: 0.78, green: 0.39, blue: 0.39)
@@ -192,13 +151,11 @@ struct AuraPlaybackDetailView: View {
 
                         Spacer()
 
-                        // Sync status
                         AuraCornerButton(
-                            icon: (recordingGroup?.allSynced ?? recording.isSynced) ? "checkmark" : "arrow.triangle.2.circlepath",
-                            color: (recordingGroup?.allSynced ?? recording.isSynced) ? AuraTheme.softGreen : AuraTheme.lavender
+                            icon: group.allSynced ? "checkmark" : "arrow.triangle.2.circlepath",
+                            color: group.allSynced ? AuraTheme.softGreen : AuraTheme.lavender
                         ) {
-                            // Trigger sync if not already synced
-                            if !(recordingGroup?.allSynced ?? recording.isSynced) {
+                            if !group.allSynced {
                                 onSync?()
                             }
                         }
@@ -215,7 +172,6 @@ struct AuraPlaybackDetailView: View {
             player.stop()
         }
         .onChange(of: player.didFinishPlaying) { _, finished in
-            // Auto-advance to next segment when current finishes
             if finished && canGoNext {
                 currentSegmentIndex += 1
                 player.play(url: currentRecordingURL)
@@ -241,7 +197,7 @@ struct AuraPlaybackDetailView: View {
     }
 }
 
-// MARK: - Aura Playback Controls
+// MARK: - Playback Controls
 struct AuraPlaybackControls: View {
     @Binding var isPlaying: Bool
     @Binding var currentTime: Int
@@ -272,9 +228,8 @@ struct AuraPlaybackControls: View {
 
         VStack(spacing: screenSize * 0.04) {
             HStack(spacing: screenSize * 0.06) {
-                // Previous segment button (always show segment navigation style)
                 Button(action: onPreviousSegment) {
-                    Image(systemName: "backward.end.fill")
+                    Image(systemName: "chevron.left")
                         .font(.system(size: screenSize * 0.045, weight: .semibold))
                         .foregroundColor(canGoPrevious ? AuraTheme.lavender.opacity(0.9) : AuraTheme.lavender.opacity(0.3))
                 }
@@ -289,16 +244,12 @@ struct AuraPlaybackControls: View {
                 .opacity(isSyncing ? 0.3 : 1)
                 .disabled(isSyncing || !canGoPrevious)
 
-                // Progress ring with play/pause button
                 ZStack {
-                    // Background ring
                     Circle()
                         .stroke(AuraTheme.lavender.opacity(0.2), lineWidth: 2)
                         .frame(width: ringSize, height: ringSize)
 
-                    // Progress ring (playback or sync)
                     if isSyncing {
-                        // Sync progress ring (real progress)
                         Circle()
                             .trim(from: 0, to: CGFloat(syncProgress))
                             .stroke(AuraTheme.softGreen.opacity(0.8), style: StrokeStyle(lineWidth: 2, lineCap: .round))
@@ -306,7 +257,6 @@ struct AuraPlaybackControls: View {
                             .rotationEffect(.degrees(-90))
                             .animation(.linear(duration: 0.2), value: syncProgress)
                     } else {
-                        // Playback progress ring
                         Circle()
                             .trim(from: 0, to: progress)
                             .stroke(AuraTheme.amber.opacity(0.8), style: StrokeStyle(lineWidth: 2, lineCap: .round))
@@ -315,7 +265,6 @@ struct AuraPlaybackControls: View {
                             .animation(.linear(duration: 0.3), value: progress)
                     }
 
-                    // Play/Pause button or Sync icon
                     Button(action: {
                         if !isSyncing {
                             onPlayPause()
@@ -323,13 +272,11 @@ struct AuraPlaybackControls: View {
                     }) {
                         ZStack {
                             if isSyncing {
-                                // Sync icon
                                 Image(systemName: "arrow.triangle.2.circlepath")
                                     .font(.system(size: buttonSize * 0.4, weight: .semibold))
                                     .foregroundColor(AuraTheme.deepBlue)
                                     .rotationEffect(.degrees(syncAnimating ? 360 : 0))
                             } else if isPlaying {
-                                // Pause icon
                                 HStack(spacing: buttonSize * 0.1) {
                                     RoundedRectangle(cornerRadius: 1)
                                         .fill(AuraTheme.deepBlue)
@@ -339,8 +286,7 @@ struct AuraPlaybackControls: View {
                                         .frame(width: buttonSize * 0.12, height: buttonSize * 0.4)
                                 }
                             } else {
-                                // Play icon
-                                AuraPlayIcon()
+                                PlayIcon()
                                     .fill(AuraTheme.deepBlue)
                                     .frame(width: buttonSize * 0.3, height: buttonSize * 0.35)
                                     .offset(x: buttonSize * 0.03)
@@ -355,9 +301,8 @@ struct AuraPlaybackControls: View {
                     .disabled(isSyncing)
                 }
 
-                // Next segment button (always show segment navigation style)
                 Button(action: onNextSegment) {
-                    Image(systemName: "forward.end.fill")
+                    Image(systemName: "chevron.right")
                         .font(.system(size: screenSize * 0.045, weight: .semibold))
                         .foregroundColor(canGoNext ? AuraTheme.lavender.opacity(0.9) : AuraTheme.lavender.opacity(0.3))
                 }
@@ -373,7 +318,6 @@ struct AuraPlaybackControls: View {
                 .disabled(isSyncing || !canGoNext)
             }
 
-            // Sync progress text (below buttons)
             if isSyncing {
                 Text("\(Int(syncProgress * 100))%")
                     .font(.system(size: screenSize * 0.055, weight: .medium))
@@ -382,33 +326,24 @@ struct AuraPlaybackControls: View {
         }
         .onChange(of: isSyncing) { _, newValue in
             if newValue {
-                startSyncAnimation()
+                withAnimation(.linear(duration: 1.5).repeatForever(autoreverses: false)) {
+                    syncAnimating = true
+                }
             } else {
-                stopSyncAnimation()
+                syncAnimating = false
             }
         }
         .onAppear {
             if isSyncing {
-                startSyncAnimation()
+                withAnimation(.linear(duration: 1.5).repeatForever(autoreverses: false)) {
+                    syncAnimating = true
+                }
             }
         }
     }
-
-    private func startSyncAnimation() {
-        syncAnimating = false
-        // Animate icon rotation
-        withAnimation(.linear(duration: 1.5).repeatForever(autoreverses: false)) {
-            syncAnimating = true
-        }
-    }
-
-    private func stopSyncAnimation() {
-        syncAnimating = false
-    }
 }
 
-// MARK: - Play Icon Shape
-struct AuraPlayIcon: Shape {
+struct PlayIcon: Shape {
     func path(in rect: CGRect) -> Path {
         var path = Path()
         path.move(to: CGPoint(x: rect.minX, y: rect.minY))
@@ -429,7 +364,6 @@ struct AuraDurationDisplay: View {
 
     var body: some View {
         VStack(spacing: 2) {
-            // Global time display
             if isPlaying || currentTime > 0 {
                 Text("\(formatTime(currentTime)) / \(formatTime(duration))")
                     .font(.system(size: screenSize * 0.07, weight: .medium, design: .rounded))
@@ -442,16 +376,13 @@ struct AuraDurationDisplay: View {
                     .monospacedDigit()
             }
             
-            // Always show segment info (Part X/Y format)
             if let info = segmentInfo {
                 if info.total > 1 {
-                    // Multiple segments: show current part time
                     Text("Part \(info.current)/\(info.total): \(formatTime(info.segmentTime))/\(formatTime(info.segmentDuration))")
                         .font(.system(size: screenSize * 0.04))
                         .foregroundColor(AuraTheme.lavender.opacity(0.7))
                         .monospacedDigit()
                 } else {
-                    // Single segment: just show "Part 1/1" without detailed time
                     Text("Part 1/1")
                         .font(.system(size: screenSize * 0.04))
                         .foregroundColor(AuraTheme.lavender.opacity(0.5))
@@ -477,109 +408,24 @@ struct AuraDurationDisplay: View {
     }
 }
 
-// MARK: - Audio Player
-class AuraAudioPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
-    @Published var isPlaying = false
-    @Published var currentTime = 0
-    @Published var didFinishPlaying = false
-
-    private var audioPlayer: AVAudioPlayer?
-    private var timer: Timer?
-
-    func play(url: URL) {
-        // Reset finish flag
-        didFinishPlaying = false
-        
-        if let player = audioPlayer, !isPlaying, player.url == url {
-            player.play()
-            isPlaying = true
-            startTimer()
-            return
-        }
-
-        do {
-            // Don't change audio session category or activation state
-            // Recording uses .playAndRecord which already supports playback
-            // Changing category or calling setActive could interrupt recording
-
-            audioPlayer = try AVAudioPlayer(contentsOf: url)
-            audioPlayer?.delegate = self
-            audioPlayer?.prepareToPlay()
-            
-            // Reset current time for new file
-            currentTime = 0
-
-            audioPlayer?.play()
-            isPlaying = true
-            startTimer()
-
-        } catch {
-            print("Failed to play audio: \(error)")
-            isPlaying = false
-        }
-    }
-
-    func pause() {
-        audioPlayer?.pause()
-        isPlaying = false
-        stopTimer()
-    }
-
-    func stop() {
-        audioPlayer?.stop()
-        audioPlayer = nil
-        isPlaying = false
-        currentTime = 0
-        stopTimer()
-        
-        // Don't deactivate audio session here - it may interrupt ongoing recording
-        // The recording uses .playAndRecord category which handles both
-    }
-
-    func skip(seconds: Int) {
-        guard let player = audioPlayer else { return }
-
-        let newTime = max(0, min(player.duration, player.currentTime + Double(seconds)))
-        player.currentTime = newTime
-        currentTime = Int(newTime)
-    }
-    
-    // MARK: - AVAudioPlayerDelegate
-    
-    func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
-        DispatchQueue.main.async {
-            self.isPlaying = false
-            self.currentTime = 0
-            self.stopTimer()
-            self.didFinishPlaying = true
-        }
-    }
-
-    private func startTimer() {
-        timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
-            guard let self = self, let player = self.audioPlayer else { return }
-
-            self.currentTime = Int(player.currentTime)
-        }
-    }
-
-    private func stopTimer() {
-        timer?.invalidate()
-        timer = nil
-    }
-
-    deinit {
-        stop()
-    }
-}
-
 #Preview {
-    AuraPlaybackDetailView(recording: Recording(
+    let recording = Recording(
         id: UUID(),
-        fileName: "rec_20241210_143025.wav",
+        fileName: "rec_20260128_120000.m4a",
+        createdAt: Date(),
         duration: 924,
-        startTime: Date(),
-        fileSize: "924 KB",
-        isSynced: true
-    ))
+        sampleRate: 16000,
+        bitRate: 48000,
+        codec: "aac-lc",
+        channels: 1,
+        fileSize: 924000,
+        crc32: 0
+    )
+    let group = RecordingGroup(mainRecording: recording)
+    AuraPlaybackDetailView(
+        group: group,
+        viewModel: RecordingViewModel(),
+        isSyncing: false,
+        syncProgress: 0
+    )
 }

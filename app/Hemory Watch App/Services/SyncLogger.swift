@@ -63,7 +63,7 @@ class SyncLogger {
     
     private var store: SyncLogStore
     private let queue = DispatchQueue(label: "app.hemory.synclogger", qos: .utility)
-    private let storage = StorageManagerV2.shared
+    private let storage = StorageManager.shared
     
     private init() {
         store = storage.readJSONSafe(SyncLogStore.self, from: storage.syncLogURL) ?? SyncLogStore()
@@ -128,7 +128,7 @@ class SyncLogger {
     }
     
     /// 记录重试
-    func logRetry(recordingID: UUID, retryCount: Int, nextReInterval) {
+    func logRetry(recordingID: UUID, retryCount: Int, nextRetryIn: TimeInterval) {
         log(recordingID: recordingID, event: .retry, details: [
             "retryCount": "\(retryCount)",
             "nextRetryIn": String(format: "%.0fs", nextRetryIn)
@@ -185,7 +185,7 @@ class SyncLogger {
     // MARK: - 查询
     
     /// 获取指定录音的所有日志
-    func logs(for recordingID: UD) -> [SyncLogEntry] {
+    func logs(for recordingID: UUID) -> [SyncLogEntry] {
         let idString = recordingID.uuidString
         return store.entries.filter { $0.recordingID == idString }
     }

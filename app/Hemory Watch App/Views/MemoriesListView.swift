@@ -122,6 +122,7 @@ struct MemoriesListView: View {
             if let group = selectedGroup {
                 AuraPlaybackDetailView(
                     group: group,
+                    viewModel: viewModel,
                     onDelete: {
                         viewModel.deleteRecordingGroup(group)
                         selectedGroup = nil
@@ -170,7 +171,7 @@ struct MemoryGroupRow: View {
             // Main content
             HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(formatRecordingTime(group.mainRecording.startTime))
+                    Text(formatRecordingTime(group.mainRecording.createdAt))
                         .font(.system(size: 13, weight: .medium))
                         .foregroundColor(AuraTheme.amber.opacity(0.9))
 
@@ -195,7 +196,7 @@ struct MemoryGroupRow: View {
                     Image(systemName: "checkmark")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundColor(AuraTheme.softGreen.opacity(0.8))
-                } else if group.mainRecording.isSynced || group.segments.contains(where: { $0.isSynced }) {
+                } else if group.mainRecording.syncStatus == .synced || group.segments.contains(where: { $0.syncStatus == .synced }) {
                     // Partially synced
                     Image(systemName: "arrow.triangle.2.circlepath")
                         .font(.system(size: 12, weight: .semibold))

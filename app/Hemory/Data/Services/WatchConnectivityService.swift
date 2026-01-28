@@ -3,29 +3,37 @@
 //  Hemory
 //
 //  iOS-Watch 双向同步服务
+//  基于设计决策清单实现：
+//  - 接收元数据格式 (recordingID, fileSize, crc32, etc.)
+//  - SHA-256 ACK 响应
+//  - 幂等处理 (recordingID 为主键)
+//  - BGProcessingTask 后台处理
 //
 
 import Foundation
 import WatchConnectivity
 import UIKit
 import os.log
+import BackgroundTasks
 
-// MARK: - Watch File Status
-enum WatchFileStatus {
-    case onWatchOnly      // 仅在手表上
-    case synced           // 已同步到手机
-    case onPhoneOnly      // 仅在手机上（手表已删除）
-    case pending          // 等待同步（在任务队列中）
-}
+// MARK: - Watch Recording Model (iPhone side)
 
-// MARK: - Watch File Model (合并显示用)
-struct WatchFile: Identifiable {
-    let id: String
-    let fileName: String
+struct WatchRecording: Identifiable, Codable {
+    let id: UUID                    // recordingID
+    let fileName: String            // <recordingID>.m4a
     let fileSize: Int64
+    let crc32: UInt32
     let createdAt: Date
-    let status: WatchFileStatus
-    let localURL: URL?
+    let duration: TimeInterval
+    let sampleRate: Int
+    let bitRate: Int
+    let codec: String
+    let schemaVersion: Int
+    
+    // Local state
+    var localURL: URL?
+    var sha256: String?
+    var receivedAt: Date?
     
     var formattedSize: String {
         if fileSize < 1024 {
@@ -35,6 +43,12 @@ struct WatchFile: Identifiable {
         } else {
             return String(format: "%.1f MB", Double(fileSize) / (1024.0 * 1024.0))
         }
+    }
+    
+    var formattedDuration: String {
+        let minutes = Int(duration) / 60
+        let seconds = Int(duration) % 60
+        return String(format: "%d:%02d", minutes, seconds)
     }
     
     var formattedDate: String {
@@ -44,14 +58,50 @@ struct WatchFile: Identifiable {
     }
 }
 
-// MARK: - Watch Received File Model
-struct WatchReceivedFile: Identifiable {
-    let id = UUID()
+// MARK: - Sync ACK Response
+
+struct SyncAckResponseiOS: Codable {
+    let recordingID: String
+    let sha256: String
+    let fileSize: Int64
+    let success: Bool
+    let errorMessage: String?
+    
+    func toDictionary() -> [String: Any] {
+        var dict: [String: Any] = [
+            "recordingID": recordingID,
+            "sha256": sha256,
+            "fileSize": fileSize,
+            "success": success
+        ]
+        if let error = errorMessage {
+            dict["errorMessage"] = error
+        }
+        return dict
+    }
+}
+
+// MARK: - WatchFile Model (for UI display)
+
+enum WatchFileStatus: String, Codable {
+    case onWatchOnly = "onWatchOnly"
+    case onPhoneOnly = "onPhoneOnly"
+    case pending = "pending"
+    case syncing = "syncing"
+    case synced = "synced"
+    case error = "error"
+}
+
+struct WatchFile: Identifiable, Codable {
+    let id: UUID
     let fileName: String
     let fileSize: Int64
-    let receivedAt: Date
-    let fileURL: URL
-
+    let createdAt: Date
+    let duration: TimeInterval
+    var status: WatchFileStatus
+    var localURL: URL?
+    var errorMessage: String?
+    
     var formattedSize: String {
         if fileSize < 1024 {
             return "\(fileSize) B"
@@ -61,14 +111,21 @@ struct WatchReceivedFile: Identifiable {
             return String(format: "%.1f MB", Double(fileSize) / (1024.0 * 1024.0))
         }
     }
-
+    
+    var formattedDuration: String {
+        let minutes = Int(duration) / 60
+        let seconds = Int(duration) % 60
+        return String(format: "%d:%02d", minutes, seconds)
+    }
+    
     var formattedDate: String {
         let formatter = DateFormatter()
-        formatter.dateStyle = .short
-        formatter.timeStyle = .short
-        return formatter.string(from: receivedAt)
+        formatter.dateFormat = "MM/dd HH:mm"
+        return formatter.string(from: createdAt)
     }
 }
+
+// MARK: - WatchConnectivityService
 
 @MainActor
 class WatchConnectivityService: NSObject, ObservableObject {
@@ -78,171 +135,109 @@ class WatchConnectivityService: NSObject, ObservableObject {
     private var session: WCSession?
     private var backgroundTaskId: UIBackgroundTaskIdentifier = .invalid
     
+    // MARK: - Published State
     @Published var isReachable = false
     @Published var isPaired = false
     @Published var isWatchAppInstalled = false
-    @Published var pendingTransfers: [WCSessionFileTransfer] = []
-    @Published var transferProgress: Double = 0
-    @Published var receivedFiles: [WatchReceivedFile] = []
-    
-    // Watch files list (from Watch)
-    @Published var watchFiles: [[String: Any]] = []
-    @Published var mergedFiles: [WatchFile] = []
-    
-    // Sync state - now driven by TaskQueue
     @Published var isSyncing = false
     @Published var syncError: String?
     
-    // Current syncing file (from task queue)
+    // Received recordings
+    @Published var receivedRecordings: [WatchRecording] = []
+    
+    // Watch files (from watch file list)
+    @Published var watchFiles: [WatchFile] = []
+    
+    // Sync progress
     @Published var currentSyncingFile: String?
     @Published var currentSyncProgress: Double = 0
-    
-    // Pending sync files info (for UI display)
     @Published var pendingSyncCount: Int = 0
-    @Published var completedSyncCount: Int = 0
-    @Published var totalSyncCount: Int = 0
+    
+    // MARK: - Computed Properties
     
     var canSyncWithWatch: Bool {
-        return isPaired && isWatchAppInstalled
+        isPaired && isWatchAppInstalled && isReachable
     }
     
-    // iWatch directory for synced files
+    var mergedFiles: [WatchFile] {
+        var files: [WatchFile] = []
+        
+        // Add watch files
+        for watchFile in watchFiles {
+            var file = watchFile
+            // Check if already synced
+            if receivedRecordings.contains(where: { $0.id == watchFile.id }) {
+                file.status = .synced
+                file.localURL = getRecordingURL(receivedRecordings.first(where: { $0.id == watchFile.id })!)
+            }
+            files.append(file)
+        }
+        
+        // Add synced files not in watch list
+        for recording in receivedRecordings {
+            if !files.contains(where: { $0.id == recording.id }) {
+                files.append(WatchFile(
+                    id: recording.id,
+                    fileName: recording.fileName,
+                    fileSize: recording.fileSize,
+                    createdAt: recording.createdAt,
+                    duration: recording.duration,
+                    status: .synced,
+                    localURL: recording.localURL
+                ))
+            }
+        }
+        
+        return files.sorted { $0.createdAt > $1.createdAt }
+    }
+    
+    // MARK: - Storage
+    
     private var iWatchDirectory: URL {
         let documentsPath = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         return documentsPath.appendingPathComponent("record/iWatch", isDirectory: true)
     }
     
-    // Track if initial sync has been done this session
-    private var hasRequestedFileList = false
+    private var recordingsIndexURL: URL {
+        iWatchDirectory.appendingPathComponent("recordings_index.json")
+    }
+    
+    // MARK: - Init
     
     override init() {
         super.init()
-        createiWatchDirectoryIfNeeded()
+        createDirectoryIfNeeded()
         setupSession()
-        loadReceivedFiles()
-        setupTaskQueueObserver()
-        restoreSyncStateFromQueue()
+        loadRecordingsIndex()
+        registerBackgroundTasks()
     }
     
-    private func createiWatchDirectoryIfNeeded() {
-        let fileManager = FileManager.default
-        if !fileManager.fileExists(atPath: iWatchDirectory.path) {
+    private func createDirectoryIfNeeded() {
+        let fm = FileManager.default
+        if !fm.fileExists(atPath: iWatchDirectory.path) {
             do {
-                try fileManager.createDirectory(at: iWatchDirectory, withIntermediateDirectories: true)
-                print("[WatchSync] Created iWatch directory at: \(iWatchDirectory.path)")
+                try fm.createDirectory(at: iWatchDirectory, withIntermediateDirectories: true)
+                
+                // Set file protection
+                try fm.setAttributes(
+                    [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+                    ofItemAtPath: iWatchDirectory.path
+                )
+                
+                // Exclude from backup
+                var url = iWatchDirectory
+                var resourceValues = URLResourceValues()
+                resourceValues.isExcludedFromBackup = true
+                try url.setResourceValues(resourceValues)
+                
+                print("[WatchSync] Created iWatch directory")
             } catch {
-                print("[WatchSync] Failed to create iWatch directory: \(error)")
+                print("[WatchSync] Failed to create directory: \(error)")
             }
         }
     }
     
-    // MARK: - Task Queue Observer
-    
-    private func setupTaskQueueObserver() {
-        Task {
-            for await event in await TaskQueueService.shared.events {
-                await MainActor.run {
-                    handleTaskQueueEvent(event)
-                }
-            }
-        }
-    }
-    
-    private func handleTaskQueueEvent(_ event: TaskQueueEvent) {
-        switch event {
-        case .taskStarted(let taskId):
-            Task {
-                let tasks = await TaskQueueService.shared.getAllTasks()
-                if let task = tasks.first(where: { $0.id == taskId && $0.type == .watchFileSync }),
-                   let syncTask = task.decode(as: WatchFileSyncTask.self) {
-                    self.currentSyncingFile = syncTask.fileName
-                    self.currentSyncProgress = 0
-                    self.isSyncing = true
-                }
-            }
-            
-        case .taskProgress(let taskId, let progress):
-            Task {
-                let tasks = await TaskQueueService.shared.getAllTasks()
-                if let task = tasks.first(where: { $0.id == taskId && $0.type == .watchFileSync }) {
-                    if task.decode(as: WatchFileSyncTask.self) != nil {
-                        self.currentSyncProgress = progress
-                    }
-                }
-            }
-            
-        case .taskCompleted(let taskId):
-            Task {
-                let tasks = await TaskQueueService.shared.getAllTasks()
-                if tasks.first(where: { $0.id == taskId && $0.type == .watchFileSync }) != nil {
-                    self.completedSyncCount += 1
-                    self.updateSyncState()
-                }
-            }
-            
-        case .taskFailed(let taskId, let error):
-            Task {
-                let tasks = await TaskQueueService.shared.getAllTasks()
-                if let task = tasks.first(where: { $0.id == taskId && $0.type == .watchFileSync }),
-                   let syncTask = task.decode(as: WatchFileSyncTask.self) {
-                    print("[WatchSync] Task failed for \(syncTask.fileName): \(error)")
-                    self.updateSyncState()
-                }
-            }
-            
-        case .queueEmpty:
-            self.isSyncing = false
-            self.currentSyncingFile = nil
-            self.currentSyncProgress = 0
-            self.endBackgroundTask()
-            
-        default:
-            break
-        }
-    }
-    
-    private func updateSyncState() {
-        Task {
-            let tasks = await TaskQueueService.shared.getAllTasks()
-            let watchTasks = tasks.filter { $0.type == .watchFileSync }
-            let pending = watchTasks.filter { $0.status == .pending || $0.status == .running }
-            
-            await MainActor.run {
-                self.pendingSyncCount = pending.count
-                self.isSyncing = !pending.isEmpty
-                
-                if pending.isEmpty {
-                    self.currentSyncingFile = nil
-                    self.currentSyncProgress = 0
-                    self.endBackgroundTask()
-                }
-            }
-        }
-    }
-    
-    /// Restore sync state from existing queue tasks on app launch
-    private func restoreSyncStateFromQueue() {
-        Task {
-            let tasks = await TaskQueueService.shared.getAllTasks()
-            let watchTasks = tasks.filter { $0.type == .watchFileSync }
-            let pending = watchTasks.filter { $0.status == .pending || $0.status == .running }
-            let completed = watchTasks.filter { $0.status == .completed }
-            
-            await MainActor.run {
-                self.totalSyncCount = watchTasks.count
-                self.pendingSyncCount = pending.count
-                self.completedSyncCount = completed.count
-                self.isSyncing = !pending.isEmpty
-                
-                if !pending.isEmpty {
-                    print("[WatchSync] Restored \(pending.count) pending sync tasks from queue")
-                    self.startBackgroundTask()
-                }
-            }
-        }
-    }
-    
-    // MARK: - Setup
+    // MARK: - Session Setup
     
     private func setupSession() {
         guard WCSession.isSupported() else {
@@ -253,361 +248,282 @@ class WatchConnectivityService: NSObject, ObservableObject {
         session = WCSession.default
         session?.delegate = self
         session?.activate()
-        print("[WatchSync] WCSession setup complete, waiting for activation...")
+        print("[WatchSync] WCSession setup complete")
     }
     
-    /// Refresh connection status from current session state
     func refreshConnectionStatus() {
-        guard let session = session else {
-            print("[WatchSync] No session available")
-            return
-        }
-        
-        print("[WatchSync] ========== Refreshing Status ==========")
-        print("[WatchSync] activationState: \(session.activationState.rawValue)")
-        print("[WatchSync] isPaired: \(session.isPaired)")
-        print("[WatchSync] isWatchAppInstalled: \(session.isWatchAppInstalled)")
-        print("[WatchSync] isReachable: \(session.isReachable)")
-        print("[WatchSync] ============================================")
+        guard let session = session else { return }
         
         if session.activationState == .activated {
             isPaired = session.isPaired
             isWatchAppInstalled = session.isWatchAppInstalled
             isReachable = session.isReachable
         } else {
-            print("[WatchSync] Session not activated, re-activating...")
             session.activate()
         }
     }
     
-    // MARK: - Load Files
+    // MARK: - Background Tasks
     
-    func loadReceivedFiles() {
-        let fileManager = FileManager.default
+    private func registerBackgroundTasks() {
+        BGTaskScheduler.shared.register(
+            forTaskWithIdentifier: "app.hemory.watchsync.processing",
+            using: nil
+        ) { [weak self] task in
+            self?.handleBackgroundProcessing(task: task as! BGProcessingTask)
+        }
+    }
+    
+    func scheduleBackgroundProcessing() {
+        let request = BGProcessingTaskRequest(identifier: "app.hemory.watchsync.processing")
+        request.requiresNetworkConnectivity = false
+        request.requiresExternalPower = false
         
         do {
-            let files = try fileManager.contentsOfDirectory(
-                at: iWatchDirectory,
-                includingPropertiesForKeys: [.creationDateKey, .fileSizeKey],
-                options: [.skipsHiddenFiles]
-            )
-            
-            var loadedFiles: [WatchReceivedFile] = []
-            
-            for fileURL in files {
-                let attributes = try fileManager.attributesOfItem(atPath: fileURL.path)
-                let creationDate = attributes[.creationDate] as? Date ?? Date()
-                let fileSize = attributes[.size] as? Int64 ?? 0
-                
-                let receivedFile = WatchReceivedFile(
-                    fileName: fileURL.lastPathComponent,
-                    fileSize: fileSize,
-                    receivedAt: creationDate,
-                    fileURL: fileURL
-                )
-                loadedFiles.append(receivedFile)
-            }
-            
-            loadedFiles.sort { $0.receivedAt > $1.receivedAt }
-            self.receivedFiles = loadedFiles
-            print("[WatchSync] Loaded \(loadedFiles.count) files from iWatch directory")
-            
+            try BGTaskScheduler.shared.submit(request)
+            print("[WatchSync] Scheduled background processing task")
         } catch {
-            print("[WatchSync] Failed to load received files: \(error)")
+            print("[WatchSync] Failed to schedule background task: \(error)")
         }
     }
     
-    func refreshReceivedFiles() {
-        loadReceivedFiles()
-        updateMergedFiles()
-    }
-    
-    /// Update merged file list combining Watch files and local files
-    func updateMergedFiles() {
-        var merged: [WatchFile] = []
-        let localFileNames = Set(receivedFiles.map { $0.fileName })
-        
-        // Add files from Watch
-        for fileInfo in watchFiles {
-            guard let fileName = fileInfo["fileName"] as? String,
-                  let fileSize = fileInfo["fileSize"] as? Int64,
-                  let createdAtTimestamp = fileInfo["createdAt"] as? TimeInterval else {
-                continue
-            }
-            
-            let createdAt = Date(timeIntervalSince1970: createdAtTimestamp)
-            let isOnPhone = localFileNames.contains(fileName)
-            let localURL = isOnPhone ? iWatchDirectory.appendingPathComponent(fileName) : nil
-            
-            let watchFile = WatchFile(
-                id: fileName,
-                fileName: fileName,
-                fileSize: fileSize,
-                createdAt: createdAt,
-                status: isOnPhone ? .synced : .onWatchOnly,
-                localURL: localURL
-            )
-            merged.append(watchFile)
+    func handleBackgroundProcessing(task: BGProcessingTask) {
+        task.expirationHandler = {
+            task.setTaskCompleted(success: false)
         }
         
-        // Add files only on phone (deleted from Watch)
-        // Only mark as onPhoneOnly if we have received watch file list (watchFiles is not empty)
-        // If watchFiles is empty, we haven't synced yet, so treat local files as synced
-        let watchFileNames = Set(watchFiles.compactMap { $0["fileName"] as? String })
-        for localFile in receivedFiles {
-            if !watchFileNames.contains(localFile.fileName) {
-                let status: WatchFileStatus = watchFiles.isEmpty ? .synced : .onPhoneOnly
-                let watchFile = WatchFile(
-                    id: localFile.fileName,
-                    fileName: localFile.fileName,
-                    fileSize: localFile.fileSize,
-                    createdAt: localFile.receivedAt,
-                    status: status,
-                    localURL: localFile.fileURL
-                )
-                merged.append(watchFile)
-            }
-        }
-        
-        // Sort by creation date (newest first)
-        merged.sort { $0.createdAt > $1.createdAt }
-        self.mergedFiles = merged
-        print("[WatchSync] Updated merged files: \(merged.count) total")
-    }
-    
-    func deleteReceivedFile(fileName: String) {
-        let fileURL = iWatchDirectory.appendingPathComponent(fileName)
-        
-        do {
-            if FileManager.default.fileExists(atPath: fileURL.path) {
-                try FileManager.default.removeItem(at: fileURL)
-                print("[WatchSync] Deleted file: \(fileName)")
-                self.receivedFiles.removeAll { $0.fileName == fileName }
-            }
-        } catch {
-            print("[WatchSync] Failed to delete file: \(error)")
-        }
-    }
-    
-    func getFileURL(fileName: String) -> URL {
-        return iWatchDirectory.appendingPathComponent(fileName)
-    }
-    
-    // MARK: - Send Data to Watch
-    
-    func sendMessage(_ message: [String: Any], replyHandler: (([String: Any]) -> Void)? = nil) {
-        guard let session = session, session.isReachable else {
-            logger.warning("Watch not reachable")
-            return
-        }
-        
-        session.sendMessage(message, replyHandler: replyHandler) { error in
-            self.logger.error("Send message failed: \(error.localizedDescription)")
-        }
-    }
-    
-    func updateApplicationContext(_ context: [String: Any]) throws {
-        guard let session = session else { return }
-        try session.updateApplicationContext(context)
-        logger.info("Application context updated")
-    }
-    
-    func transferFile(_ url: URL, metadata: [String: Any]? = nil) -> WCSessionFileTransfer? {
-        guard let session = session else { return nil }
-        let transfer = session.transferFile(url, metadata: metadata)
-        pendingTransfers.append(transfer)
-        logger.info("File transfer started: \(url.lastPathComponent)")
-        return transfer
-    }
-    
-    func sendConversationList(_ conversations: [ConversationSummary]) {
-        let data = conversations.map { conv -> [String: Any] in
-            [
-                "id": conv.id,
-                "title": conv.title,
-                "date": conv.date.timeIntervalSince1970,
-                "duration": conv.duration
-            ]
-        }
-        
-        do {
-            try updateApplicationContext(["conversations": data])
-        } catch {
-            logger.error("Failed to send conversations: \(error.localizedDescription)")
-        }
-    }
-    
-    // MARK: - iPhone-Initiated Sync
-    
-    private func processFileList(_ fileList: [[String: Any]]) {
-        // Save watch files for merged list
-        self.watchFiles = fileList
-        self.updateMergedFiles()
-        
-        let localFileNames = Set(receivedFiles.map { $0.fileName })
-        
-        print("[WatchSync] ========== File Comparison ==========")
-        print("[WatchSync] Watch files (\(fileList.count)):")
-        for fileInfo in fileList {
-            if let fileName = fileInfo["fileName"] as? String,
-               let fileSize = fileInfo["fileSize"] as? Int64 {
-                print("[WatchSync]   - \(fileName) (\(fileSize) bytes)")
-            }
-        }
-        print("[WatchSync] Local files (\(localFileNames.count)):")
-        for fileName in localFileNames.sorted() {
-            print("[WatchSync]   - \(fileName)")
-        }
-        print("[WatchSync] =====================================")
-        
-        // Collect files that need to sync (not already on phone)
-        var filesToSync: [(name: String, size: Int64, createdAt: Date)] = []
-        
-        for fileInfo in fileList {
-            if let fileName = fileInfo["fileName"] as? String,
-               let fileSize = fileInfo["fileSize"] as? Int64 {
-                // Skip if already synced locally
-                if localFileNames.contains(fileName) {
-                    continue
-                }
-                
-                let createdAt = Date(timeIntervalSince1970: fileInfo["createdAt"] as? TimeInterval ?? Date().timeIntervalSince1970)
-                filesToSync.append((name: fileName, size: fileSize, createdAt: createdAt))
-            }
-        }
-        
-        if filesToSync.isEmpty {
-            print("[WatchSync] All files already synced")
-            self.isSyncing = false
-            self.updateSyncState()
-            return
-        }
-        
-        print("[WatchSync] Found \(filesToSync.count) files to sync")
-        
-        // Clear existing watch sync tasks first to avoid duplicates
+        // Process any pending work (e.g., cloud upload)
         Task {
-            let existingTasks = await TaskQueueService.shared.getAllTasks()
-            let existingWatchTasks = existingTasks.filter { $0.type == .watchFileSync }
-            
-            for task in existingWatchTasks {
-                await TaskQueueService.shared.cancel(taskId: task.id)
-            }
-            
-            if !existingWatchTasks.isEmpty {
-                print("[WatchSync] Cleared \(existingWatchTasks.count) existing sync tasks")
-            }
-            
-            await MainActor.run {
-                // Start background task
-                self.startBackgroundTask()
-                
-                // Reset counters
-                self.totalSyncCount = filesToSync.count
-                self.completedSyncCount = 0
-                self.pendingSyncCount = filesToSync.count
-                self.isSyncing = true
-            }
-            
-            // Add new tasks to queue
-            for file in filesToSync {
-                let task = WatchFileSyncTask(
-                    fileName: file.name,
-                    fileSize: file.size,
-                    createdAt: file.createdAt,
-                    priority: .normal
-                )
-                await TaskQueueService.shared.enqueue(task)
-                print("[WatchSync] Enqueued sync task: \(file.name)")
-            }
+            // Add cloud upload logic here if needed
+            task.setTaskCompleted(success: true)
         }
     }
     
-    /// Request file list from Watch - this will clear existing tasks and re-sync
-    /// Note: With High-Speed Mode, Watch pushes files automatically. This is for manual refresh.
-    func requestFileListFromWatch() {
-        guard let session = session else {
-            print("[WatchSync] WCSession not available")
-            self.syncError = "Watch connectivity not available"
+    // MARK: - Recordings Index
+    
+    private func loadRecordingsIndex() {
+        guard FileManager.default.fileExists(atPath: recordingsIndexURL.path) else {
             return
         }
         
-        guard session.activationState == .activated else {
-            print("[WatchSync] WCSession not activated: \(session.activationState.rawValue)")
-            self.syncError = "Watch session not activated"
+        do {
+            let data = try Data(contentsOf: recordingsIndexURL)
+            let decoder = JSONDecoder()
+            decoder.dateDecodingStrategy = .iso8601
+            receivedRecordings = try decoder.decode([WatchRecording].self, from: data)
+            print("[WatchSync] Loaded \(receivedRecordings.count) recordings from index")
+        } catch {
+            print("[WatchSync] Failed to load recordings index: \(error)")
+        }
+    }
+    
+    private func saveRecordingsIndex() {
+        do {
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .iso8601
+            encoder.outputFormatting = [.prettyPrinted]
+            let data = try encoder.encode(receivedRecordings)
+            try data.write(to: recordingsIndexURL, options: .atomic)
+        } catch {
+            print("[WatchSync] Failed to save recordings index: \(error)")
+        }
+    }
+    
+    // MARK: - File Handling
+    
+    func handleReceivedFile(_ file: WCSessionFile) async {
+        // Start background task for file processing
+        startBackgroundTask()
+        defer { endBackgroundTask() }
+        
+        let metadata = file.metadata ?? [:]
+        
+        // Parse metadata
+        guard let recordingIDString = metadata["recordingID"] as? String,
+              let recordingID = UUID(uuidString: recordingIDString) else {
+            print("[WatchSync] Missing recordingID")
+            // Try legacy format
+            await handleLegacyFile(file)
             return
         }
         
-        print("[WatchSync] ========== Session Status ==========")
-        print("[WatchSync] isPaired: \(session.isPaired)")
-        print("[WatchSync] isWatchAppInstalled: \(session.isWatchAppInstalled)")
-        print("[WatchSync] isReachable: \(session.isReachable)")
-        print("[WatchSync] =====================================")
+        let expectedFileSize = metadata["fileSize"] as? Int64 ?? 0
+        let expectedCRC32 = metadata["crc32"] as? UInt32 ?? 0
+        let createdAtTimestamp = metadata["createdAt"] as? TimeInterval ?? Date().timeIntervalSince1970
+        let duration = metadata["duration"] as? TimeInterval ?? 0
+        let sampleRate = metadata["sampleRate"] as? Int ?? 16000
+        let bitRate = metadata["bitRate"] as? Int ?? 48000
+        let codec = metadata["codec"] as? String ?? "aac-lc"
+        let schemaVersion = metadata["schemaVersion"] as? Int ?? 1
         
-        self.syncError = nil
-        self.hasRequestedFileList = true
+        print("[WatchSync] ========== Receiving File ==========")
+        print("[WatchSync] Recording ID: \(recordingID)")
+        print("[WatchSync] Expected size: \(expectedFileSize) bytes")
+        print("[WatchSync] Duration: \(duration)s")
+        print("[WatchSync] Codec: \(codec)")
         
-        guard session.isPaired && session.isWatchAppInstalled else {
-            if !session.isPaired {
-                self.syncError = "Apple Watch not paired"
-            } else {
-                self.syncError = "Hemory Watch app not installed"
+        // Determine file extension based on codec
+        let fileExtension = codec.contains("aac") ? "m4a" : "wav"
+        let fileName = "\(recordingID.uuidString).\(fileExtension)"
+        let targetURL = iWatchDirectory.appendingPathComponent(fileName)
+        
+        do {
+            let fm = FileManager.default
+            
+            // Check source file
+            guard fm.fileExists(atPath: file.fileURL.path) else {
+                print("[WatchSync] Source file does not exist")
+                sendAck(recordingID: recordingID, success: false, error: "Source file missing")
+                return
             }
-            return
+            
+            // Remove existing file (idempotent)
+            if fm.fileExists(atPath: targetURL.path) {
+                try fm.removeItem(at: targetURL)
+                print("[WatchSync] Replaced existing file")
+            }
+            
+            // Move file to target location
+            try fm.moveItem(at: file.fileURL, to: targetURL)
+            
+            // Set file protection
+            try fm.setAttributes(
+                [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+                ofItemAtPath: targetURL.path
+            )
+            
+            // Get actual file size
+            let attrs = try fm.attributesOfItem(atPath: targetURL.path)
+            let actualFileSize = attrs[.size] as? Int64 ?? 0
+            
+            // Calculate SHA-256
+            guard let sha256 = SHA256Helper.hash(at: targetURL) else {
+                print("[WatchSync] Failed to calculate SHA-256")
+                sendAck(recordingID: recordingID, success: false, error: "SHA-256 calculation failed")
+                return
+            }
+            
+            print("[WatchSync] File saved successfully")
+            print("[WatchSync] Actual size: \(actualFileSize) bytes")
+            print("[WatchSync] SHA256: \(sha256.prefix(16))...")
+            
+            // Create recording entry
+            var recording = WatchRecording(
+                id: recordingID,
+                fileName: fileName,
+                fileSize: actualFileSize,
+                crc32: expectedCRC32,
+                createdAt: Date(timeIntervalSince1970: createdAtTimestamp),
+                duration: duration,
+                sampleRate: sampleRate,
+                bitRate: bitRate,
+                codec: codec,
+                schemaVersion: schemaVersion,
+                localURL: targetURL,
+                sha256: sha256,
+                receivedAt: Date()
+            )
+            
+            // Update index (idempotent - replace if exists)
+            if let existingIndex = receivedRecordings.firstIndex(where: { $0.id == recordingID }) {
+                receivedRecordings[existingIndex] = recording
+            } else {
+                receivedRecordings.insert(recording, at: 0)
+            }
+            
+            // Sort by creation date
+            receivedRecordings.sort { $0.createdAt > $1.createdAt }
+            saveRecordingsIndex()
+            
+            // Send ACK with SHA-256
+            sendAck(recordingID: recordingID, sha256: sha256, fileSize: actualFileSize, success: true)
+            
+            // Post notification
+            NotificationCenter.default.post(
+                name: .watchFileReceived,
+                object: nil,
+                userInfo: ["recordingID": recordingID, "fileURL": targetURL]
+            )
+            
+            print("[WatchSync] ========================================")
+            
+        } catch {
+            print("[WatchSync] Failed to save file: \(error)")
+            sendAck(recordingID: recordingID, success: false, error: error.localizedDescription)
         }
+    }
+    
+    /// Handle legacy file format (backward compatibility)
+    private func handleLegacyFile(_ file: WCSessionFile) async {
+        let metadata = file.metadata ?? [:]
+        let fileName = metadata["fileName"] as? String ?? file.fileURL.lastPathComponent
+        
+        print("[WatchSync] Handling legacy file: \(fileName)")
+        
+        let targetURL = iWatchDirectory.appendingPathComponent(fileName)
+        
+        do {
+            let fm = FileManager.default
+            
+            if fm.fileExists(atPath: targetURL.path) {
+                try fm.removeItem(at: targetURL)
+            }
+            
+            try fm.moveItem(at: file.fileURL, to: targetURL)
+            
+            // Send legacy ACK
+            sendLegacyAck(fileName: fileName, success: true)
+            
+        } catch {
+            print("[WatchSync] Failed to save legacy file: \(error)")
+            sendLegacyAck(fileName: fileName, success: false)
+        }
+    }
+    
+    // MARK: - ACK Sending
+    
+    private func sendAck(recordingID: UUID, sha256: String = "", fileSize: Int64 = 0, success: Bool, error: String? = nil) {
+        guard let session = session else { return }
+        
+        let ack = SyncAckResponseiOS(
+            recordingID: recordingID.uuidString,
+            sha256: sha256,
+            fileSize: fileSize,
+            success: success,
+            errorMessage: error
+        )
+        
+        let message: [String: Any] = [
+            "action": "syncAck",
+            "ack": ack.toDictionary()
+        ]
         
         if session.isReachable {
-            // Watch app is in foreground and reachable - send direct message
-            print("[WatchSync] Requesting file list from Watch (direct message)...")
-            
-            session.sendMessage(
-                ["action": "requestFileList"],
-                replyHandler: { [weak self] response in
-                    guard let self = self else { return }
-                    
-                    Task { @MainActor in
-                        if let fileList = response["fileList"] as? [[String: Any]] {
-                            print("[WatchSync] Received file list: \(fileList.count) files")
-                            self.processFileList(fileList)
-                        } else if let error = response["error"] as? String {
-                            print("[WatchSync] Watch returned error: \(error)")
-                            self.isSyncing = false
-                            self.syncError = error
-                        }
-                    }
-                },
-                errorHandler: { [weak self] error in
-                    print("[WatchSync] Failed to request file list: \(error)")
-                    Task { @MainActor in
-                        self?.isSyncing = false
-                        self?.syncError = "Failed to communicate with Watch"
-                    }
-                }
-            )
-        } else {
-            // Watch app may be open (e.g., recording) but not responding to messages
-            // Use transferUserInfo which will be delivered when Watch can process it
-            print("[WatchSync] Watch not directly reachable, using transferUserInfo...")
-            print("[WatchSync] Note: Watch may be in recording mode. File sync will happen when Watch responds.")
-            
-            // Don't show error - just inform user that sync is queued
-            self.syncError = "Syncing... Watch will respond when ready"
-            
-            // Send via transferUserInfo - guaranteed delivery when Watch processes it
-            session.transferUserInfo(["action": "wakeUp", "requestFileList": true])
-            
-            // Also check if Watch can receive complication updates (indicates app is installed and functioning)
-            // If Watch responds via high-speed push mode, we'll receive files directly
-            print("[WatchSync] Waiting for Watch to respond or push files directly...")
-            
-            // Clear sync error after a delay if Watch becomes reachable or responds
-            DispatchQueue.main.asyncAfter(deadline: .now() + 10.0) { [weak self] in
-                guard let self = self else { return }
-                // Only show "open app" message if still not syncing and no files received
-                if !session.isReachable && self.syncError == "Syncing... Watch will respond when ready" {
-                    self.syncError = "Sync request sent. If no files appear, try opening Watch app."
-                }
+            session.sendMessage(message, replyHandler: nil) { error in
+                print("[WatchSync] Failed to send ACK via message: \(error)")
+                // Fallback to transferUserInfo
+                session.transferUserInfo(message)
             }
+            print("[WatchSync] Sent ACK (message): \(recordingID), success: \(success)")
+        } else {
+            session.transferUserInfo(message)
+            print("[WatchSync] Sent ACK (userInfo): \(recordingID), success: \(success)")
+        }
+    }
+    
+    private func sendLegacyAck(fileName: String, success: Bool) {
+        guard let session = session else { return }
+        
+        let message: [String: Any] = [
+            "action": "syncComplete",
+            "fileName": fileName,
+            "success": success
+        ]
+        
+        if session.isReachable {
+            session.sendMessage(message, replyHandler: nil, errorHandler: nil)
+        } else {
+            session.transferUserInfo(message)
         }
     }
     
@@ -619,164 +535,93 @@ class WatchConnectivityService: NSObject, ObservableObject {
         backgroundTaskId = UIApplication.shared.beginBackgroundTask(withName: "WatchFileSync") { [weak self] in
             self?.endBackgroundTask()
         }
-        print("[WatchSync] Started background task: \(backgroundTaskId)")
     }
     
     private func endBackgroundTask() {
         guard backgroundTaskId != .invalid else { return }
         UIApplication.shared.endBackgroundTask(backgroundTaskId)
-        print("[WatchSync] Ended background task: \(backgroundTaskId)")
         backgroundTaskId = .invalid
     }
     
-    // MARK: - File Request (called by TaskQueue - Legacy Pull Mode)
-    // Note: With High-Speed Mode enabled on Watch, files are pushed automatically
-    // This method is kept for backward compatibility and manual sync requests
+    // MARK: - Public API
     
-    func requestFileFromWatch(fileName: String) {
-        guard let session = session else {
-            print("[WatchSync] WCSession not available")
-            self.syncError = "Watch session not available"
+    func requestFileListFromWatch() {
+        guard let session = session, session.activationState == .activated else {
+            syncError = "Watch session not activated"
             return
         }
         
-        // HIGH-SPEED MODE: Don't block on isReachable
-        // If Watch is not reachable, we use transferUserInfo which will be delivered when Watch becomes active
+        guard session.isPaired && session.isWatchAppInstalled else {
+            syncError = session.isPaired ? "Watch app not installed" : "Watch not paired"
+            return
+        }
+        
+        syncError = nil
+        
         if session.isReachable {
-            print("[WatchSync] Requesting file from Watch (direct): \(fileName)")
-            
             session.sendMessage(
-                ["action": "requestFile", "fileName": fileName],
-                replyHandler: { response in
-                    if let status = response["status"] as? String {
-                        print("[WatchSync] Watch response: \(status)")
-                    } else if let error = response["error"] as? String {
-                        print("[WatchSync] Watch returned error: \(error)")
+                ["action": "requestFileList"],
+                replyHandler: { [weak self] response in
+                    Task { @MainActor in
+                        if let fileList = response["fileList"] as? [[String: Any]] {
+                            print("[WatchSync] Received file list: \(fileList.count) files")
+                            // Process file list if needed
+                        }
                     }
                 },
-                errorHandler: { error in
-                    print("[WatchSync] Failed to request file: \(error)")
+                errorHandler: { [weak self] error in
+                    Task { @MainActor in
+                        self?.syncError = "Failed to communicate with Watch"
+                    }
                 }
             )
         } else {
-            print("[WatchSync] Watch not reachable, queuing request via transferUserInfo: \(fileName)")
-            // Use transferUserInfo - will be delivered when Watch app opens
-            session.transferUserInfo(["action": "requestFile", "fileName": fileName])
+            session.transferUserInfo(["action": "wakeUp", "requestFileList": true])
+            syncError = "Sync request sent. Watch will respond when ready."
         }
     }
     
-    private func onFileReceived(fileName: String) {
-        // Update merged files list
-        self.updateMergedFiles()
-        
-        // Refresh local files
-        self.loadReceivedFiles()
-        
-        print("[WatchSync] File received and saved: \(fileName)")
-    }
-    
-    // MARK: - Receive from Watch (High-Speed Mode Support)
-    
-    func handleReceivedFile(_ file: WCSessionFile) async {
-        let fileName = file.metadata?["fileName"] as? String ?? file.fileURL.lastPathComponent
-        let fileSize = file.metadata?["fileSize"] as? Int64 ?? 0
-        let isHighSpeedMode = file.metadata?["highSpeedMode"] as? Bool ?? false
-        
-        print("[WatchSync] ========== Receiving File ==========")
-        print("[WatchSync] File name: \(fileName)")
-        print("[WatchSync] Metadata file size: \(fileSize) bytes")
-        print("[WatchSync] High-Speed Mode: \(isHighSpeedMode)")
-        print("[WatchSync] Source URL: \(file.fileURL.path)")
-        
-        let targetURL = iWatchDirectory.appendingPathComponent(fileName)
-        print("[WatchSync] Target URL: \(targetURL.path)")
-        
-        do {
-            let fileManager = FileManager.default
-            
-            // Check if source file exists
-            if !fileManager.fileExists(atPath: file.fileURL.path) {
-                print("[WatchSync] ❌ Source file does not exist!")
-                sendSyncConfirmation(fileName: fileName, success: false)
-                onFileReceived(fileName: fileName)
-                return
-            }
-            
-            // Get actual source file size
-            if let sourceAttrs = try? fileManager.attributesOfItem(atPath: file.fileURL.path),
-               let sourceSize = sourceAttrs[.size] as? Int64 {
-                print("[WatchSync] Source file size on disk: \(sourceSize) bytes")
-            }
-            
-            if fileManager.fileExists(atPath: targetURL.path) {
-                try fileManager.removeItem(at: targetURL)
-                print("[WatchSync] Replacing existing file: \(fileName)")
-            }
-            
-            try fileManager.moveItem(at: file.fileURL, to: targetURL)
-            
-            let actualSize: Int64
-            if let attrs = try? fileManager.attributesOfItem(atPath: targetURL.path),
-               let size = attrs[.size] as? Int64 {
-                actualSize = size
-            } else {
-                actualSize = fileSize
-            }
-            
-            print("[WatchSync] ✅ File saved successfully!")
-            print("[WatchSync] Final file size: \(actualSize) bytes")
-            print("[WatchSync] ============================================")
-            
-            let receivedFile = WatchReceivedFile(
-                fileName: fileName,
-                fileSize: actualSize,
-                receivedAt: Date(),
-                fileURL: targetURL
-            )
-            
-            self.receivedFiles.removeAll { $0.fileName == fileName }
-            self.receivedFiles.insert(receivedFile, at: 0)
-            
-            sendSyncConfirmation(fileName: fileName, success: true)
-            
-            NotificationCenter.default.post(
-                name: .watchFileReceived,
-                object: nil,
-                userInfo: ["fileName": fileName, "fileURL": targetURL]
-            )
-            
-            onFileReceived(fileName: fileName)
-            
-        } catch {
-            print("[WatchSync] ❌ Failed to save file: \(error)")
-            print("[WatchSync] ============================================")
-            sendSyncConfirmation(fileName: fileName, success: false)
-            onFileReceived(fileName: fileName)
+    func deleteRecording(_ recording: WatchRecording) {
+        if let url = recording.localURL {
+            try? FileManager.default.removeItem(at: url)
         }
+        
+        receivedRecordings.removeAll { $0.id == recording.id }
+        saveRecordingsIndex()
     }
     
-    private func sendSyncConfirmation(fileName: String, success: Bool) {
-        guard let session = session else {
-            print("[WatchSync] No session for sync confirmation")
+    func getRecordingURL(_ recording: WatchRecording) -> URL? {
+        return recording.localURL ?? iWatchDirectory.appendingPathComponent(recording.fileName)
+    }
+    
+    func refreshReceivedFiles() {
+        loadRecordingsIndex()
+    }
+    
+    func deleteReceivedFile(fileName: String) {
+        let fileURL = iWatchDirectory.appendingPathComponent(fileName)
+        try? FileManager.default.removeItem(at: fileURL)
+        
+        receivedRecordings.removeAll { $0.fileName == fileName }
+        watchFiles.removeAll { $0.fileName == fileName }
+        saveRecordingsIndex()
+    }
+    
+    func requestFileFromWatch(fileName: String) {
+        guard let session = session, session.isReachable else {
+            syncError = "Watch not reachable"
             return
         }
         
-        let message: [String: Any] = ["action": "syncComplete", "fileName": fileName, "success": success]
+        let message: [String: Any] = [
+            "action": "requestFile",
+            "fileName": fileName
+        ]
         
-        if session.isReachable {
-            // Watch is reachable, send direct message
-            session.sendMessage(
-                message,
-                replyHandler: nil,
-                errorHandler: { error in
-                    print("[WatchSync] Failed to send sync confirmation: \(error)")
-                }
-            )
-            print("[WatchSync] Sent sync confirmation (direct): \(fileName), success: \(success)")
-        } else {
-            // Watch not reachable, use transferUserInfo (will be delivered when Watch app opens)
-            session.transferUserInfo(message)
-            print("[WatchSync] Sent sync confirmation (userInfo): \(fileName), success: \(success)")
+        session.sendMessage(message, replyHandler: nil) { [weak self] error in
+            Task { @MainActor in
+                self?.syncError = "Failed to request file: \(error.localizedDescription)"
+            }
         }
     }
 }
@@ -784,25 +629,19 @@ class WatchConnectivityService: NSObject, ObservableObject {
 // MARK: - WCSessionDelegate
 
 extension WatchConnectivityService: WCSessionDelegate {
+    
     nonisolated func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {
         Task { @MainActor in
             if let error = error {
                 logger.error("Activation failed: \(error.localizedDescription)")
-                print("[WatchSync] ❌ Activation failed: \(error.localizedDescription)")
                 return
             }
-            
-            print("[WatchSync] ========== Session Activated ==========")
-            print("[WatchSync] activationState: \(activationState.rawValue)")
-            print("[WatchSync] isPaired: \(session.isPaired)")
-            print("[WatchSync] isWatchAppInstalled: \(session.isWatchAppInstalled)")
-            print("[WatchSync] isReachable: \(session.isReachable)")
-            print("[WatchSync] ============================================")
             
             isPaired = session.isPaired
             isWatchAppInstalled = session.isWatchAppInstalled
             isReachable = session.isReachable
-            logger.info("WCSession activated: paired=\(session.isPaired), installed=\(session.isWatchAppInstalled)")
+            
+            print("[WatchSync] Session activated: paired=\(session.isPaired), installed=\(session.isWatchAppInstalled)")
         }
     }
     
@@ -821,30 +660,24 @@ extension WatchConnectivityService: WCSessionDelegate {
     
     nonisolated func sessionReachabilityDidChange(_ session: WCSession) {
         Task { @MainActor in
-            print("[WatchSync] ========== Reachability Changed ==========")
-            print("[WatchSync] isReachable: \(session.isReachable)")
-            print("[WatchSync] isPaired: \(session.isPaired)")
-            print("[WatchSync] isWatchAppInstalled: \(session.isWatchAppInstalled)")
-            print("[WatchSync] ============================================")
-            
             isReachable = session.isReachable
             isPaired = session.isPaired
             isWatchAppInstalled = session.isWatchAppInstalled
-            logger.info("Reachability changed: \(session.isReachable)")
         }
     }
     
     nonisolated func sessionWatchStateDidChange(_ session: WCSession) {
         Task { @MainActor in
-            print("[WatchSync] ========== Watch State Changed ==========")
-            print("[WatchSync] isPaired: \(session.isPaired)")
-            print("[WatchSync] isWatchAppInstalled: \(session.isWatchAppInstalled)")
-            print("[WatchSync] isReachable: \(session.isReachable)")
-            print("[WatchSync] ============================================")
-            
             isPaired = session.isPaired
             isWatchAppInstalled = session.isWatchAppInstalled
             isReachable = session.isReachable
+        }
+    }
+    
+    nonisolated func session(_ session: WCSession, didReceive file: WCSessionFile) {
+        print("[WatchSync] Received file from Watch")
+        Task { @MainActor in
+            await handleReceivedFile(file)
         }
     }
     
@@ -854,36 +687,12 @@ extension WatchConnectivityService: WCSessionDelegate {
         }
     }
     
-    nonisolated func session(_ session: WCSession, didReceiveMessage message: [String: Any], 
-                             replyHandler: @escaping ([String: Any]) -> Void) {
+    nonisolated func session(_ session: WCSession, didReceiveMessage message: [String: Any], replyHandler: @escaping ([String: Any]) -> Void) {
         Task { @MainActor in
             let reply = handleMessage(message)
             replyHandler(reply)
         }
     }
-    
-    nonisolated func session(_ session: WCSession, didReceive file: WCSessionFile) {
-        print("[WatchSync] ========== didReceive file callback ==========")
-        print("[WatchSync] Received file from Watch!")
-        print("[WatchSync] File URL: \(file.fileURL)")
-        print("[WatchSync] Metadata: \(String(describing: file.metadata))")
-        Task { @MainActor in
-            await handleReceivedFile(file)
-        }
-    }
-    
-    nonisolated func session(_ session: WCSession, didFinish fileTransfer: WCSessionFileTransfer, error: Error?) {
-        Task { @MainActor in
-            pendingTransfers.removeAll { $0 == fileTransfer }
-            if let error = error {
-                logger.error("File transfer failed: \(error.localizedDescription)")
-            } else {
-                logger.info("File transfer completed")
-            }
-        }
-    }
-    
-    // MARK: - Message Handling
     
     @MainActor
     @discardableResult
@@ -893,10 +702,6 @@ extension WatchConnectivityService: WCSessionDelegate {
         }
         
         switch action {
-        case "requestConversations":
-            // Watch 请求会话列表
-            return ["status": "ok"]
-            
         case "recordingStarted":
             logger.info("Watch started recording")
             NotificationCenter.default.post(name: .watchRecordingStarted, object: nil)
@@ -908,25 +713,15 @@ extension WatchConnectivityService: WCSessionDelegate {
             return ["status": "ok"]
             
         default:
-            return ["error": "Unknown action"]
+            return ["status": "unknown action"]
         }
     }
-}
-
-// MARK: - Models
-
-struct ConversationSummary {
-    let id: String
-    let title: String
-    let date: Date
-    let duration: Int
 }
 
 // MARK: - Notifications
 
 extension Notification.Name {
-    static let watchRecordingReceived = Notification.Name("watchRecordingReceived")
+    static let watchFileReceived = Notification.Name("watchFileReceived")
     static let watchRecordingStarted = Notification.Name("watchRecordingStarted")
     static let watchRecordingStopped = Notification.Name("watchRecordingStopped")
-    static let watchFileReceived = Notification.Name("watchFileReceived")
 }

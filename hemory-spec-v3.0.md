@@ -26,6 +26,11 @@ conv.srt  ←  主数据文件（人类可读）
 - `conv.srt` ≈ `index.html`（主文档）
 - `conv.srt#42` ≈ `index.html#section-42`（锚点引用）
 
+描述srt的meta信息，
+类似md前面 yml 的信息部分。
+
+
+
 ### 1.2 设计原则
 
 | 原则 | 说明 |
@@ -85,6 +90,10 @@ conv.srt  ←  主数据文件（人类可读）
 - **speaker_name**: `张三`（从 `speakers.json` 映射）
 - **text**: `这个方案我觉得可行。`
 
+建议： 重新生成srt，或合并、拆分会话时候，序号会发生变化。导致后续引用数据都失效。
+重新生成srt后，后续一串全部失效。
+
+
 ### 2.3 URI 定位方案
 
 **格式**: `conv_YYYYMMDD_HHmmss[_NN]#序号`
@@ -140,11 +149,11 @@ let uri = UtteranceURI.parse("conv_20251203_140000#12")!
 
 **扩展语法**:
 
+大模型处理时，引用位置时使用。
+
 | 语法 | 含义 |
 |------|------|
 | `conv_xxx#12` | 第12条 Utterance |
-| `conv_xxx#12-20` | 第12到20条（范围） |
-| `conv_xxx#张三` | 所有「张三」的发言（需索引） |
 | `conv_xxx` | 整个会话（不带锚点） |
 
 ---
@@ -161,9 +170,9 @@ let uri = UtteranceURI.parse("conv_20251203_140000#12")!
     └── 202512/                           # 按月份分目录 (YYYYMM)
         ├── conv_20251203_140000/         # 会话ID = 目录名
         │   ├── meta.json
-        │   ├── audio.m4a
-        │   ├── conv.srt
-        │   ├── speakers.json
+        │   ├── audio.m4a  #可能是多个子音频。不应该复制多份。应该指向唯一的原始文件。raw不变。
+        │   ├── conv.srt  #55分钟一个srt，多段srt的识别，有可能spk_01 对应不同的。  conv.srt里有指向原始音频等的信息。
+        │   ├── speakers.json #要考虑多段srt合并后的问题。    提供speaker-srt_spk_n 的er图。  重新确认存什么
         │   ├── hemory.md                 # 会话级上下文
         │   ├── summary.md
         │   │
@@ -623,3 +632,9 @@ let pattern = #"^\[([^\]]+)\]\s*(.*)$"#
 **文档版本**: v3.0
 **最后更新**: 2026-01-13
 **状态**: 设计草案
+
+
+
+总反馈：
+- 缺原始数据的描述
+缺实体关系 ER

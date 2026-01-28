@@ -1,5 +1,5 @@
 //
-//  StorageManagerV2.swift
+//  StorageManager.swift
 //  Hemory Watch App
 //
 //  存储管理器 - 管理录音文件和队列的存储
@@ -10,8 +10,8 @@
 
 import Foundation
 
-class StorageManagerV2 {
-    static let shared = StorageManagerV2()
+class StorageManager {
+    static let shared = StorageManager()
     
     // MARK: - 配置
     
@@ -32,6 +32,11 @@ class StorageManagerV2 {
     /// 录音文件目录
     var recordingsDirectory: URL {
         appSupportDirectory.appendingPathComponent("recordings", isDirectory: true)
+    }
+    
+    /// 临时文件目录（与录音目录相同，临时文件以 _ 开头）
+    var tempDirectory: URL {
+        recordingsDirectory
     }
     
     /// 录音列表文件
@@ -88,20 +93,20 @@ class StorageManagerV2 {
     
     // MARK: - 文件操作
     
-    /// 获取录音文件的完整路径
-    func recordingURL(for recordingID: UUID) -> URL {
-        recordingsDirectory.appendingPathComponent("\(recordingID.uuidString).m4a")
+    /// 获取录音文件的完整路径（基于文件名）
+    func recordingURL(for fileName: String) -> URL {
+        recordingsDirectory.appendingPathComponent(fileName)
     }
     
-    /// 获取临时录音文件路径（录音中使用）
-    func tempRecordingURL(for recordingID: UUID) -> URL {
-        recordingsDirectory.appendingPathComponent("_\(recordingID.uuidString).m4a")
+    /// 获取临时录音文件路径（录音中使用，以 _ 开头）
+    func tempRecordingURL(for fileName: String) -> URL {
+        recordingsDirectory.appendingPathComponent("_\(fileName)")
     }
     
     /// 将临时文件重命名为正式文件
-    func finalizeRecording(recordingID: UUID) throws {
-        let tempURL = tempRecordingURL(for: recordingID)
-        let finalURL = recordingURL(for: recordingID)
+    func finalizeRecording(fileName: String) throws {
+        let tempURL = tempRecordingURL(for: fileName)
+        let finalURL = recordingURL(for: fileName)
         
         let fm = FileManager.default
         
@@ -112,28 +117,28 @@ class StorageManagerV2 {
         try fm.moveItem(at: tempURL, to: finalURL)
         try excludeFromBackup(url: finalURL)
         
-        print("✅ [Storage] Finalized recording: \(recordingID)")
+        print("✅ [Storage] Finalized recording: \(fileName)")
     }
     
-    /// 删除录音文件
-    func deleteRecording(recordingID: UUID) throws {
-        let url = recordingURL(for: recordingID)
+    /// 删除录音文件（基于文件名）
+    func deleteRecording(fileName: String) throws {
+        let url = recordingURL(for: fileName)
         let fm = FileManager.default
         
         if fm.fileExists(atPath: url.path) {
             try fm.removeItem(at: url)
-            print("🗑️ [Storage] Deleted recording: \(recordingID)")
+            print("🗑️ [Storage] Deleted recording: \(fileName)")
         }
     }
     
     /// 检查录音文件是否存在
-    func recordingExists(recordingID: UUID) -> Bool {
-        FileManager.default.fileExists(atPath: recordingURL(for: recordingID).path)
+    func recordingExists(fileName: String) -> Bool {
+        FileManager.default.fileExists(atPath: recordingURL(for: fileName).path)
     }
     
-    /// 获取文件大小
-    func fileSize(for recordingID: UUID) -> Int64? {
-        let url = recordingURL(for: recordingID)
+    /// 获取文件大小（基于文件名）
+    func fileSize(for fileName: String) -> Int64? {
+        let url = recordingURL(for: fileName)
         guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
               let size = attrs[.size] as? Int64 else {
             return nil
@@ -142,8 +147,8 @@ class StorageManagerV2 {
     }
     
     /// 检查是否为大文件
-    func isLargeFile(recordingID: UUID) -> Bool {
-        guard let size = fileSize(for: recordingID) else { return false }
+    func isLargeFile(fileName: String) -> Bool {
+        guard let size = fileSize(for: fileName) else { return false }
         return size > largeFileThresholdBytes
     }
     
@@ -165,7 +170,8 @@ class StorageManagerV2 {
                     totalSize += Int64(size)
                 }
             }
-        } catch {     print("❌ [Storage] Failed to calculate used storage: \(error)")
+        } catch {
+            print("❌ [Storage] Failed to calculate used storage: \(error)")
         }
         
         return Double(totalSize) / (1024 * 1024)
@@ -186,7 +192,7 @@ class StorageManagerV2 {
     /// - Returns: 是否有足够空间
     func hasSpaceForRecording(durationMinutes: Int) -> Bool {
         // 48kbps AAC 约 360KB/分钟
-        let estimatedSizeMB(durationMinutes) * 0.36
+        let estimatedSizeMB = Double(durationMinutes) * 0.36
         return availableQuotaMB() >= estimatedSizeMB
     }
     

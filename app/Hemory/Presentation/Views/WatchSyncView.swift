@@ -388,6 +388,8 @@ struct WatchFileRowView: View {
         case .onWatchOnly: return "applewatch"
         case .onPhoneOnly: return "iphone"
         case .pending: return "clock.arrow.circlepath"
+        case .syncing: return "arrow.triangle.2.circlepath"
+        case .error: return "exclamationmark.triangle.fill"
         }
     }
     
@@ -397,6 +399,8 @@ struct WatchFileRowView: View {
         case .onWatchOnly: return .hemoryYellow
         case .onPhoneOnly: return .hemoryGray400
         case .pending: return .hemoryBlue
+        case .syncing: return .hemoryBlue
+        case .error: return .hemoryRed
         }
     }
     
@@ -406,6 +410,8 @@ struct WatchFileRowView: View {
         case .onWatchOnly: return Color.hemoryYellow.opacity(0.15)
         case .onPhoneOnly: return Color.hemoryGray600.opacity(0.2)
         case .pending: return Color.hemoryBlue.opacity(0.15)
+        case .syncing: return Color.hemoryBlue.opacity(0.15)
+        case .error: return Color.hemoryRed.opacity(0.15)
         }
     }
     
@@ -443,6 +449,22 @@ struct WatchFileRowView: View {
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
                 .background(Color.hemoryBlue.opacity(0.15))
+                .clipShape(Capsule())
+        case .syncing:
+            Text("同步中")
+                .font(HemoryFont.small())
+                .foregroundColor(.hemoryBlue)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(Color.hemoryBlue.opacity(0.15))
+                .clipShape(Capsule())
+        case .error:
+            Text("同步失败")
+                .font(HemoryFont.small())
+                .foregroundColor(.hemoryRed)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(Color.hemoryRed.opacity(0.15))
                 .clipShape(Capsule())
         }
     }

@@ -720,7 +720,7 @@ struct WatchFileSyncTask: QueueableTask {
                 let service = WatchConnectivityService.shared
                 
                 // Check if file already exists locally
-                let localFiles = service.receivedFiles
+                let localFiles = service.receivedRecordings
                 if localFiles.contains(where: { $0.fileName == name }) {
                     print("[WatchSyncTask] File already synced: \(name)")
                     onProgress(1.0)

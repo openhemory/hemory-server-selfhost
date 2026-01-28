@@ -8,11 +8,6 @@
 
 import AppIntents
 
-/// Notification name for triggering recording from Intent
-extension Notification.Name {
-    static let startRecordingFromIntent = Notification.Name("startRecordingFromIntent")
-}
-
 /// App Intent that starts recording when triggered from Shortcuts or Action Button
 @available(watchOS 10.0, *)
 struct StartRecordingIntent: AppIntent {

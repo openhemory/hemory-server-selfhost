@@ -17,7 +17,7 @@
 | 4 | 录制方式 | Watch 端边录边编码 AAC，不走 WAV→转码 |
 | 5 | 文件命名 | 以 recordingID(UUID) 命名：`<id>.m4a` |
 | 6 | 元数据字段 | recordingID, fileSize, crc32, createdAt, duration, sampleRate, bitRate, codec, schemaVersion |
-| 7 | 校验与 ACK | Watch 发送 fileSize+CRC32，iPhone 计算 SHA-256 回 ACK |
+| 7 | 校验与 ACK | Watch 发送 fileSize+CRC32，iPhone 计算 SHA-256 回 ACK |   # 可能有文件传输不完整。做一下简要的校验，无需太复杂
 | 8 | 幂等主键 | recordingID 为唯一主键 |
 | 9 | 并发与触发 | 单并发(=1)，事件驱动，基于 WCSession 状态与回调 |
 | 10 | 重试与退避 | 指数退避 1m→2m→4m→8m→15m，最多 5 次 |
@@ -611,3 +611,12 @@ struct SyncLogEntry: Codable {
 ### 12.4 兼容性测试
 - [ ] 旧格式文件迁移
 - [ ] 混合格式同步
+
+
+
+
+#问题
+可能有坑
+
+要求，先写出哪些是苹果协议里要求的，做这个设计的依据。
+区分清楚 iwatch 约束的边界。
