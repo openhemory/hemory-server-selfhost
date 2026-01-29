@@ -92,28 +92,42 @@ class M4ARepairService {
         
         print("🔧 [M4ARepair] Found \(frameSizes.count) AAC frames")
         
-        // 3. 构建 moov atom
+        // 3. 准备写入数据
+        // 获取 ftyp 数据
+        let ftypData = data.subdata(in: Int(ftypAtom.offset)..<Int(ftypAtom.offset + ftypAtom.size))
+        
+        // 重建 mdat：需要修复 size 字段（原始可能是 0）
+        // mdat header: size(4) + type(4) + data
+        // 使用已计算的 mdatDataOffset 和 mdatDataSize
+        let mdatPayload = data.subdata(in: Int(mdatDataOffset)..<Int(mdatDataOffset + mdatDataSize))
+        
+        var mdatFullData = Data()
+        let correctMdatSize = UInt32(8 + mdatPayload.count)
+        mdatFullData.append(correctMdatSize.bigEndianData)
+        mdatFullData.append("mdat".data(using: .ascii)!)
+        mdatFullData.append(mdatPayload)
+        
+        // 计算新文件中 mdat 数据的偏移量
+        // 新布局：ftyp + mdat + moov
+        // mdat 数据偏移 = ftyp.size + 8 (mdat header)
+        let newMdatDataOffset = UInt32(ftypData.count + 8)
+        
+        // 4. 构建 moov atom（使用新的 mdat 偏移）
         let moovData = buildMoovAtom(
             frameSizes: frameSizes,
-            mdatOffset: UInt32(mdatAtom.offset + 8)
+            mdatOffset: newMdatDataOffset
         )
         
-        // 4. 写入修复后的文件
+        // 5. 写入修复后的文件
         let repairedURL = url.deletingLastPathComponent()
             .appendingPathComponent("repaired_\(url.lastPathComponent)")
         
         var repairedData = Data()
-        
-        // 复制 ftyp
-        let ftypData = data.subdata(in: Int(ftypAtom.offset)..<Int(ftypAtom.offset + ftypAtom.size))
         repairedData.append(ftypData)
-        
-        // 复制 mdat
-        let mdatFullData = data.subdata(in: Int(mdatAtom.offset)..<Int(mdatAtom.offset + mdatAtom.size))
         repairedData.append(mdatFullData)
-        
-        // 追加 moov
         repairedData.append(moovData)
+        
+        print("🔧 [M4ARepair] New file layout: ftyp=\(ftypData.count), mdat=\(mdatFullData.count), moov=\(moovData.count)")
         
         do {
             try repairedData.write(to: repairedURL)
@@ -160,14 +174,35 @@ class M4ARepairService {
             let sizeBytes = data.subdata(in: Int(offset)..<Int(offset + 4))
             let typeBytes = data.subdata(in: Int(offset + 4)..<Int(offset + 8))
             
-            let size = UInt64(sizeBytes.withUnsafeBytes { $0.load(as: UInt32.self).bigEndian })
+            var size = UInt64(sizeBytes.withUnsafeBytes { $0.load(as: UInt32.self).bigEndian })
             let type = String(data: typeBytes, encoding: .ascii) ?? "????"
             
+            // size=0 在 M4A 规范中表示该 atom 延伸到文件末尾
+            // 这在 AVAudioRecorder 被强制中断时很常见（mdat 头的 size 未被更新）
             if size == 0 {
+                size = UInt64(data.count) - offset
+                print("🔧 [M4ARepair] Atom '\(type)' has size=0, extending to EOF: \(size) bytes")
+            }
+            
+            // size=1 表示使用 64-bit extended size（跳过这种情况）
+            if size == 1 {
+                print("⚠️ [M4ARepair] Atom '\(type)' uses 64-bit extended size, skipping")
+                break
+            }
+            
+            // 最小有效 atom 大小是 8 (size + type)
+            if size < 8 {
+                print("⚠️ [M4ARepair] Invalid atom size \(size) at offset \(offset)")
                 break
             }
             
             atoms.append(Atom(type: type, offset: offset, size: size))
+            
+            // 如果这个 atom 延伸到文件末尾，停止解析
+            if offset + size >= data.count {
+                break
+            }
+            
             offset += size
         }
         
