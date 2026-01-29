@@ -672,58 +672,87 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
                 
                 for tempURL in orphanedFiles {
                     let tempFileName = tempURL.lastPathComponent
-                    
-                    // 移除开头的 _ 得到正式文件名
                     let fileName = String(tempFileName.dropFirst())
                     
                     print("🔧 [RecordingVM] Found orphaned recording: \(tempFileName)")
                     
-                    do {
-                        try self.storage.finalizeRecording(fileName: fileName)
-                        
-                        let finalURL = self.storage.recordingURL(for: fileName)
-                        guard let fileSize = self.storage.fileSize(for: fileName) else {
-                            print("⚠️ [RecordingVM] Cannot get file size for orphaned: \(fileName)")
-                            continue
+                    // 先检查文件是否可播放
+                    if M4ARepairService.isPlayable(tempURL) {
+                        // 文件完好，直接移动
+                        self.finalizeOrphanedFile(tempURL: tempURL, fileName: fileName)
+                    } else if M4ARepairService.needsRepair(tempURL) {
+                        // 文件损坏但可修复，尝试修复
+                        print("🔧 [RecordingVM] Attempting to repair: \(tempFileName)")
+                        if let repairedURL = M4ARepairService.repair(tempURL) {
+                            print("✅ [RecordingVM] Repair successful: \(tempFileName)")
+                            // 修复成功，文件已替换原位置，现在移动到正式目录
+                            self.finalizeOrphanedFile(tempURL: repairedURL, fileName: fileName)
+                        } else {
+                            print("❌ [RecordingVM] Repair failed, removing: \(tempFileName)")
+                            try? fileManager.removeItem(at: tempURL)
                         }
-                        
-                        let crc32 = CRC32.calculate(at: finalURL) ?? 0
-                        
-                        let attrs = try fileManager.attributesOfItem(atPath: finalURL.path)
-                        let createdAt = attrs[.creationDate] as? Date ?? Date()
-                        
-                        let estimatedDuration = TimeInterval(fileSize) / TimeInterval(self.bitRate / 8)
-                        
-                        let recording = Recording(
-                            id: UUID(),
-                            fileName: fileName,
-                            createdAt: createdAt,
-                            duration: max(estimatedDuration, 1),
-                            sampleRate: Int(self.sampleRate),
-                            bitRate: self.bitRate,
-                            codec: "aac-lc",
-                            channels: self.channels,
-                            fileSize: fileSize,
-                            crc32: crc32
-                        )
-                        
-                        DispatchQueue.main.async {
-                            self.recordingManager.add(recording)
-                        }
-                        print("✅ [RecordingVM] Recovered orphaned recording: \(fileName)")
-                        
-                    } catch {
-                        print("❌ [RecordingVM] Failed to recover orphaned: \(error)")
+                    } else {
+                        // 无法修复，删除
+                        print("❌ [RecordingVM] Cannot repair, removing: \(tempFileName)")
+                        try? fileManager.removeItem(at: tempURL)
                     }
                 }
                 
                 if orphanedFiles.count > 0 {
-                    print("✅ [RecordingVM] Recovered \(orphanedFiles.count) orphaned recording(s)")
+                    print("✅ [RecordingVM] Processed \(orphanedFiles.count) orphaned recording(s)")
                 }
                 
             } catch {
                 print("❌ [RecordingVM] Failed to scan for orphaned recordings: \(error)")
             }
+        }
+    }
+    
+    private func finalizeOrphanedFile(tempURL: URL, fileName: String) {
+        let fileManager = FileManager.default
+        
+        do {
+            try self.storage.finalizeRecording(fileName: fileName)
+            
+            let finalURL = self.storage.recordingURL(for: fileName)
+            guard let fileSize = self.storage.fileSize(for: fileName) else {
+                print("⚠️ [RecordingVM] Cannot get file size for orphaned: \(fileName)")
+                return
+            }
+            
+            let crc32 = CRC32.calculate(at: finalURL) ?? 0
+            
+            let attrs = try fileManager.attributesOfItem(atPath: finalURL.path)
+            let createdAt = attrs[.creationDate] as? Date ?? Date()
+            
+            // 尝试获取实际时长
+            var duration: TimeInterval = 0
+            if let player = try? AVAudioPlayer(contentsOf: finalURL) {
+                duration = player.duration
+            } else {
+                duration = TimeInterval(fileSize) / TimeInterval(self.bitRate / 8)
+            }
+            
+            let recording = Recording(
+                id: UUID(),
+                fileName: fileName,
+                createdAt: createdAt,
+                duration: max(duration, 1),
+                sampleRate: Int(self.sampleRate),
+                bitRate: self.bitRate,
+                codec: "aac-lc",
+                channels: self.channels,
+                fileSize: fileSize,
+                crc32: crc32
+            )
+            
+            DispatchQueue.main.async {
+                self.recordingManager.add(recording)
+            }
+            print("✅ [RecordingVM] Recovered orphaned recording: \(fileName)")
+            
+        } catch {
+            print("❌ [RecordingVM] Failed to finalize orphaned: \(error)")
         }
     }
 }

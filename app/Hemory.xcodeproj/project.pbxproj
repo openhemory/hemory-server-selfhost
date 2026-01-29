@@ -90,6 +90,7 @@
 		STRG001001001001001001A1 /* StorageManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = STRG001001001001001001A2 /* StorageManager.swift */; };
 		AREC001001001001001001A1 /* AudioRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = AREC001001001001001001A2 /* AudioRecorder.swift */; };
 		SLOG001001001001001001A1 /* SyncLogger.swift in Sources */ = {isa = PBXBuildFile; fileRef = SLOG001001001001001001A2 /* SyncLogger.swift */; };
+		M4AR001001001001001001A1 /* M4ARepairService.swift in Sources */ = {isa = PBXBuildFile; fileRef = M4AR001001001001001001A2 /* M4ARepairService.swift */; };
 		CRC3001001001001001001A1 /* CRC32.swift in Sources */ = {isa = PBXBuildFile; fileRef = CRC3001001001001001001A2 /* CRC32.swift */; };
 		APLY001001001001001001A1 /* AuraAudioPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = APLY001001001001001001A2 /* AuraAudioPlayer.swift */; };
 		F4AAE65134F26DC4582B2EBE /* AddCalendarSourceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE63E7A5B2B40480D191768D /* AddCalendarSourceView.swift */; };
@@ -236,6 +237,7 @@
 		STRG001001001001001001A2 /* StorageManager.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = StorageManager.swift; path = Services/StorageManager.swift; sourceTree = "<group>"; };
 		AREC001001001001001001A2 /* AudioRecorder.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AudioRecorder.swift; path = Services/AudioRecorder.swift; sourceTree = "<group>"; };
 		SLOG001001001001001001A2 /* SyncLogger.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SyncLogger.swift; path = Services/SyncLogger.swift; sourceTree = "<group>"; };
+		M4AR001001001001001001A2 /* M4ARepairService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = M4ARepairService.swift; path = Services/M4ARepairService.swift; sourceTree = "<group>"; };
 		CRC3001001001001001001A2 /* CRC32.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CRC32.swift; path = "Hemory Watch App/Utils/CRC32.swift"; sourceTree = SOURCE_ROOT; };
 		APLY001001001001001001A2 /* AuraAudioPlayer.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AuraAudioPlayer.swift; path = Services/AuraAudioPlayer.swift; sourceTree = "<group>"; };
 		SHA2001001001001001001A2 /* SHA256.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SHA256.swift; sourceTree = "<group>"; };
@@ -590,6 +592,7 @@
 				AREC001001001001001001A2 /* AudioRecorder.swift */,
 				SLOG001001001001001001A2 /* SyncLogger.swift */,
 				APLY001001001001001001A2 /* AuraAudioPlayer.swift */,
+				M4AR001001001001001001A2 /* M4ARepairService.swift */,
 			);
 			name = Services;
 			sourceTree = "<group>";
@@ -832,6 +835,7 @@
 				SLOG001001001001001001A1 /* SyncLogger.swift in Sources */,
 				CRC3001001001001001001A1 /* CRC32.swift in Sources */,
 				APLY001001001001001001A1 /* AuraAudioPlayer.swift in Sources */,
+				M4AR001001001001001001A1 /* M4ARepairService.swift in Sources */,
 				9AF6C0022909D2A140179C7C /* RecordingViewModel.swift in Sources */,
 				082C7C37B0B69DCCFFE03755 /* BreathingAuraView.swift in Sources */,
 				F9A6E4EC2C0F14B2A85C5EA1 /* AuraPlaybackDetailView.swift in Sources */,
