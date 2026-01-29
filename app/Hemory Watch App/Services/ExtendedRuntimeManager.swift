@@ -2,14 +2,18 @@
 //  ExtendedRuntimeManager.swift
 //  Hemory Watch App
 //
-//  Manages WKExtendedRuntimeSession for background audio recording
-//  Apple Doc: https://developer.apple.com/documentation/watchkit/wkextendedruntimesession
+//  后台录音会话管理
+//  使用 Physical Therapy 类型，支持 1 小时后台执行
+//  Info.plist 配置: WKBackgroundModes = [physical-therapy, audio]
+//
+//  Apple Doc: https://developer.apple.com/documentation/watchkit/using-extended-runtime-sessions
 //
 
 import Foundation
 import WatchKit
 
-/// Manages extended runtime session for background recording on watchOS
+/// 管理 WKExtendedRuntimeSession 实现后台录音
+/// 会话类型由 Info.plist 中的 WKBackgroundModes 决定
 class ExtendedRuntimeManager: NSObject, ObservableObject {
     static let shared = ExtendedRuntimeManager()
     
@@ -18,10 +22,10 @@ class ExtendedRuntimeManager: NSObject, ObservableObject {
     
     private var session: WKExtendedRuntimeSession?
     
-    /// Callback when session is about to expire (gives ~30 seconds warning)
+    /// 会话即将过期回调（提前约 30 秒）
     var onSessionWillExpire: (() -> Void)?
     
-    /// Callback when session ends (interrupted or expired)
+    /// 会话结束回调（中断或过期）
     var onSessionDidEnd: ((Error?) -> Void)?
     
     private override init() {
@@ -31,31 +35,28 @@ class ExtendedRuntimeManager: NSObject, ObservableObject {
     
     // MARK: - Session Management
     
-    /// Start extended runtime session for background recording
-    /// Call this when recording starts
+    /// 启动后台会话
+    /// Physical Therapy 类型：后台运行，1 小时限制
     func startSession() {
-        // If session is running, don't start a new one
         if sessionState == .running {
             print("ℹ️ [EXT_SESSION] Session already running")
             return
         }
         
-        // Clean up any existing session
         if session != nil {
             session?.invalidate()
             session = nil
         }
         
-        // Create new session
+        // 会话类型由 Info.plist WKBackgroundModes 决定
         session = WKExtendedRuntimeSession()
         session?.delegate = self
         session?.start()
         
-        print("🚀 [EXT_SESSION] Starting extended runtime session for background recording")
+        print("🚀 [EXT_SESSION] Starting physical-therapy session (1hr background limit)")
     }
     
-    /// Stop extended runtime session
-    /// Call this when recording stops
+    /// 停止后台会话
     func stopSession() {
         guard let currentSession = session else {
             print("ℹ️ [EXT_SESSION] No session to stop")
@@ -64,13 +65,10 @@ class ExtendedRuntimeManager: NSObject, ObservableObject {
             return
         }
         
-        // Only invalidate if session is actually running
         let currentState = currentSession.state
         if currentState == .running || currentState == .scheduled {
             currentSession.invalidate()
-            print("🛑 [EXT_SESSION] Session invalidated (was \(currentState.rawValue))")
-        } else {
-            print("ℹ️ [EXT_SESSION] Session not running (state: \(currentState.rawValue)), skipping invalidate")
+            print("🛑 [EXT_SESSION] Session invalidated")
         }
         
         self.session = nil
@@ -78,7 +76,6 @@ class ExtendedRuntimeManager: NSObject, ObservableObject {
         sessionState = .notStarted
     }
     
-    /// Check if session is running
     var isRunning: Bool {
         return sessionState == .running
     }

@@ -65,11 +65,13 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
     private let lowBatteryThreshold: Float = 0.15
     private let criticalBatteryThreshold: Float = 0.05
     private let minimumRecordingDuration: Int = 10
-    private let maxRecordingDurationSeconds: Int = 55 * 60
+    private let maxRecordingDurationSeconds: Int = 55 * 60  // 55分钟自动切分
     
-    private var sessionBaseFileName: String?
-    private var sessionSegmentIndex: Int = 0
+    // 会话相关：基础文件名（不含扩展名），分段索引，累计时长
+    private var sessionBaseFileName: String?  // e.g., "20260129_143000"
+    private var sessionSegmentIndex: Int = 0  // 0=主文件, 1+=分段 _01, _02...
     private var previousSegmentsDuration: Int = 0
+    private var sessionStartTime: Date?  // 录音会话开始时间
     private var cancellables = Set<AnyCancellable>()
     
     var totalSessionElapsedSeconds: Int {
@@ -138,16 +140,18 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
     }
     
     private func setupExtendedRuntimeCallbacks() {
+        // Session 即将过期时自动切分录音
         extendedRuntimeManager.onSessionWillExpire = { [weak self] in
             guard let self = self, self.isRecording else { return }
+            print("⚠️ [RecordingVM] Extended runtime session expiring, auto-splitting...")
             self.autoSplitRecording()
         }
         
-        extendedRuntimeManager.onSessionDidEnd = { [weak self] _ in
+        // Session 意外结束时尝试重启
+        extendedRuntimeManager.onSessionDidEnd = { [weak self] error in
             guard let self = self, self.isRecording else { return }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                self.extendedRuntimeManager.startSession()
-            }
+            print("⚠️ [RecordingVM] Extended runtime session ended, restarting...")
+            self.extendedRuntimeManager.startSession()
         }
     }
     
@@ -173,24 +177,32 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         let startTime = Date()
         
         // 生成时间戳文件名
+        // 新会话：主文件不带后缀 (yyyyMMdd_HHmmss.m4a)
+        // 分段：后续文件加 _01, _02 后缀 (yyyyMMdd_HHmmss_01.m4a)
         let fileName: String
         if sessionBaseFileName == nil {
-            // 新录音会话
-            sessionBaseFileName = Recording.generateFileName(from: startTime, segmentIndex: 0)
-                .replacingOccurrences(of: ".m4a", with: "")
+            // 新录音会话 - 生成基础文件名（不含扩展名）
+            let formatter = DateFormatter()
+            formatter.dateFormat = "yyyyMMdd_HHmmss"
+            sessionBaseFileName = formatter.string(from: startTime)
             sessionSegmentIndex = 0
-            fileName = Recording.generateFileName(from: startTime, segmentIndex: 0)
+            sessionStartTime = startTime
+            previousSegmentsDuration = 0
+            // 主文件不带后缀
+            fileName = "\(sessionBaseFileName!).m4a"
         } else {
-            // 分段录音
+            // 分段录音 - 使用 _01, _02 后缀
+            sessionSegmentIndex += 1
             fileName = "\(sessionBaseFileName!)_\(String(format: "%02d", sessionSegmentIndex)).m4a"
         }
         
         pendingRecordingID = recordingID
         pendingFileName = fileName
         currentRecordingID = recordingID
+        currentSegmentIndex = sessionSegmentIndex
         
         let fileURL = storage.tempRecordingURL(for: fileName)
-        print("🎙️ [RecordingVM] Starting recording: \(fileName)")
+        print("🎙️ [RecordingVM] Starting recording: \(fileName) (segment \(sessionSegmentIndex))")
         print("🎙️ [RecordingVM] File URL: \(fileURL.path)")
         
         let settings: [String: Any] = [
@@ -226,6 +238,7 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
                 
                 startTimer()
                 startSafetyTimer()
+                // 启动 ExtendedRuntimeSession 保持后台运行
                 extendedRuntimeManager.startSession()
                 WKInterfaceDevice.current().play(.start)
                 print("✅ [RecordingVM] Recording started successfully")
@@ -266,8 +279,14 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         isPaused = false
         stopTimer()
         stopSafetyTimer()
+        // 停止 ExtendedRuntimeSession
         extendedRuntimeManager.stopSession()
         audioRecorder?.stop()
+        // 用户手动停止时重置会话
+        sessionBaseFileName = nil
+        sessionSegmentIndex = 0
+        sessionStartTime = nil
+        previousSegmentsDuration = 0
         WKInterfaceDevice.current().play(.stop)
     }
     
@@ -346,16 +365,34 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         pendingRecordingID = nil
         pendingFileName = nil
         currentRecordingID = nil
-        sessionBaseFileName = nil
+        // 不在这里重置 sessionBaseFileName - stopRecording() 负责处理用户停止
+        // autoSplitRecording() 会保留会话状态
         audioRecorder = nil
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
     
     private func autoSplitRecording() {
         guard isRecording else { return }
+        print("🔄 [RecordingVM] Auto-splitting at \(elapsedSeconds)s (segment \(sessionSegmentIndex))")
         previousSegmentsDuration += elapsedSeconds
-        sessionSegmentIndex += 1
-        stopRecording()
+        
+        // 保存当前会话状态（不重置 sessionBaseFileName）
+        let savedBase = sessionBaseFileName
+        let savedStartTime = sessionStartTime
+        
+        // 停止当前录音但不重置会话
+        isRecording = false
+        isPaused = false
+        stopTimer()
+        stopSafetyTimer()
+        audioRecorder?.stop()
+        // 不调用 stopRecording() 因为那会重置会话状态
+        
+        // 恢复会话状态
+        sessionBaseFileName = savedBase
+        sessionStartTime = savedStartTime
+        
+        // 延迟开始下一段
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
             self?.startRecording()
         }

@@ -19,7 +19,7 @@ struct HemoryWatchApp: App {
     init() {
         // Initialize WatchSessionManager early to establish connection with iPhone
         _ = WatchSessionManager.shared
-        // Initialize ExtendedRuntimeManager early
+        // Initialize ExtendedRuntimeManager early for background recording
         _ = ExtendedRuntimeManager.shared
     }
 

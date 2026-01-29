@@ -3,7 +3,9 @@
 //  Hemory Watch App
 //
 //  录音数据模型
-//  - 文件命名: rec_yyyyMMdd_HHmmss.m4a (分段: rec_yyyyMMdd_HHmmss_01.m4a)
+//  - 文件命名: yyyyMMDD_HHmmss.m4a (主文件，不带后缀)
+//  - 分段命名: yyyyMMDD_HHmmss_01.m4a, yyyyMMDD_HHmmss_02.m4a (后续分段)
+//  - 55分钟自动切分
 //  - 完整元数据支持
 //
 
@@ -164,10 +166,21 @@ struct Recording: Identifiable, Codable {
     // MARK: - 静态方法
     
     /// 生成时间戳文件名
+    /// segmentIndex = 0: 主文件，不带后缀 (yyyyMMdd_HHmmss.m4a)
+    /// segmentIndex > 0: 分段文件，带 _01, _02 后缀 (yyyyMMdd_HHmmss_01.m4a)
     static func generateFileName(from date: Date = Date(), segmentIndex: Int = 0) -> String {
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyyMMdd_HHmmss"
-        let baseName = "rec_\(formatter.string(from: date))"
+        let baseName = formatter.string(from: date)
+        if segmentIndex == 0 {
+            return "\(baseName).m4a"
+        } else {
+            return "\(baseName)_\(String(format: "%02d", segmentIndex)).m4a"
+        }
+    }
+    
+    /// 从基础文件名生成分段文件名
+    static func generateSegmentFileName(baseName: String, segmentIndex: Int) -> String {
         if segmentIndex == 0 {
             return "\(baseName).m4a"
         } else {
