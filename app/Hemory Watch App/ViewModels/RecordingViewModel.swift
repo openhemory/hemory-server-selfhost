@@ -703,26 +703,35 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
                     let tempFileName = tempURL.lastPathComponent
                     let fileName = String(tempFileName.dropFirst())
                     
+                    // 获取文件信息用于诊断
+                    let attrs = try? fileManager.attributesOfItem(atPath: tempURL.path)
+                    let fileSize = (attrs?[.size] as? Int64) ?? 0
+                    let createdAt = attrs?[.creationDate] as? Date
+                    let modifiedAt = attrs?[.modificationDate] as? Date
+                    
                     print("🔧 [RecordingVM] Found orphaned recording: \(tempFileName)")
+                    print("   📊 Size: \(fileSize) bytes, Created: \(createdAt?.description ?? "unknown"), Modified: \(modifiedAt?.description ?? "unknown")")
+                    print("   ⚠️ Possible cause: App was force-killed, system terminated, or device powered off during recording")
                     
                     // 先检查文件是否可播放
                     if M4ARepairService.isPlayable(tempURL) {
                         // 文件完好，直接移动
+                        print("   ✅ File is playable, finalizing...")
                         self.finalizeOrphanedFile(tempURL: tempURL, fileName: fileName)
                     } else if M4ARepairService.needsRepair(tempURL) {
                         // 文件损坏但可修复，尝试修复
-                        print("🔧 [RecordingVM] Attempting to repair: \(tempFileName)")
+                        print("   🔧 File needs repair (missing moov atom), attempting...")
                         if let repairedURL = M4ARepairService.repair(tempURL) {
-                            print("✅ [RecordingVM] Repair successful: \(tempFileName)")
+                            print("   ✅ Repair successful: \(tempFileName)")
                             // 修复成功，文件已替换原位置，现在移动到正式目录
                             self.finalizeOrphanedFile(tempURL: repairedURL, fileName: fileName)
                         } else {
-                            print("❌ [RecordingVM] Repair failed, removing: \(tempFileName)")
+                            print("   ❌ Repair failed, removing: \(tempFileName)")
                             try? fileManager.removeItem(at: tempURL)
                         }
                     } else {
                         // 无法修复，删除
-                        print("❌ [RecordingVM] Cannot repair, removing: \(tempFileName)")
+                        print("   ❌ Cannot repair (no valid mdat), removing: \(tempFileName)")
                         try? fileManager.removeItem(at: tempURL)
                     }
                 }
