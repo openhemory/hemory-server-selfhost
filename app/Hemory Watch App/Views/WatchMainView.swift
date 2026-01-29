@@ -88,6 +88,10 @@ struct WatchMainView: View {
 
     /// Handle auto-record request from Complication or App Intent
     private func handleAutoRecord() {
+        print("🎙️ [WatchMainView] handleAutoRecord called")
+        print("   viewModel.isRecording: \(viewModel.isRecording)")
+        print("   viewModel.pendingRecordingID: \(viewModel.currentRecordingID?.uuidString ?? "nil")")
+        
         // Reset flag
         shouldAutoRecord = false
 
@@ -102,8 +106,9 @@ struct WatchMainView: View {
         if !viewModel.isRecording {
             // Small delay to ensure UI is ready
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                viewModel.startRecording()
-                print("🎙️ Auto-started recording from Complication/Intent")
+                print("🎙️ [WatchMainView] Starting recording after delay...")
+                self.viewModel.startRecording()
+                print("🎙️ [WatchMainView] startRecording() called, isRecording: \(self.viewModel.isRecording)")
             }
         } else {
             print("ℹ️ Already recording, skipping auto-record")

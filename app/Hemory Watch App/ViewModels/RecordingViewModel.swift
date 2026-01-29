@@ -284,6 +284,10 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
     
     func stopRecording() {
         guard isRecording else { return }
+        print("🛑 [RecordingVM] stopRecording called")
+        print("   pendingRecordingID: \(pendingRecordingID?.uuidString ?? "nil")")
+        print("   pendingFileName: \(pendingFileName ?? "nil")")
+        print("   elapsedSeconds: \(elapsedSeconds)")
         isRecording = false
         isPaused = false
         stopTimer()
@@ -306,6 +310,7 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
     }
     
     func audioRecorderDidFinishRecording(_ recorder: AVAudioRecorder, successfully flag: Bool) {
+        print("🎙️ [RecordingVM] audioRecorderDidFinishRecording called, success: \(flag)")
         DispatchQueue.main.async { self.finalizeRecording(success: flag) }
     }
     
@@ -318,8 +323,14 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
     }
     
     private func finalizeRecording(success: Bool) {
+        print("🎙️ [RecordingVM] finalizeRecording called, success: \(success)")
+        print("   pendingRecordingID: \(pendingRecordingID?.uuidString ?? "nil")")
+        print("   pendingFileName: \(pendingFileName ?? "nil")")
+        print("   elapsedSeconds: \(elapsedSeconds)")
+        
         guard let recordingID = pendingRecordingID,
               let fileName = pendingFileName else {
+            print("❌ [RecordingVM] No pending recording to finalize")
             resetRecordingState()
             return
         }
@@ -552,7 +563,7 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         
         stopHoldTimer?.invalidate()
         let startTime = Date()
-        stopHoldTimer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] timer in
+        stopHoldTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] timer in
             guard let self = self, self.isPreparingToStop else {
                 timer.invalidate()
                 return

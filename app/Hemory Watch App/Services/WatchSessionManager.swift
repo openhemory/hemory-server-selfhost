@@ -37,7 +37,7 @@ class WatchSessionManager: NSObject, ObservableObject {
         super.init()
         setupSession()
         setupObservers()
-        scheduleRetryTimer()
+        // retryTimer 现在由 setupObservers 按需启动，而不是始终运行
     }
     
     private func setupSession() {
@@ -55,7 +55,14 @@ class WatchSessionManager: NSObject, ObservableObject {
         syncQueue.$items
             .receive(on: DispatchQueue.main)
             .sink { [weak self] items in
-                self?.pendingCount = items.filter { $0.status == .queued || $0.status == .failed }.count
+                let pending = items.filter { $0.status == .queued || $0.status == .failed }.count
+                self?.pendingCount = pending
+                // 只在有待同步文件时启动 retryTimer，否则停止以省电
+                if pending > 0 {
+                    self?.scheduleRetryTimerIfNeeded()
+                } else {
+                    self?.stopRetryTimer()
+                }
             }
             .store(in: &cancellables)
         
@@ -67,11 +74,20 @@ class WatchSessionManager: NSObject, ObservableObject {
             .store(in: &cancellables)
     }
     
-    private func scheduleRetryTimer() {
-        retryTimer?.invalidate()
+    private func scheduleRetryTimerIfNeeded() {
+        // 如果 timer 已经在运行，不要重复创建
+        guard retryTimer == nil else { return }
         retryTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
             self?.processNextInQueue()
         }
+        print("⏰ [WatchSessionManager] Started retry timer (pending files exist)")
+    }
+    
+    private func stopRetryTimer() {
+        guard retryTimer != nil else { return }
+        retryTimer?.invalidate()
+        retryTimer = nil
+        print("⏰ [WatchSessionManager] Stopped retry timer (no pending files)")
     }
     
     func ensureSessionActive() {
