@@ -465,6 +465,20 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
               let type = AVAudioSession.InterruptionType(rawValue: typeValue) else { return }
         
         if type == .began && isRecording {
+            // 获取中断原因
+            var reasonString = "unknown"
+            if let reasonValue = userInfo[AVAudioSessionInterruptionReasonKey] as? UInt {
+                switch reasonValue {
+                case 0: reasonString = "default"
+                case 1: reasonString = "builtInMicMuted"
+                case 2: reasonString = "routeDisconnected"
+                default: reasonString = "code(\(reasonValue))"
+                }
+            }
+            
+            print("⚠️ [RecordingVM] Audio interrupted - reason: \(reasonString)")
+            
+            interruptionType = .audioInterrupted
             showInterruptionWarning = true
             interruptionMessage = "Audio interrupted - recording saved"
             stopRecording()
@@ -822,7 +836,7 @@ enum InterruptionType {
     
     var message: String {
         switch self {
-        case .audioInterrupted: return "Audio channel preempted\nby another app"
+        case .audioInterrupted: return "Recording was interrupted\nAudio saved automatically"
         case .lowBattery: return "Battery critically low\nRecording auto-saved"
         case .lowStorage: return "Storage space full\nRecording auto-saved"
         case .encodeError: return "Encoding failed\nPartial data recovered"
