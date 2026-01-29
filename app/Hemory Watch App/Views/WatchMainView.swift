@@ -65,6 +65,10 @@ struct WatchMainView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .edgesIgnoringSafeArea(.all)
+            .onAppear {
+                // 预热音频会话，减少首次录音延迟
+                viewModel.warmUpAudioSession()
+            }
             .onChange(of: shouldAutoRecord) { _, shouldRecord in
                 if shouldRecord {
                     handleAutoRecord()

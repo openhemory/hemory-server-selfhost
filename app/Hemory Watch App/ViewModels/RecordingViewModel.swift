@@ -32,6 +32,9 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
     // Too short recording hint
     @Published var showTooShortHint = false
     
+    // Preparing state for UI feedback
+    @Published var isPreparing = false
+    
     // Current segment index for UI display
     @Published private(set) var currentSegmentIndex: Int = 0
     
@@ -73,6 +76,7 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
     private var previousSegmentsDuration: Int = 0
     private var sessionStartTime: Date?  // 录音会话开始时间
     private var cancellables = Set<AnyCancellable>()
+    private var isAudioSessionWarmedUp = false  // 音频会话预热标志
     
     var totalSessionElapsedSeconds: Int {
         previousSegmentsDuration + elapsedSeconds
@@ -166,12 +170,16 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
     }
     
     func startRecording() {
-        guard !isRecording else { return }
+        guard !isRecording && !isPreparing else { return }
         
         if storage.isQuotaExceeded() {
             showStorageFullWarning()
             return
         }
+        
+        // 立即设置准备状态，提供 UI 反馈
+        isPreparing = true
+        WKInterfaceDevice.current().play(.start)  // 立即触觉反馈
         
         let recordingID = UUID()
         let startTime = Date()
@@ -233,6 +241,7 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
                 recordingStartTime = startTime
                 isRecording = true
                 isPaused = false
+                isPreparing = false  // 准备完成
                 elapsedSeconds = 0
                 pausedDuration = 0
                 
@@ -365,6 +374,7 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         pendingRecordingID = nil
         pendingFileName = nil
         currentRecordingID = nil
+        isPreparing = false  // 重置准备状态
         // 不在这里重置 sessionBaseFileName - stopRecording() 负责处理用户停止
         // autoSplitRecording() 会保留会话状态
         audioRecorder = nil
@@ -610,37 +620,56 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
     
     // MARK: - Startup Optimization
     
-    private func warmUpAudioSession() {
+    /// 预热音频会话 - 在视图出现时调用，减少首次录音延迟
+    func warmUpAudioSession() {
+        guard !isAudioSessionWarmedUp else { return }
+        
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let self = self else { return }
+            
             let audioSession = AVAudioSession.sharedInstance()
             
             do {
+                // 1. 设置并激活音频会话
                 try audioSession.setCategory(.playAndRecord, mode: .default, options: [])
+                try audioSession.setActive(true, options: [])
+                print("🔥 [RecordingVM] Audio session activated for warm-up")
                 
+                // 2. 预热 AAC 编码器 - 创建临时 recorder
+                let tempURL = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("warmup_\(UUID().uuidString).m4a")
+                let settings: [String: Any] = [
+                    AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
+                    AVSampleRateKey: self.sampleRate,
+                    AVNumberOfChannelsKey: self.channels,
+                    AVEncoderBitRateKey: self.bitRate,
+                    AVEncoderBitRateStrategyKey: AVAudioBitRateStrategy_VariableConstrained,
+                    AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue
+                ]
+                
+                if let recorder = try? AVAudioRecorder(url: tempURL, settings: settings) {
+                    recorder.prepareToRecord()
+                    recorder.stop()
+                    print("🔥 [RecordingVM] AAC encoder pre-warmed")
+                }
+                try? FileManager.default.removeItem(at: tempURL)
+                
+                // 3. 请求麦克风权限
                 if #available(watchOS 10.0, *) {
                     AVAudioApplication.requestRecordPermission { granted in
-                        if granted {
-                            print("🎤 [RecordingVM] Microphone permission granted")
-                        } else {
-                            print("⚠️ [RecordingVM] Microphone permission denied")
-                            DispatchQueue.main.async {
-                                self.warningMessage = "Microphone access denied"
-                            }
-                        }
+                        print(granted ? "🎤 [RecordingVM] Mic permission granted" : "⚠️ [RecordingVM] Mic permission denied")
                     }
                 } else {
                     audioSession.requestRecordPermission { granted in
-                        if granted {
-                            print("🎤 [RecordingVM] Microphone permission granted")
-                        } else {
-                            print("⚠️ [RecordingVM] Microphone permission denied")
-                            DispatchQueue.main.async {
-                                self.warningMessage = "Microphone access denied"
-                            }
-                        }
+                        print(granted ? "🎤 [RecordingVM] Mic permission granted" : "⚠️ [RecordingVM] Mic permission denied")
                     }
                 }
+                
+                DispatchQueue.main.async {
+                    self.isAudioSessionWarmedUp = true
+                    print("✅ [RecordingVM] Audio session warm-up complete")
+                }
+                
             } catch {
                 print("⚠️ [RecordingVM] Audio session warm-up failed: \(error)")
             }
