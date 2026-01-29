@@ -39,7 +39,7 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
     @Published private(set) var currentSegmentIndex: Int = 0
     
     // Interruption type for warning display
-    @Published var interruptionType: InterruptionType = .audioInterrupted
+    @Published var interruptionType: InterruptionType = .audioInterrupted(reason: .unknown)
     
     // Auto-resume setting
     var autoResumeAfterInterruption: Bool {
@@ -466,19 +466,12 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         
         if type == .began && isRecording {
             // 获取中断原因
-            var reasonString = "unknown"
-            if let reasonValue = userInfo[AVAudioSessionInterruptionReasonKey] as? UInt {
-                switch reasonValue {
-                case 0: reasonString = "default"
-                case 1: reasonString = "builtInMicMuted"
-                case 2: reasonString = "routeDisconnected"
-                default: reasonString = "code(\(reasonValue))"
-                }
-            }
+            let reasonValue = userInfo[AVAudioSessionInterruptionReasonKey] as? UInt
+            let reason = AudioInterruptionReason(from: reasonValue)
             
-            print("⚠️ [RecordingVM] Audio interrupted - reason: \(reasonString)")
+            print("⚠️ [RecordingVM] Audio interrupted - reason: \(reason.displayName)")
             
-            interruptionType = .audioInterrupted
+            interruptionType = .audioInterrupted(reason: reason)
             showInterruptionWarning = true
             interruptionMessage = "Audio interrupted - recording saved"
             stopRecording()
@@ -817,30 +810,47 @@ enum RecordingViewState {
 
 // MARK: - Interruption Type
 
-enum InterruptionType {
-    case audioInterrupted
+enum InterruptionType: Equatable {
+    case audioInterrupted(reason: AudioInterruptionReason)
     case lowBattery
     case lowStorage
     case encodeError
     case tooShort
+    case forceKilled  // App 被强制终止
+    case systemTerminated  // 系统终止（内存压力等）
+    case devicePoweredOff  // 设备关机/没电
     
     var title: String {
         switch self {
-        case .audioInterrupted: return "HEMORY INTERRUPTED"
+        case .audioInterrupted: return "RECORDING INTERRUPTED"
         case .lowBattery: return "LOW BATTERY"
         case .lowStorage: return "STORAGE FULL"
         case .encodeError: return "ENCODE ERROR"
         case .tooShort: return "TOO SHORT"
+        case .forceKilled: return "APP TERMINATED"
+        case .systemTerminated: return "SYSTEM INTERRUPTED"
+        case .devicePoweredOff: return "DEVICE POWERED OFF"
         }
     }
     
     var message: String {
         switch self {
-        case .audioInterrupted: return "Recording was interrupted\nAudio saved automatically"
-        case .lowBattery: return "Battery critically low\nRecording auto-saved"
-        case .lowStorage: return "Storage space full\nRecording auto-saved"
-        case .encodeError: return "Encoding failed\nPartial data recovered"
-        case .tooShort: return "Recording must be\nat least 10 seconds"
+        case .audioInterrupted(let reason):
+            return "Reason: \(reason.displayName)\nAudio saved automatically"
+        case .lowBattery:
+            return "Battery critically low\nRecording auto-saved"
+        case .lowStorage:
+            return "Storage space full\nRecording auto-saved"
+        case .encodeError:
+            return "Encoding failed\nPartial data recovered"
+        case .tooShort:
+            return "Recording must be\nat least 10 seconds"
+        case .forceKilled:
+            return "App was closed\nRecording recovered"
+        case .systemTerminated:
+            return "System freed resources\nRecording recovered"
+        case .devicePoweredOff:
+            return "Device powered off\nRecording recovered"
         }
     }
     
@@ -848,7 +858,7 @@ enum InterruptionType {
         switch self {
         case .audioInterrupted, .encodeError:
             return true
-        case .lowBattery, .lowStorage, .tooShort:
+        default:
             return false
         }
     }
@@ -859,6 +869,47 @@ enum InterruptionType {
             return false
         default:
             return true
+        }
+    }
+}
+
+// MARK: - Audio Interruption Reason
+
+enum AudioInterruptionReason: Equatable {
+    case unknown
+    case `default`
+    case appWasSuspended
+    case builtInMicMuted
+    case routeDisconnected
+    case siriActivated
+    case phoneCall
+    case alarm
+    case other(code: UInt)
+    
+    var displayName: String {
+        switch self {
+        case .unknown: return "Unknown"
+        case .default: return "System Default"
+        case .appWasSuspended: return "App Suspended"
+        case .builtInMicMuted: return "Mic Muted"
+        case .routeDisconnected: return "Audio Route Changed"
+        case .siriActivated: return "Siri Activated"
+        case .phoneCall: return "Phone Call"
+        case .alarm: return "Alarm"
+        case .other(let code): return "System (\(code))"
+        }
+    }
+    
+    init(from reasonValue: UInt?) {
+        guard let value = reasonValue else {
+            self = .unknown
+            return
+        }
+        switch value {
+        case 0: self = .default
+        case 1: self = .builtInMicMuted
+        case 2: self = .routeDisconnected
+        default: self = .other(code: value)
         }
     }
 }
