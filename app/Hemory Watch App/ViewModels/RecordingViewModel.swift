@@ -66,7 +66,7 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
     private let bitRate: Int = 48000
     
     private let lowBatteryThreshold: Float = 0.15
-    private let criticalBatteryThreshold: Float = 0.05
+    private let criticalBatteryThreshold: Float = 0.01
     private let minimumRecordingDuration: Int = 10
     private let maxRecordingDurationSeconds: Int = 55 * 60  // 55分钟自动切分
     
@@ -481,19 +481,27 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
             let wasSuspended = userInfo[AVAudioSessionInterruptionWasSuspendedKey] as? Bool ?? false
             
             print("   🔍 Reason value: \(reasonValue.map { String($0) } ?? "nil"), wasSuspended: \(wasSuspended)")
-            print("   📝 Resolved reason: \(reason.displayName)")
             
-            // 如果 wasSuspended 为 true，使用更具体的原因
-            let finalReason: AudioInterruptionReason
-            if wasSuspended {
-                finalReason = .appWasSuspended
+            // 检查真实原因：系统可能因低电量中断音频会话
+            let device = WKInterfaceDevice.current()
+            let batteryLevel = device.batteryLevel
+            let isCharging = device.batteryState == .charging || device.batteryState == .full
+            
+            print("   🔋 Battery: \(Int(batteryLevel * 100))%, charging: \(isCharging)")
+            
+            if !isCharging && batteryLevel >= 0 && batteryLevel <= lowBatteryThreshold {
+                // 低电量导致的中断
+                print("   📝 Resolved: Low battery caused interruption")
+                interruptionType = .lowBattery
+            } else if wasSuspended {
+                interruptionType = .audioInterrupted(reason: .appWasSuspended)
             } else {
-                finalReason = reason
+                interruptionType = .audioInterrupted(reason: reason)
             }
             
-            interruptionType = .audioInterrupted(reason: finalReason)
+            print("   📝 Final type: \(interruptionType.title)")
+            
             showInterruptionWarning = true
-            interruptionMessage = "Audio interrupted - recording saved"
             stopRecording()
         }
     }
