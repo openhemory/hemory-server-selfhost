@@ -160,13 +160,15 @@ class WatchSessionManager: NSObject, ObservableObject {
         stopProgressMonitoring()
         lastLoggedProgress = -1
         
-        progressTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+        // 每 1 秒检查一次进度（之前是 0.5 秒），减少 CPU 唤醒
+        progressTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
             guard let self = self else { return }
             let progress = transfer.progress.fractionCompleted
             let progressPercent = Int(progress * 100)
             
             DispatchQueue.main.async { self.transferProgress = progress }
             
+            // 每 20% 记录一次日志
             if progressPercent % 20 == 0 && progressPercent != self.lastLoggedProgress {
                 self.lastLoggedProgress = progressPercent
                 if progressPercent >= 100 {
