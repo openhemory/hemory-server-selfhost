@@ -440,7 +440,11 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         let batteryLevel = device.batteryLevel
         let isCharging = device.batteryState == .charging || device.batteryState == .full
         
+        print("🔋 [RecordingVM] Battery check: level=\(Int(batteryLevel * 100))%, charging=\(isCharging)")
+        
         if !isCharging && batteryLevel >= 0 && batteryLevel <= criticalBatteryThreshold {
+            print("⚠️ [RecordingVM] Critical battery (\(Int(batteryLevel * 100))%), stopping recording")
+            interruptionType = .lowBattery
             showInterruptionWarning = true
             interruptionMessage = "Critical battery - recording saved"
             stopRecording()
@@ -465,13 +469,29 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
               let type = AVAudioSession.InterruptionType(rawValue: typeValue) else { return }
         
         if type == .began && isRecording {
-            // 获取中断原因
+            // 打印所有可用的 userInfo 键用于调试
+            print("⚠️ [RecordingVM] Audio interruption notification received")
+            print("   📋 Available keys: \(userInfo.keys.map { String(describing: $0) }.joined(separator: ", "))")
+            
+            // 尝试获取中断原因 - watchOS 可能不提供此键
             let reasonValue = userInfo[AVAudioSessionInterruptionReasonKey] as? UInt
             let reason = AudioInterruptionReason(from: reasonValue)
             
-            print("⚠️ [RecordingVM] Audio interrupted - reason: \(reason.displayName)")
+            // 尝试获取是否被其他 app 抢占
+            let wasSuspended = userInfo[AVAudioSessionInterruptionWasSuspendedKey] as? Bool ?? false
             
-            interruptionType = .audioInterrupted(reason: reason)
+            print("   🔍 Reason value: \(reasonValue.map { String($0) } ?? "nil"), wasSuspended: \(wasSuspended)")
+            print("   📝 Resolved reason: \(reason.displayName)")
+            
+            // 如果 wasSuspended 为 true，使用更具体的原因
+            let finalReason: AudioInterruptionReason
+            if wasSuspended {
+                finalReason = .appWasSuspended
+            } else {
+                finalReason = reason
+            }
+            
+            interruptionType = .audioInterrupted(reason: finalReason)
             showInterruptionWarning = true
             interruptionMessage = "Audio interrupted - recording saved"
             stopRecording()
