@@ -302,7 +302,7 @@ struct AuraPlaybackControls: View {
                 }
 
                 Button(action: onNextSegment) {
-                    Image(systemName: "chevron.right")
+                    Image(systemName: "chevron.forward")
                         .font(.system(size: screenSize * 0.045, weight: .semibold))
                         .foregroundColor(canGoNext ? AuraTheme.lavender.opacity(0.9) : AuraTheme.lavender.opacity(0.3))
                 }
