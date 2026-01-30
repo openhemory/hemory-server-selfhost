@@ -28,17 +28,57 @@ class M4ARepairService {
         }
     }
     
-    /// 检查文件是否需要修复（有 mdat 但缺少 moov）
+    /// 检查文件是否需要修复（有 mdat 但缺少 moov，或有原始音频数据）
     static func needsRepair(_ url: URL) -> Bool {
         guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else {
+            print("🔧 [M4ARepair] needsRepair: cannot read file")
+            return false
+        }
+        
+        print("🔧 [M4ARepair] needsRepair: file size = \(data.count) bytes")
+        
+        // 文件太小，无法修复
+        if data.count < 100 {
+            print("🔧 [M4ARepair] needsRepair: file too small")
             return false
         }
         
         let atoms = parseTopLevelAtoms(data)
+        print("🔧 [M4ARepair] needsRepair: found \(atoms.count) atoms: \(atoms.map { $0.type }.joined(separator: ", "))")
+        
         let hasMdat = atoms.contains { $0.type == "mdat" }
         let hasMoov = atoms.contains { $0.type == "moov" }
+        let hasFtyp = atoms.contains { $0.type == "ftyp" }
         
-        return hasMdat && !hasMoov
+        // 情况1：有 mdat 但缺少 moov
+        if hasMdat && !hasMoov {
+            print("🔧 [M4ARepair] needsRepair: has mdat, no moov -> needs repair")
+            return true
+        }
+        
+        // 情况2：只有 ftyp，后面是原始数据（没有 mdat header）
+        if hasFtyp && !hasMdat && !hasMoov && atoms.count == 1 {
+            let ftypSize = atoms[0].size
+            if data.count > Int(ftypSize) + 1000 {
+                print("🔧 [M4ARepair] needsRepair: ftyp + raw data -> needs repair")
+                return true
+            }
+        }
+        
+        // 情况3：没有任何有效 atom，但文件很大（可能是纯原始音频数据）
+        if atoms.isEmpty && data.count > 1000 {
+            print("🔧 [M4ARepair] needsRepair: no atoms but large file -> needs repair (raw audio)")
+            return true
+        }
+        
+        // 情况4：只有 free/skip 等无关 atom，没有 ftyp/mdat/moov
+        if !hasFtyp && !hasMdat && !hasMoov && data.count > 1000 {
+            print("🔧 [M4ARepair] needsRepair: no ftyp/mdat/moov but large file -> needs repair")
+            return true
+        }
+        
+        print("🔧 [M4ARepair] needsRepair: no repair needed or cannot repair")
+        return false
     }
     
     /// 修复损坏的 M4A 文件
@@ -52,36 +92,60 @@ class M4ARepairService {
             return nil
         }
         
+        print("🔧 [M4ARepair] File size: \(data.count) bytes")
+        
         // 1. 解析 atoms
         let atoms = parseTopLevelAtoms(data)
-        
-        guard let ftypAtom = atoms.first(where: { $0.type == "ftyp" }) else {
-            print("❌ [M4ARepair] No ftyp atom found")
-            return nil
-        }
-        
-        guard let mdatAtom = atoms.first(where: { $0.type == "mdat" }) else {
-            print("❌ [M4ARepair] No mdat atom found")
-            return nil
-        }
+        print("🔧 [M4ARepair] Found atoms: \(atoms.map { "\($0.type)@\($0.offset)" }.joined(separator: ", "))")
         
         if atoms.contains(where: { $0.type == "moov" }) {
             print("ℹ️ [M4ARepair] File already has moov atom, no repair needed")
             return url
         }
         
-        print("🔧 [M4ARepair] ftyp: offset=\(ftypAtom.offset), size=\(ftypAtom.size)")
-        print("🔧 [M4ARepair] mdat: offset=\(mdatAtom.offset), size=\(mdatAtom.size)")
+        // 确定 ftyp 数据（如果没有则创建默认的）
+        let ftypData: Data
+        if let ftypAtom = atoms.first(where: { $0.type == "ftyp" }) {
+            ftypData = data.subdata(in: Int(ftypAtom.offset)..<Int(ftypAtom.offset + ftypAtom.size))
+            print("🔧 [M4ARepair] Using existing ftyp: \(ftypData.count) bytes")
+        } else {
+            // 创建默认的 ftyp atom (M4A/AAC)
+            ftypData = createDefaultFtypAtom()
+            print("🔧 [M4ARepair] Created default ftyp: \(ftypData.count) bytes")
+        }
         
-        // 2. 扫描 AAC 帧
-        let mdatDataOffset = mdatAtom.offset + 8  // 跳过 size(4) + type(4)
-        let mdatDataSize = mdatAtom.size - 8
+        // 确定音频数据的位置和大小
+        let mdatDataOffset: UInt64
+        let mdatDataSize: UInt64
+        
+        if let mdatAtom = atoms.first(where: { $0.type == "mdat" }) {
+            // 情况1：有 mdat atom header
+            mdatDataOffset = mdatAtom.offset + 8  // 跳过 size(4) + type(4)
+            mdatDataSize = mdatAtom.size - 8
+            print("🔧 [M4ARepair] Found mdat atom: offset=\(mdatAtom.offset), size=\(mdatAtom.size)")
+        } else if let ftypAtom = atoms.first(where: { $0.type == "ftyp" }) {
+            // 情况2：有 ftyp 但没有 mdat header，ftyp 之后直接是原始音频数据
+            mdatDataOffset = ftypAtom.offset + ftypAtom.size
+            mdatDataSize = UInt64(data.count) - mdatDataOffset
+            print("🔧 [M4ARepair] No mdat header, data after ftyp: offset=\(mdatDataOffset), size=\(mdatDataSize)")
+        } else {
+            // 情况3：没有任何 atom，整个文件都是原始音频数据
+            mdatDataOffset = 0
+            mdatDataSize = UInt64(data.count)
+            print("🔧 [M4ARepair] No atoms found, treating entire file as raw audio: \(mdatDataSize) bytes")
+        }
         
         guard mdatDataOffset + mdatDataSize <= data.count else {
-            print("❌ [M4ARepair] mdat data exceeds file size")
+            print("❌ [M4ARepair] Audio data exceeds file size")
             return nil
         }
         
+        guard mdatDataSize > 100 else {
+            print("❌ [M4ARepair] Audio data too small: \(mdatDataSize) bytes")
+            return nil
+        }
+        
+        // 2. 扫描 AAC 帧
         let mdatData = data.subdata(in: Int(mdatDataOffset)..<Int(mdatDataOffset + mdatDataSize))
         let frameSizes = scanAACFrames(mdatData)
         
@@ -92,20 +156,12 @@ class M4ARepairService {
         
         print("🔧 [M4ARepair] Found \(frameSizes.count) AAC frames")
         
-        // 3. 准备写入数据
-        // 获取 ftyp 数据
-        let ftypData = data.subdata(in: Int(ftypAtom.offset)..<Int(ftypAtom.offset + ftypAtom.size))
-        
-        // 重建 mdat：需要修复 size 字段（原始可能是 0）
-        // mdat header: size(4) + type(4) + data
-        // 使用已计算的 mdatDataOffset 和 mdatDataSize
-        let mdatPayload = data.subdata(in: Int(mdatDataOffset)..<Int(mdatDataOffset + mdatDataSize))
-        
+        // 3. 构建新的 mdat（始终重建以确保 size 正确）
         var mdatFullData = Data()
-        let correctMdatSize = UInt32(8 + mdatPayload.count)
+        let correctMdatSize = UInt32(8 + mdatData.count)
         mdatFullData.append(correctMdatSize.bigEndianData)
         mdatFullData.append("mdat".data(using: .ascii)!)
-        mdatFullData.append(mdatPayload)
+        mdatFullData.append(mdatData)
         
         // 计算新文件中 mdat 数据的偏移量
         // 新布局：ftyp + mdat + moov
@@ -137,7 +193,7 @@ class M4ARepairService {
             return nil
         }
         
-        // 5. 验证修复后的文件
+        // 6. 验证修复后的文件
         if isPlayable(repairedURL) {
             print("✅ [M4ARepair] Repair successful, file is playable")
             
@@ -175,7 +231,14 @@ class M4ARepairService {
             let typeBytes = data.subdata(in: Int(offset + 4)..<Int(offset + 8))
             
             var size = UInt64(sizeBytes.withUnsafeBytes { $0.load(as: UInt32.self).bigEndian })
-            let type = String(data: typeBytes, encoding: .ascii) ?? "????"
+            let type = String(data: typeBytes, encoding: .ascii) ?? ""
+            
+            // 验证 atom type 是否有效（应为 4 个可打印 ASCII 字符）
+            let isValidType = type.count == 4 && type.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == " ") }
+            if !isValidType {
+                print("⚠️ [M4ARepair] Invalid atom type '\(type)' at offset \(offset), stopping parse")
+                break
+            }
             
             // size=0 在 M4A 规范中表示该 atom 延伸到文件末尾
             // 这在 AVAudioRecorder 被强制中断时很常见（mdat 头的 size 未被更新）
@@ -261,6 +324,26 @@ class M4ARepairService {
         }
         
         return frameSizes
+    }
+    
+    // MARK: - Ftyp Building
+    
+    /// 创建默认的 ftyp atom (M4A/AAC)
+    private static func createDefaultFtypAtom() -> Data {
+        var data = Data()
+        
+        // ftyp atom: size(4) + "ftyp"(4) + major_brand(4) + minor_version(4) + compatible_brands(n*4)
+        // 标准 M4A ftyp: M4A + isom + iso2 + mp41
+        let size: UInt32 = 28  // 8 + 4 + 4 + 12
+        data.append(size.bigEndianData)
+        data.append("ftyp".data(using: .ascii)!)
+        data.append("M4A ".data(using: .ascii)!)  // major_brand
+        data.append(UInt32(0).bigEndianData)       // minor_version
+        data.append("isom".data(using: .ascii)!)  // compatible_brand 1
+        data.append("iso2".data(using: .ascii)!)  // compatible_brand 2
+        data.append("mp41".data(using: .ascii)!)  // compatible_brand 3
+        
+        return data
     }
     
     // MARK: - Moov Building
