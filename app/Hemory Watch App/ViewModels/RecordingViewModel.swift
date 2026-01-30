@@ -1180,43 +1180,42 @@ enum InterruptionType: Equatable {
 
 // MARK: - Audio Interruption Reason
 
+/// 音频中断原因
+/// 注意：Apple 官方 AVAudioSession.InterruptionReason 只有以下几个值：
+/// - default (0): 系统激活另一个音频会话（Siri、电话、闹钟等都是这个）
+/// - builtInMicMuted (1): 内置麦克风被静音（如 iPad Smart Folio 盖上）
+/// - routeDisconnected (2): 音频路由断开（iOS 17+/watchOS 10+）
+/// - sceneWasBackgrounded (3): 场景进入后台（仅 visionOS）
+/// - appWasSuspended: App 被挂起（已废弃，用 wasSuspendedKey 代替）
 enum AudioInterruptionReason: Equatable {
-    case unknown
-    case `default`
-    case appWasSuspended
-    case builtInMicMuted
-    case routeDisconnected
-    case siriActivated
-    case phoneCall
-    case alarm
-    case other(code: UInt)
+    case unknown              // 未提供原因值
+    case `default`            // rawValue=0: 另一个音频会话激活（Siri/电话/闹钟/音乐等）
+    case builtInMicMuted      // rawValue=1: 内置麦克风被静音
+    case routeDisconnected    // rawValue=2: 音频路由断开
+    case sceneWasBackgrounded // rawValue=3: 场景进入后台（visionOS）
+    case appWasSuspended      // 从 wasSuspendedKey 获取，App 被挂起
+    case other(code: UInt)    // 未知的 rawValue
     
     var displayName: String {
         switch self {
         case .unknown: return "Unknown"
-        case .default: return "System Default"
-        case .appWasSuspended: return "App Suspended"
+        case .default: return "Another Audio Session"  // Siri/电话/闹钟等
         case .builtInMicMuted: return "Mic Muted"
-        case .routeDisconnected: return "Audio Route Changed"
-        case .siriActivated: return "Siri Activated"
-        case .phoneCall: return "Phone Call"
-        case .alarm: return "Alarm"
+        case .routeDisconnected: return "Route Disconnected"
+        case .sceneWasBackgrounded: return "Scene Backgrounded"
+        case .appWasSuspended: return "App Suspended"
         case .other(let code): return "System (\(code))"
         }
     }
     
     /// 是否支持自动恢复（含通知回退）
-    /// 仅用户主动触发且结束后可恢复的中断类型返回 true
     var canAutoResume: Bool {
         switch self {
-        case .siriActivated, .phoneCall, .alarm:
-            // 推荐：用户主动触发，结束后可恢复
-            return true
         case .default, .unknown:
-            // 可选：尝试恢复
+            // default 包含 Siri/电话/闹钟等，这些结束后通常可以恢复
             return true
-        case .appWasSuspended, .builtInMicMuted, .routeDisconnected, .other:
-            // 不推荐：大概率失败或需要用户操作硬件
+        case .builtInMicMuted, .routeDisconnected, .sceneWasBackgrounded, .appWasSuspended, .other:
+            // 这些情况大概率无法自动恢复
             return false
         }
     }
@@ -1226,10 +1225,12 @@ enum AudioInterruptionReason: Equatable {
             self = .unknown
             return
         }
+        // 根据 Apple 官方文档的 rawValue 定义
         switch value {
         case 0: self = .default
         case 1: self = .builtInMicMuted
         case 2: self = .routeDisconnected
+        case 3: self = .sceneWasBackgrounded
         default: self = .other(code: value)
         }
     }

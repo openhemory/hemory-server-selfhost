@@ -11,46 +11,42 @@
 
 ## 中断类型分析
 
-### 录音中断类型一览
+### Apple 官方 AVAudioSession.InterruptionReason（iOS 26/watchOS 13）
 
-| 类型 | 说明 | 可自动恢复 | 启用通知恢复 |
-|------|------|-----------|-------------|
-| **audioInterrupted** | | | |
-| - `siriActivated` | Siri 被激活 | ✅ | ✅ 推荐 |
-| - `phoneCall` | 来电 | ✅ | ✅ 推荐 |
-| - `alarm` | 闹钟响起 | ✅ | ✅ 推荐 |
-| - `default` | 默认/未知原因 | ✅ | ✅ 可选 |
-| - `unknown` | 未知 | ✅ | ✅ 可选 |
-| - `appWasSuspended` | App 被挂起 | ❌ | ❌ 大概率失败 |
-| - `builtInMicMuted` | 麦克风被静音 | ❌ | ❌ 需用户操作硬件 |
-| - `routeDisconnected` | 音频路由断开 | ❌ | ❌ 大概率失败 |
-| - `encodeError` | 编码错误 | ❌ | ❌ 可能反复失败 |
-| - `other(code)` | 其他原因 | ❌ | ❌ 不确定 |
-| **lowBattery** | 电量过低 | ❌ | ❌ 保护设备 |
-| **lowStorage** | 存储空间满 | ❌ | ❌ 没空间录音 |
-| **tooShort** | 录音太短 | ❌ | ❌ 不需要恢复 |
-| **forceKilled** | App 被强制关闭 | ❌ | ❌ 无法恢复 |
-| **systemTerminated** | 系统终止 | ❌ | ❌ 无法恢复 |
-| **devicePoweredOff** | 设备关机 | ❌ | ❌ 无法恢复 |
+根据 Apple 官方文档，`AVAudioSession.InterruptionReason` 只有以下几个值：
 
-### 启用通知恢复的类型
+| rawValue | Case | 说明 | 平台 |
+|----------|------|------|------|
+| 0 | `default` | 系统激活另一个音频会话（**Siri、电话、闹钟、音乐等都是这个**） | iOS/watchOS |
+| 1 | `builtInMicMuted` | 内置麦克风被静音（如 iPad Smart Folio 盖上） | iOS/watchOS |
+| 2 | `routeDisconnected` | 音频路由断开 | iOS 17+/watchOS 10+ |
+| 3 | `sceneWasBackgrounded` | 场景进入后台 | visionOS only |
+| - | `appWasSuspended` | App 被挂起（已废弃，用 `wasSuspendedKey` 代替） | - |
 
-仅以下类型启用自动恢复 + 通知回退：
+**重要发现**：Apple 不区分 Siri、电话、闹钟等具体原因，它们都返回 `default` (0)！
 
-1. **`siriActivated`** - Siri 激活，结束后可恢复
-2. **`phoneCall`** - 来电，挂断后可恢复
-3. **`alarm`** - 闹钟，关闭后可恢复
-4. **`default`** - 默认原因，尝试恢复
-5. **`unknown`** - 未知原因，尝试恢复
+### 中断原因与恢复策略
 
-### 不启用的原因
+| 原因 | rawValue | 可自动恢复 | 说明 |
+|------|----------|-----------|------|
+| `default` | 0 | ✅ | Siri/电话/闹钟/其他App音频，结束后通常可恢复 |
+| `unknown` | nil | ✅ | 未提供原因，尝试恢复 |
+| `builtInMicMuted` | 1 | ❌ | 需要用户物理操作（打开盖子） |
+| `routeDisconnected` | 2 | ❌ | 音频设备断开，无法录音 |
+| `sceneWasBackgrounded` | 3 | ❌ | visionOS 专用 |
+| `appWasSuspended` | - | ❌ | App 被挂起，难以恢复 |
 
-- **`appWasSuspended`** - App 被挂起后很难重新获取音频会话
-- **`builtInMicMuted`** - 需要用户物理操作（如打开 Smart Folio）
-- **`routeDisconnected`** - 音频设备断开，无法录音
-- **`encodeError`** - 编码问题可能持续存在
-- **`lowBattery`** - 电量低时不应继续录音，保护设备
-- **`lowStorage`** - 没有存储空间，无法录音
+### 其他中断类型（非音频中断）
+
+| 类型 | 可自动恢复 | 说明 |
+|------|-----------|------|
+| `lowBattery` | ❌ | 电量过低，保护设备 |
+| `lowStorage` | ❌ | 存储空间满，无法录音 |
+| `encodeError` | ❌ | 编码错误，可能反复失败 |
+| `tooShort` | ❌ | 录音太短，不需要恢复 |
+| `forceKilled` | ❌ | App 被强制关闭 |
+| `systemTerminated` | ❌ | 系统终止 |
+| `devicePoweredOff` | ❌ | 设备关机 |
 
 ## 技术限制分析 (2026-01-30)
 
