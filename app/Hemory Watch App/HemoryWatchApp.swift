@@ -7,6 +7,7 @@
 //
 
 import SwiftUI
+import UserNotifications
 
 @main
 struct HemoryWatchApp: App {
@@ -15,6 +16,9 @@ struct HemoryWatchApp: App {
     
     // Shared recording view model for scene phase handling
     @StateObject private var recordingViewModel = RecordingViewModel()
+    
+    // Notification delegate
+    @StateObject private var notificationDelegate = NotificationDelegate()
     
     init() {
         // Initialize WatchSessionManager early to establish connection with iPhone
@@ -27,6 +31,7 @@ struct HemoryWatchApp: App {
         WindowGroup {
             WatchMainView(shouldAutoRecord: $shouldAutoRecord)
                 .environmentObject(recordingViewModel)
+                .environmentObject(notificationDelegate)
                 .preferredColorScheme(.dark) // Force dark mode
                 .onOpenURL { url in
                     handleDeepLink(url)
@@ -38,7 +43,19 @@ struct HemoryWatchApp: App {
                     if newPhase == .active {
                         print("⌚️ [App] Scene became active, ensuring session is active...")
                         WatchSessionManager.shared.ensureSessionActive()
+                        
+                        // Check if we should resume recording from notification
+                        if notificationDelegate.shouldResumeRecording {
+                            notificationDelegate.shouldResumeRecording = false
+                            print("🔔 [App] Resuming recording from notification tap")
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                                recordingViewModel.startRecording()
+                            }
+                        }
                     }
+                }
+                .onAppear {
+                    setupNotifications()
                 }
         }
     }
@@ -49,5 +66,104 @@ struct HemoryWatchApp: App {
             print("🎙️ Deep link received: auto-start recording")
             shouldAutoRecord = true
         }
+    }
+    
+    private func setupNotifications() {
+        // Request notification permission
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { granted, error in
+            if granted {
+                print("🔔 [Notification] Permission granted")
+            } else {
+                print("🔔 [Notification] Permission denied: \(error?.localizedDescription ?? "unknown")")
+            }
+        }
+        
+        // Setup notification categories
+        NotificationHelper.setupCategories()
+        
+        // Set delegate
+        UNUserNotificationCenter.current().delegate = notificationDelegate
+    }
+}
+
+// MARK: - Notification Delegate
+
+class NotificationDelegate: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
+    @Published var shouldResumeRecording = false
+    
+    // Called when notification is tapped
+    func userNotificationCenter(_ center: UNUserNotificationCenter,
+                               didReceive response: UNNotificationResponse,
+                               withCompletionHandler completionHandler: @escaping () -> Void) {
+        print("🔔 [Notification] User tapped notification: \(response.notification.request.identifier)")
+        
+        if response.notification.request.content.categoryIdentifier == NotificationHelper.resumeCategory {
+            print("🔔 [Notification] Resume recording requested")
+            shouldResumeRecording = true
+        }
+        
+        completionHandler()
+    }
+    
+    // Called when notification arrives while app is in foreground
+    func userNotificationCenter(_ center: UNUserNotificationCenter,
+                               willPresent notification: UNNotification,
+                               withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        // Show notification even when app is in foreground
+        completionHandler([.banner, .sound])
+    }
+}
+
+// MARK: - Notification Helper
+
+struct NotificationHelper {
+    static let resumeCategory = "RESUME_RECORDING"
+    static let resumeAction = "RESUME_ACTION"
+    static let resumeNotificationID = "resume-recording-notification"
+    
+    static func setupCategories() {
+        let resumeAction = UNNotificationAction(
+            identifier: Self.resumeAction,
+            title: "Resume",
+            options: .foreground
+        )
+        
+        let category = UNNotificationCategory(
+            identifier: Self.resumeCategory,
+            actions: [resumeAction],
+            intentIdentifiers: [],
+            options: []
+        )
+        
+        UNUserNotificationCenter.current().setNotificationCategories([category])
+        print("🔔 [Notification] Categories configured")
+    }
+    
+    static func sendResumeNotification() {
+        let content = UNMutableNotificationContent()
+        content.title = "Recording Interrupted"
+        content.body = "Tap to resume recording"
+        content.sound = .default
+        content.categoryIdentifier = Self.resumeCategory
+        
+        let request = UNNotificationRequest(
+            identifier: Self.resumeNotificationID,
+            content: content,
+            trigger: nil  // 立即发送
+        )
+        
+        UNUserNotificationCenter.current().add(request) { error in
+            if let error = error {
+                print("🔔 [Notification] Failed to send: \(error.localizedDescription)")
+            } else {
+                print("🔔 [Notification] Resume notification sent")
+            }
+        }
+    }
+    
+    static func cancelResumeNotification() {
+        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [Self.resumeNotificationID])
+        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [Self.resumeNotificationID])
+        print("🔔 [Notification] Resume notification cancelled")
     }
 }

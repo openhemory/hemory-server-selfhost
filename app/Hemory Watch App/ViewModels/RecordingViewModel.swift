@@ -47,6 +47,17 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         set { UserDefaults.standard.set(newValue, forKey: "autoResumeAfterInterruption") }
     }
     
+    // Auto-resume when mic becomes available (after interruption)
+    var autoResumeOnMicAvailable: Bool {
+        get { UserDefaults.standard.object(forKey: "autoResumeOnMicAvailable") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "autoResumeOnMicAvailable") }
+    }
+    
+    private var micCheckTimer: Timer?
+    private var micIdleStartTime: Date?  // 麦克风开始空闲的时间
+    private let micIdleRequiredSeconds: TimeInterval = 5.0  // 需要持续空闲的秒数
+    private var wasInterrupted = false  // 标记是否因中断而尝试恢复
+    
     private let recordingManager = RecordingManager.shared
     private let syncManager = WatchSessionManager.shared
     private let storage = StorageManager.shared
@@ -108,6 +119,7 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
     
     deinit {
         NotificationCenter.default.removeObserver(self)
+        stopMicAvailabilityCheck()
         extendedRuntimeManager.stopSession()
     }
     
@@ -169,7 +181,7 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
             .store(in: &cancellables)
     }
     
-    func startRecording() {
+    func startRecording(retryCount: Int = 0) {
         guard !isRecording && !isPreparing else { return }
         
         if storage.isQuotaExceeded() {
@@ -179,7 +191,9 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         
         // 立即设置准备状态，提供 UI 反馈
         isPreparing = true
-        WKInterfaceDevice.current().play(.start)  // 立即触觉反馈
+        if retryCount == 0 {
+            WKInterfaceDevice.current().play(.start)  // 只在首次触觉反馈
+        }
         
         let recordingID = UUID()
         let startTime = Date()
@@ -210,7 +224,7 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         currentSegmentIndex = sessionSegmentIndex
         
         let fileURL = storage.tempRecordingURL(for: fileName)
-        print("🎙️ [RecordingVM] Starting recording: \(fileName) (segment \(sessionSegmentIndex))")
+        print("🎙️ [RecordingVM] Starting recording: \(fileName) (segment \(sessionSegmentIndex)), retry=\(retryCount)")
         print("🎙️ [RecordingVM] File URL: \(fileURL.path)")
         
         let settings: [String: Any] = [
@@ -225,12 +239,17 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         do {
             let audioSession = AVAudioSession.sharedInstance()
             
+            print("🎙️ ========== START RECORDING AUDIO SETUP ==========")
+            print("🎙️ [StartRec] Current category: \(audioSession.category.rawValue)")
+            print("🎙️ [StartRec] isOtherAudioPlaying: \(audioSession.isOtherAudioPlaying)")
+            print("🎙️ [StartRec] secondaryAudioShouldBeSilencedHint: \(audioSession.secondaryAudioShouldBeSilencedHint)")
+            
             // 确保设置正确的 category
             try audioSession.setCategory(.playAndRecord, mode: .default, options: [])
-            print("🎙️ [RecordingVM] Audio session category set to playAndRecord")
+            print("🎙️ [StartRec] setCategory succeeded")
             
             try audioSession.setActive(true, options: [])
-            print("🎙️ [RecordingVM] Audio session activated")
+            print("🎙️ [StartRec] setActive(true) succeeded")
             
             let recorder = try AVAudioRecorder(url: fileURL, settings: settings)
             recorder.delegate = self
@@ -242,6 +261,7 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
                 isRecording = true
                 isPaused = false
                 isPreparing = false  // 准备完成
+                wasInterrupted = false  // 成功开始录音，重置中断标志
                 elapsedSeconds = 0
                 pausedDuration = 0
                 
@@ -250,15 +270,42 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
                 // 启动 ExtendedRuntimeSession 保持后台运行
                 extendedRuntimeManager.startSession()
                 WKInterfaceDevice.current().play(.start)
-                print("✅ [RecordingVM] Recording started successfully")
+                print("✅ [StartRec] Recording started successfully")
+                print("🎙️ ========== RECORDING STARTED ==========")
             } else {
-                print("❌ [RecordingVM] Failed to start recorder")
+                print("❌ [StartRec] prepareToRecord or record() returned false")
                 throw NSError(domain: "RecordingError", code: -1)
             }
         } catch {
-            print("❌ [RecordingVM] Recording error: \(error)")
-            showRecordingError(error.localizedDescription)
-            resetRecordingState()
+            print("❌ ========== START RECORDING FAILED ==========")
+            print("❌ [StartRec] Error: \(error)")
+            print("❌ [StartRec] Error domain: \((error as NSError).domain)")
+            print("❌ [StartRec] Error code: \((error as NSError).code)")
+            
+            // 如果是会话激活失败且重试次数未超限，延迟重试
+            let nsError = error as NSError
+            let maxRetries = 3
+            if nsError.code == 560557684 && retryCount < maxRetries {
+                print("🔄 [StartRec] Session activation failed, will retry in 1s (attempt \(retryCount + 1)/\(maxRetries))")
+                isPreparing = false
+                // 保留会话状态，重试时继续作为子录音
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+                    self?.startRecording(retryCount: retryCount + 1)
+                }
+            } else {
+                // 如果是从中断恢复失败，发送通知让用户手动恢复
+                // 注意：保留会话状态，用户点击通知后仍可作为子录音恢复
+                if nsError.code == 560557684 && wasInterrupted {
+                    print("🔔 [StartRec] Auto-resume failed after \(maxRetries) retries, sending notification")
+                    print("🔔 [StartRec] Session preserved: base=\(sessionBaseFileName ?? "nil"), segment=\(sessionSegmentIndex)")
+                    NotificationHelper.sendResumeNotification()
+                    // 不重置 wasInterrupted，等用户点击通知后再重置
+                    isPreparing = false
+                } else {
+                    showRecordingError(error.localizedDescription)
+                    resetRecordingState()
+                }
+            }
         }
     }
     
@@ -300,6 +347,31 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         sessionSegmentIndex = 0
         sessionStartTime = nil
         previousSegmentsDuration = 0
+        wasInterrupted = false  // 用户手动停止，清除中断标志
+        WKInterfaceDevice.current().play(.stop)
+    }
+    
+    /// 中断时停止录音，但保留会话状态以便恢复为子录音
+    private func stopRecordingForInterruption() {
+        guard isRecording else { return }
+        print("🛑 [RecordingVM] stopRecordingForInterruption called (preserving session)")
+        print("   sessionBaseFileName: \(sessionBaseFileName ?? "nil")")
+        print("   sessionSegmentIndex: \(sessionSegmentIndex)")
+        print("   pendingRecordingID: \(pendingRecordingID?.uuidString ?? "nil")")
+        print("   pendingFileName: \(pendingFileName ?? "nil")")
+        print("   elapsedSeconds: \(elapsedSeconds)")
+        
+        // 保存当前会话状态
+        previousSegmentsDuration += elapsedSeconds
+        
+        isRecording = false
+        isPaused = false
+        stopTimer()
+        stopSafetyTimer()
+        extendedRuntimeManager.stopSession()
+        audioRecorder?.stop()
+        // 不重置 sessionBaseFileName, sessionSegmentIndex, sessionStartTime
+        // 这样恢复时会继续作为子录音
         WKInterfaceDevice.current().play(.stop)
     }
     
@@ -480,29 +552,24 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
               let type = AVAudioSession.InterruptionType(rawValue: typeValue) else { return }
         
         if type == .began && isRecording {
-            // 打印所有可用的 userInfo 键用于调试
-            print("⚠️ [RecordingVM] Audio interruption notification received")
-            print("   📋 Available keys: \(userInfo.keys.map { String(describing: $0) }.joined(separator: ", "))")
+            print("⚠️ ========== AUDIO INTERRUPTION BEGAN ==========")
+            print("⚠️ [Interrupt] isRecording=\(isRecording), isPaused=\(isPaused)")
+            print("⚠️ [Interrupt] Available keys: \(userInfo.keys.map { String(describing: $0) }.joined(separator: ", "))")
             
-            // 尝试获取中断原因 - watchOS 可能不提供此键
             let reasonValue = userInfo[AVAudioSessionInterruptionReasonKey] as? UInt
             let reason = AudioInterruptionReason(from: reasonValue)
-            
-            // 尝试获取是否被其他 app 抢占
             let wasSuspended = userInfo[AVAudioSessionInterruptionWasSuspendedKey] as? Bool ?? false
             
-            print("   🔍 Reason value: \(reasonValue.map { String($0) } ?? "nil"), wasSuspended: \(wasSuspended)")
+            print("⚠️ [Interrupt] Reason value: \(reasonValue.map { String($0) } ?? "nil"), wasSuspended: \(wasSuspended)")
             
-            // 检查真实原因：系统可能因低电量中断音频会话
             let device = WKInterfaceDevice.current()
             let batteryLevel = device.batteryLevel
             let isCharging = device.batteryState == .charging || device.batteryState == .full
             
-            print("   🔋 Battery: \(Int(batteryLevel * 100))%, charging: \(isCharging)")
+            print("⚠️ [Interrupt] Battery: \(Int(batteryLevel * 100))%, charging: \(isCharging)")
             
             if !isCharging && batteryLevel >= 0 && batteryLevel <= lowBatteryThreshold {
-                // 低电量导致的中断
-                print("   📝 Resolved: Low battery caused interruption")
+                print("⚠️ [Interrupt] Resolved: Low battery caused interruption")
                 interruptionType = .lowBattery
             } else if wasSuspended {
                 interruptionType = .audioInterrupted(reason: .appWasSuspended)
@@ -510,10 +577,43 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
                 interruptionType = .audioInterrupted(reason: reason)
             }
             
-            print("   📝 Final type: \(interruptionType.title)")
+            print("⚠️ [Interrupt] Final type: \(interruptionType.title)")
+            print("⚠️ [Interrupt] canAutoResume: \(interruptionType.canAutoResume)")
+            print("⚠️ [Interrupt] autoResumeOnMicAvailable setting: \(autoResumeOnMicAvailable)")
             
             showInterruptionWarning = true
-            stopRecording()
+            
+            // 根据是否可自动恢复决定如何停止
+            if autoResumeOnMicAvailable && interruptionType.canAutoResume {
+                // 可恢复的中断：保留会话状态，恢复时作为子录音
+                stopRecordingForInterruption()
+                print("⚠️ [Interrupt] Will start mic availability check")
+                wasInterrupted = true  // 标记为中断恢复
+                startMicAvailabilityCheck()
+            } else {
+                // 不可恢复的中断：完全停止
+                stopRecording()
+                print("⚠️ [Interrupt] Will NOT start mic check (autoResume=\(autoResumeOnMicAvailable), canAutoResume=\(interruptionType.canAutoResume))")
+            }
+            print("⚠️ ========== INTERRUPTION HANDLING DONE ==========")
+            
+        } else if type == .ended {
+            print("✅ ========== AUDIO INTERRUPTION ENDED ==========")
+            print("✅ [Interrupt] showInterruptionWarning=\(showInterruptionWarning)")
+            print("✅ [Interrupt] micCheckTimer running: \(micCheckTimer != nil)")
+            
+            if let options = userInfo[AVAudioSessionInterruptionOptionKey] as? UInt {
+                let interruptionOptions = AVAudioSession.InterruptionOptions(rawValue: options)
+                print("✅ [Interrupt] Options: shouldResume=\(interruptionOptions.contains(.shouldResume))")
+                if interruptionOptions.contains(.shouldResume) {
+                    print("✅ [Interrupt] Calling handleMicBecameAvailable from .ended")
+                    handleMicBecameAvailable()
+                }
+            } else {
+                print("✅ [Interrupt] No options provided, calling handleMicBecameAvailable")
+                handleMicBecameAvailable()
+            }
+            print("✅ ========== INTERRUPTION END HANDLING DONE ==========")
         }
     }
     
@@ -537,20 +637,167 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
     }
     
     func dismissWarning() {
+        print("🔕 [Dismiss] dismissWarning called (user cancelled, resetting session)")
+        stopMicAvailabilityCheck()
+        // 用户选择不恢复，重置会话状态
+        sessionBaseFileName = nil
+        sessionSegmentIndex = 0
+        sessionStartTime = nil
+        previousSegmentsDuration = 0
+        wasInterrupted = false
+        NotificationHelper.cancelResumeNotification()
         showInterruptionWarning = false
         interruptionMessage = ""
     }
     
     func dismissWarningAndResume() {
+        print("🔄 ========== DISMISS WARNING AND RESUME ==========")
+        print("🔄 [Resume] autoResumeAfterInterruption=\(autoResumeAfterInterruption)")
+        print("🔄 [Resume] interruptionType.canAutoResume=\(interruptionType.canAutoResume)")
+        
+        stopMicAvailabilityCheck()
+        wasInterrupted = true  // 标记为中断恢复（用于发送通知）
+        NotificationHelper.cancelResumeNotification()  // 取消已发送的通知
+        
         let shouldResume = autoResumeAfterInterruption && interruptionType.canAutoResume
         showInterruptionWarning = false
         interruptionMessage = ""
         
+        print("🔄 [Resume] shouldResume=\(shouldResume)")
+        
         if shouldResume {
+            print("🔄 [Resume] Will call startRecording in 0.5s")
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                print("🔄 [Resume] Now calling startRecording")
                 self?.startRecording()
             }
+        } else {
+            print("🔄 [Resume] Not resuming")
         }
+        print("🔄 ========== DISMISS DONE ==========")
+    }
+    
+    // MARK: - Mic Availability Check
+    
+    private func startMicAvailabilityCheck() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self, self.micCheckTimer == nil else {
+                print("🎤 [MicCheck] startMicAvailabilityCheck skipped (timer already running or self nil)")
+                return
+            }
+            print("🎤 ========== START MIC AVAILABILITY CHECK ==========")
+            print("🎤 [MicCheck] Starting ExtendedRuntimeSession for background timer")
+            
+            // 保持 ExtendedRuntimeSession 运行，以便 Timer 在后台工作
+            self.extendedRuntimeManager.startSession()
+            
+            print("🎤 [MicCheck] Starting 1s interval timer")
+            self.micCheckTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+                self?.checkMicAvailability()
+            }
+            print("🎤 ========== MIC CHECK STARTED ==========")
+        }
+    }
+    
+    private func stopMicAvailabilityCheck() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            
+            let wasRunning = self.micCheckTimer != nil
+            print("🎤 [MicCheck] stopMicAvailabilityCheck called, wasRunning=\(wasRunning)")
+            
+            self.micCheckTimer?.invalidate()
+            self.micCheckTimer = nil
+            self.micIdleStartTime = nil
+            
+            // 如果不在录音，停止 ExtendedRuntimeSession
+            if !self.isRecording {
+                print("🎤 [MicCheck] Not recording, stopping ExtendedRuntimeSession")
+                self.extendedRuntimeManager.stopSession()
+            }
+        }
+    }
+    
+    private func checkMicAvailability() {
+        let session = AVAudioSession.sharedInstance()
+        
+        let isOtherPlaying = session.isOtherAudioPlaying
+        let shouldSilence = session.secondaryAudioShouldBeSilencedHint
+        
+        // 检查是否有其他音频在播放（表示麦克风仍被占用）
+        if isOtherPlaying {
+            print("🎤 [MicCheck] Other audio playing, resetting idle timer")
+            micIdleStartTime = nil
+            return
+        }
+        
+        // 检查当前 audio session 是否被中断
+        if shouldSilence {
+            print("🎤 [MicCheck] Should silence hint, resetting idle timer")
+            micIdleStartTime = nil
+            return
+        }
+        
+        // 麦克风当前空闲，开始或继续计时
+        if micIdleStartTime == nil {
+            micIdleStartTime = Date()
+            print("🎤 [MicCheck] Mic appears idle, starting \(Int(micIdleRequiredSeconds))s countdown")
+            return
+        }
+        
+        // 检查是否已持续空闲足够时间
+        let idleDuration = Date().timeIntervalSince(micIdleStartTime!)
+        if idleDuration < micIdleRequiredSeconds {
+            print("🎤 [MicCheck] Idle \(String(format: "%.1f", idleDuration))s / \(Int(micIdleRequiredSeconds))s")
+            return
+        }
+        
+        // 持续空闲足够时间，尝试激活确认
+        print("🎤 [MicCheck] Idle time reached, attempting session activation")
+        do {
+            try session.setCategory(.playAndRecord, mode: .default, options: [])
+            print("🎤 [MicCheck] setCategory succeeded")
+            try session.setActive(true, options: [])
+            print("🎤 [MicCheck] setActive(true) succeeded")
+            try session.setActive(false, options: .notifyOthersOnDeactivation)
+            print("🎤 [MicCheck] setActive(false) succeeded")
+            
+            print("✅ [MicCheck] Mic confirmed available after \(Int(micIdleRequiredSeconds))s idle")
+            DispatchQueue.main.async { [weak self] in
+                self?.handleMicBecameAvailable()
+            }
+        } catch {
+            print("❌ [MicCheck] Session activation failed: \(error.localizedDescription)")
+            print("❌ [MicCheck] Resetting idle timer, will retry")
+            micIdleStartTime = nil
+        }
+    }
+    
+    private func handleMicBecameAvailable() {
+        print("🎤 ========== HANDLE MIC BECAME AVAILABLE ==========")
+        print("🎤 [MicAvail] micCheckTimer running: \(micCheckTimer != nil)")
+        print("🎤 [MicAvail] showInterruptionWarning: \(showInterruptionWarning)")
+        print("🎤 [MicAvail] autoResumeOnMicAvailable: \(autoResumeOnMicAvailable)")
+        print("🎤 [MicAvail] interruptionType.canAutoResume: \(interruptionType.canAutoResume)")
+        
+        // 防止重复调用：检查 timer 是否还在运行
+        guard micCheckTimer != nil || showInterruptionWarning else {
+            print("🎤 [MicAvail] Guard failed: no timer and no warning, returning")
+            return
+        }
+        
+        stopMicAvailabilityCheck()
+        
+        guard showInterruptionWarning,
+              autoResumeOnMicAvailable,
+              interruptionType.canAutoResume else {
+            print("🎤 [MicAvail] Conditions not met, not resuming")
+            return
+        }
+        
+        print("🎤 [MicAvail] All conditions met, calling dismissWarningAndResume")
+        dismissWarningAndResume()
+        print("🎤 ========== MIC AVAILABLE HANDLING DONE ==========")
     }
     
     // MARK: - Long Press to Stop
@@ -598,9 +845,27 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
     // MARK: - Recording Groups (for UI display)
     
     var recordingGroups: [RecordingGroup] {
-        recordings.sorted { $0.createdAt > $1.createdAt }.map { recording in
-            RecordingGroup(mainRecording: recording, segments: [])
+        // 按 baseName 分组
+        var groupedByBase: [String: [Recording]] = [:]
+        for recording in recordings {
+            let base = recording.baseName
+            groupedByBase[base, default: []].append(recording)
         }
+        
+        // 构建 RecordingGroup
+        var groups: [RecordingGroup] = []
+        for (_, recordingsInGroup) in groupedByBase {
+            // 按 segmentIndex 排序（0=主文件在前）
+            let sorted = recordingsInGroup.sorted { $0.segmentIndex < $1.segmentIndex }
+            
+            guard let main = sorted.first else { continue }
+            let segments = Array(sorted.dropFirst())
+            
+            groups.append(RecordingGroup(mainRecording: main, segments: segments))
+        }
+        
+        // 按主录音创建时间倒序排列
+        return groups.sorted { $0.mainRecording.createdAt > $1.mainRecording.createdAt }
     }
     
     func deleteRecordingGroup(_ group: RecordingGroup) {
@@ -895,8 +1160,9 @@ enum InterruptionType: Equatable {
     
     var canAutoResume: Bool {
         switch self {
-        case .audioInterrupted, .encodeError:
-            return true
+        case .audioInterrupted(let reason):
+            // 仅特定中断原因支持自动恢复
+            return reason.canAutoResume
         default:
             return false
         }
@@ -936,6 +1202,22 @@ enum AudioInterruptionReason: Equatable {
         case .phoneCall: return "Phone Call"
         case .alarm: return "Alarm"
         case .other(let code): return "System (\(code))"
+        }
+    }
+    
+    /// 是否支持自动恢复（含通知回退）
+    /// 仅用户主动触发且结束后可恢复的中断类型返回 true
+    var canAutoResume: Bool {
+        switch self {
+        case .siriActivated, .phoneCall, .alarm:
+            // 推荐：用户主动触发，结束后可恢复
+            return true
+        case .default, .unknown:
+            // 可选：尝试恢复
+            return true
+        case .appWasSuspended, .builtInMicMuted, .routeDisconnected, .other:
+            // 不推荐：大概率失败或需要用户操作硬件
+            return false
         }
     }
     

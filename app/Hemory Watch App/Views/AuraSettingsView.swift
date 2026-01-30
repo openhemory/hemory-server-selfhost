@@ -12,6 +12,9 @@ struct AuraSettingsView: View {
 
     // Auto resume setting
     @AppStorage("autoResumeAfterInterruption") private var autoResume = true
+    
+    // Auto resume when mic becomes available
+    @AppStorage("autoResumeOnMicAvailable") private var autoResumeOnMic = true
 
     var body: some View {
         ZStack {
@@ -40,6 +43,13 @@ struct AuraSettingsView: View {
                             label: "Auto Resume",
                             sublabel: "Continue recording after interruption",
                             isOn: $autoResume
+                        )
+                        
+                        // Auto Resume on Mic Available Toggle
+                        AuraSettingsToggle(
+                            label: "Auto Resume on Mic",
+                            sublabel: "Resume when mic becomes available",
+                            isOn: $autoResumeOnMic
                         )
 
                         AuraSettingsItem(
