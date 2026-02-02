@@ -105,10 +105,6 @@ class AudioRecorder: NSObject, ObservableObject {
             throw RecordingError.alreadyRecording
         }
         
-        // 检查配额
-        guard !storage.isQuotaExceeded() else {
-            throw RecordingError.quotaExceeded
-        }
        // 检查麦克风权限
         let hasPermission = await checkMicrophonePermission()
         guard hasPermission else {
@@ -378,7 +374,6 @@ enum RecordingError: Error, LocalizedError {
     case alreadyRecording
     case notRecording
     case permissionDenied
-    case quotaExceeded
     case prepareFailed
     case startFailed
     case fileNotFound
@@ -389,7 +384,6 @@ enum RecordingError: Error, LocalizedError {
         case .alreadyRecording: return "Already recording"
         case .notRecording: return "Not recording"
         case .permissionDenied: return "Microphone permission denied"
-        case .quotaExceeded: return "Storage quota exceeded"
         case .prepareFailed: return "Failed to prepare recorder"
         case .startFailed: return "Failed to start recording"
         case .fileNotFound: return "Recording file not found"

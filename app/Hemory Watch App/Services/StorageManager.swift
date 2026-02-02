@@ -5,7 +5,6 @@
 //  存储管理器 - 管理录音文件和队列的存储
 //  - 使用 Library/Application Support 目录
 //  - 设置 NSURLIsExcludedFromBackupKey
-//  - 配额管理 (200MB)
 //
 
 import Foundation
@@ -14,9 +13,6 @@ class StorageManager {
     static let shared = StorageManager()
     
     // MARK: - 配置
-    
-    /// Watch 端存储配额 (200 MB)
-    let storageQuotaMB: Double = 200
     
     /// 大文件阈值 (10 MB)
     let largeFileThresholdBytes: Int64 = 10 * 1024 * 1024
@@ -152,7 +148,8 @@ class StorageManager {
         return size > largeFileThresholdBytes
     }
     
-    // MARK: - 配额 
+    // MARK: - 存储统计
+    
     /// 获取当前已使用的存储空间 (MB)
     func usedStorageMB() -> Double {
         let fm = FileManager.default
@@ -175,25 +172,6 @@ class StorageManager {
         }
         
         return Double(totalSize) / (1024 * 1024)
-    }
-    
-    /// 获取剩余可用配额 (MB)
-    func availableQuotaMB() -> Double {
-        return max(0, storageQuotaMB - usedStorageMB())
-    }
-    
-    /// 检查是否超过配额
-    func isQuotaExceeded() -> Bool {
-        return usedStorageMB() >= storageQuotaMB
-    }
-    
-    /// 检查是否有足够空间录制指定时长（估算）
-    /// - Parameter durationMinutes: 预计录制时长（分钟）
-    /// - Returns: 是否有足够空间
-    func hasSpaceForRecording(durationMinutes: Int) -> Bool {
-        // 48kbps AAC 约 360KB/分钟
-        let estimatedSizeMB = Double(durationMinutes) * 0.36
-        return availableQuotaMB() >= estimatedSizeMB
     }
     
     // MARK: - JSON 持久化（原子写入）

@@ -18,7 +18,6 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
     @Published var syncingRecordingID: UUID?
     @Published var syncProgress: Double = 0
     @Published var showLowBatteryWarning = false
-    @Published var showLowStorageWarning = false
     @Published var showInterruptionWarning = false
     @Published var interruptionMessage = ""
     @Published var warningMessage = ""
@@ -183,11 +182,6 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
     
     func startRecording(retryCount: Int = 0) {
         guard !isRecording && !isPreparing else { return }
-        
-        if storage.isQuotaExceeded() {
-            showStorageFullWarning()
-            return
-        }
         
         // 立即设置准备状态，提供 UI 反馈
         isPreparing = true
@@ -535,12 +529,9 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         }
         
         showLowBatteryWarning = !isCharging && batteryLevel >= 0 && batteryLevel <= lowBatteryThreshold
-        showLowStorageWarning = storage.availableQuotaMB() < 10
         
         if showLowBatteryWarning {
             warningMessage = "Low battery: \(Int(batteryLevel * 100))%"
-        } else if showLowStorageWarning {
-            warningMessage = "Low storage: \(Int(storage.availableQuotaMB()))MB"
         } else {
             warningMessage = ""
         }
@@ -615,12 +606,6 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
             }
             print("✅ ========== INTERRUPTION END HANDLING DONE ==========")
         }
-    }
-    
-    private func showStorageFullWarning() {
-        showInterruptionWarning = true
-        interruptionMessage = "Storage full - cannot record"
-        WKInterfaceDevice.current().play(.failure)
     }
     
     private func showTooShortWarning() {
