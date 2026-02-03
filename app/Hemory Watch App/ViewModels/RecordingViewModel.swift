@@ -109,6 +109,7 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         setupSafetyMonitoring()
         setupExtendedRuntimeCallbacks()
         setupRecordingManagerObserver()
+        setupAzureUploadCallback()
         
         // 延迟执行后台任务，避免阻塞启动
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
@@ -178,6 +179,62 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
                 self?.objectWillChange.send()
             }
             .store(in: &cancellables)
+    }
+    
+    private func setupAzureUploadCallback() {
+        // 设置 segment 切分回调
+        AzureBlobUploader.shared.onSegmentRotate = { [weak self] in
+            guard let self = self, self.isRecording else { return }
+            print("☁️ [RecordingVM] Azure triggered segment rotation at \(self.elapsedSeconds)s")
+            self.splitAndUploadSegment()
+        }
+    }
+    
+    /// 切分当前录音并上传 segment（由 AzureBlobUploader 定时触发）
+    private func splitAndUploadSegment() {
+        guard isRecording, let currentFileName = pendingFileName else { return }
+        
+        print("🔄 [RecordingVM] Splitting segment at \(elapsedSeconds)s")
+        
+        // 保存当前状态
+        let segmentIndex = sessionSegmentIndex
+        let savedBase = sessionBaseFileName
+        let savedStartTime = sessionStartTime
+        previousSegmentsDuration += elapsedSeconds
+        
+        // 停止当前录音
+        audioRecorder?.stop()
+        
+        // 等待文件写入完成后上传
+        let tempURL = storage.tempRecordingURL(for: currentFileName)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+            guard let self = self else { return }
+            
+            // 将临时文件移动到正式目录
+            do {
+                try self.storage.finalizeRecording(fileName: currentFileName)
+                let finalURL = self.storage.recordingURL(for: currentFileName)
+                
+                // 上传到 Azure
+                print("☁️ [RecordingVM] Uploading segment \(segmentIndex): \(currentFileName)")
+                AzureBlobUploader.shared.uploadSegmentFile(fileURL: finalURL, segmentIndex: segmentIndex)
+            } catch {
+                print("❌ [RecordingVM] Failed to finalize segment: \(error)")
+            }
+            
+            // 恢复会话状态并开始新的 segment
+            self.sessionBaseFileName = savedBase
+            self.sessionStartTime = savedStartTime
+            self.audioRecorder = nil
+            self.pendingRecordingID = nil
+            self.pendingFileName = nil
+            self.elapsedSeconds = 0
+            self.recordingStartTime = nil
+            self.pausedDuration = 0
+            
+            // 开始下一个 segment
+            self.startRecording()
+        }
     }
     
     func startRecording(retryCount: Int = 0) {
@@ -256,6 +313,9 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
                 isPaused = false
                 isPreparing = false  // 准备完成
                 wasInterrupted = false  // 成功开始录音，重置中断标志
+                
+                // 开始流式上传到 Azure
+                AzureBlobUploader.shared.startStreamingUpload(baseFileName: fileName)
                 elapsedSeconds = 0
                 pausedDuration = 0
                 
@@ -333,6 +393,10 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         isPaused = false
         stopTimer()
         stopSafetyTimer()
+        
+        // 停止流式上传到 Azure
+        AzureBlobUploader.shared.stopStreamingUpload()
+        
         // 停止 ExtendedRuntimeSession
         extendedRuntimeManager.stopSession()
         audioRecorder?.stop()
@@ -357,6 +421,9 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         
         // 保存当前会话状态
         previousSegmentsDuration += elapsedSeconds
+        
+        // 停止流式上传到 Azure（中断时也上传最后一个segment）
+        AzureBlobUploader.shared.stopStreamingUpload()
         
         isRecording = false
         isPaused = false
@@ -424,6 +491,10 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
             resetRecordingState()
             return
         }
+        
+        // 上传最后一个 segment 到 Azure
+        print("☁️ [RecordingVM] Uploading final segment: \(fileName)")
+        AzureBlobUploader.shared.uploadSegmentFile(fileURL: finalURL, segmentIndex: sessionSegmentIndex)
         
         let recording = Recording(
             id: recordingID,
@@ -549,9 +620,8 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
             
             let reasonValue = userInfo[AVAudioSessionInterruptionReasonKey] as? UInt
             let reason = AudioInterruptionReason(from: reasonValue)
-            let wasSuspended = userInfo[AVAudioSessionInterruptionWasSuspendedKey] as? Bool ?? false
             
-            print("⚠️ [Interrupt] Reason value: \(reasonValue.map { String($0) } ?? "nil"), wasSuspended: \(wasSuspended)")
+            print("⚠️ [Interrupt] Reason value: \(reasonValue.map { String($0) } ?? "nil")")
             
             let device = WKInterfaceDevice.current()
             let batteryLevel = device.batteryLevel
@@ -562,7 +632,7 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
             if !isCharging && batteryLevel >= 0 && batteryLevel <= lowBatteryThreshold {
                 print("⚠️ [Interrupt] Resolved: Low battery caused interruption")
                 interruptionType = .lowBattery
-            } else if wasSuspended {
+            } else if reason == .appWasSuspended {
                 interruptionType = .audioInterrupted(reason: .appWasSuspended)
             } else {
                 interruptionType = .audioInterrupted(reason: reason)
