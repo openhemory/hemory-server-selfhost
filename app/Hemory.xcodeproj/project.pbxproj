@@ -71,32 +71,35 @@
 		A10000010000000000000062 /* BackgroundURLSessionManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000062 /* BackgroundURLSessionManager.swift */; };
 		A10000010000000000000063 /* TaskQueueDebugView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000063 /* TaskQueueDebugView.swift */; };
 		A10000010000000000000064 /* ShakeGesture.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000064 /* ShakeGesture.swift */; };
-		SHA2001001001001001001A1 /* SHA256.swift in Sources */ = {isa = PBXBuildFile; fileRef = SHA2001001001001001001A2 /* SHA256.swift */; };
 		A10000010000000000000070 /* RecordingCardSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000070 /* RecordingCardSettingsView.swift */; };
 		A10000010000000000000071 /* RecordingCardSettingsViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000071 /* RecordingCardSettingsViewModel.swift */; };
 		A10000010000000000000072 /* RecordingCardFilesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000072 /* RecordingCardFilesView.swift */; };
 		A10000010000000000000073 /* WatchSyncView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000073 /* WatchSyncView.swift */; };
 		A10000010000000000000074 /* DevicePriorityService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000074 /* DevicePriorityService.swift */; };
 		AA72CF2DA6D224373CC86831 /* SwiftUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 0B6BE3CC2EDC0C924694D4CF /* SwiftUI.framework */; };
+		APLY001001001001001001A1 /* AuraAudioPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = APLY001001001001001001A2 /* AuraAudioPlayer.swift */; };
+		AREC001001001001001001A1 /* AudioRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = AREC001001001001001001A2 /* AudioRecorder.swift */; };
+		AZUP001001001001001001A1 /* AzureBlobUploader.swift in Sources */ = {isa = PBXBuildFile; fileRef = AZUP001001001001001001A2 /* AzureBlobUploader.swift */; };
 		B10000010000000000000001 /* HemoryWatchApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000010000000000000001 /* HemoryWatchApp.swift */; };
 		B10000010000000000000003 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B20000010000000000000003 /* Assets.xcassets */; };
 		B789418C3EF2EEB84225897C /* StartRecordingIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = BCA25EFE785D9DEFA2C29A31 /* StartRecordingIntent.swift */; };
 		B7C3218BB7FE71157902B002 /* WatchSessionManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 93BEBE7EE32EF16C11AC5BB0 /* WatchSessionManager.swift */; };
 		B9F66C39E7802052C6C489D1 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C6BE1B20388DAEBF833AD351 /* Foundation.framework */; };
+		CRC3001001001001001001A1 /* CRC32.swift in Sources */ = {isa = PBXBuildFile; fileRef = CRC3001001001001001001A2 /* CRC32.swift */; };
 		E08D9FF2310EDBAC3A222EDB /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 1B2CB96D0FA828F744764E70 /* Assets.xcassets */; };
 		E6E9CB8A9EBC0F26AA22E8A6 /* MemoriesListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 248866B40A7CFD6EBFABBA35 /* MemoriesListView.swift */; };
 		EBD91E29A69D9310B1F21EBC /* AuraSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F253838E6ED84A6CCD38B8DE /* AuraSettingsView.swift */; };
 		EXTRT001001001001001001A1 /* ExtendedRuntimeManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = EXTRT001001001001001001A2 /* ExtendedRuntimeManager.swift */; };
-		STRG001001001001001001A1 /* StorageManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = STRG001001001001001001A2 /* StorageManager.swift */; };
-		AREC001001001001001001A1 /* AudioRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = AREC001001001001001001A2 /* AudioRecorder.swift */; };
-		SLOG001001001001001001A1 /* SyncLogger.swift in Sources */ = {isa = PBXBuildFile; fileRef = SLOG001001001001001001A2 /* SyncLogger.swift */; };
-		M4AR001001001001001001A1 /* M4ARepairService.swift in Sources */ = {isa = PBXBuildFile; fileRef = M4AR001001001001001001A2 /* M4ARepairService.swift */; };
-		CRC3001001001001001001A1 /* CRC32.swift in Sources */ = {isa = PBXBuildFile; fileRef = CRC3001001001001001001A2 /* CRC32.swift */; };
-		APLY001001001001001001A1 /* AuraAudioPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = APLY001001001001001001A2 /* AuraAudioPlayer.swift */; };
 		F4AAE65134F26DC4582B2EBE /* AddCalendarSourceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE63E7A5B2B40480D191768D /* AddCalendarSourceView.swift */; };
 		F50A66EB3AA8DF74CE0B372C /* TopicDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7585FE0CC0C6D8A0171A1ECF /* TopicDetailView.swift */; };
 		F9A6E4EC2C0F14B2A85C5EA1 /* AuraPlaybackDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CDEE987D0C79976A76C2E4D5 /* AuraPlaybackDetailView.swift */; };
+		LOGM001001001001001001A1 /* LogManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = LOGM001001001001001001A2 /* LogManager.swift */; };
 		LOGO001001001001001001A1 /* HemoryLogoShape.swift in Sources */ = {isa = PBXBuildFile; fileRef = LOGO001001001001001001A2 /* HemoryLogoShape.swift */; };
+		LOGV001001001001001001A1 /* LogViewerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = LOGV001001001001001001A2 /* LogViewerView.swift */; };
+		M4AR001001001001001001A1 /* M4ARepairService.swift in Sources */ = {isa = PBXBuildFile; fileRef = M4AR001001001001001001A2 /* M4ARepairService.swift */; };
+		SHA2001001001001001001A1 /* SHA256.swift in Sources */ = {isa = PBXBuildFile; fileRef = SHA2001001001001001001A2 /* SHA256.swift */; };
+		SLOG001001001001001001A1 /* SyncLogger.swift in Sources */ = {isa = PBXBuildFile; fileRef = SLOG001001001001001001A2 /* SyncLogger.swift */; };
+		STRG001001001001001001A1 /* StorageManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = STRG001001001001001001A2 /* StorageManager.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -144,9 +147,7 @@
 /* Begin PBXFileReference section */
 		0435F502591A2BAE6AB0FAF9 /* CalendarManager.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CalendarManager.swift; sourceTree = "<group>"; };
 		0A1FCFB95B5EC9FF4809FD4F /* Recording.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Recording.swift; path = Models/Recording.swift; sourceTree = "<group>"; };
-		0A1FCFB95B5EC9FF4809FD50 /* RecordingV2.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = RecordingV2.swift; path = Models/RecordingV2.swift; sourceTree = "<group>"; };
 		0A1FCFB95B5EC9FF4809FD51 /* SyncQueue.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SyncQueue.swift; path = Models/SyncQueue.swift; sourceTree = "<group>"; };
-		0A1FCFB95B5EC9FF4809FD52 /* SyncQueueV2.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SyncQueueV2.swift; path = Models/SyncQueueV2.swift; sourceTree = "<group>"; };
 		0B6BE3CC2EDC0C924694D4CF /* SwiftUI.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; path = SwiftUI.framework; sourceTree = "<group>"; };
 		1B2CB96D0FA828F744764E70 /* Assets.xcassets */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		248866B40A7CFD6EBFABBA35 /* MemoriesListView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MemoriesListView.swift; path = Views/MemoriesListView.swift; sourceTree = "<group>"; };
@@ -155,6 +156,7 @@
 		2808B795FEF0F585E7130485 /* CalendarSourceView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CalendarSourceView.swift; sourceTree = "<group>"; };
 		2D4FCA164485542B722932E7 /* CalendarSyncManager.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CalendarSyncManager.swift; sourceTree = "<group>"; };
 		2D6CE5BB133FCAB60CB546A5 /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		32FAC4A42F33425000A3FA1C /* Hemory Watch App.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "Hemory Watch App.entitlements"; sourceTree = "<group>"; };
 		3CDBB27A6F244884CC652D2F /* SyncStatisticsView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SyncStatisticsView.swift; sourceTree = "<group>"; };
 		4444FC33CAD57D7476EC8D79 /* RecordingViewModel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = RecordingViewModel.swift; path = ViewModels/RecordingViewModel.swift; sourceTree = "<group>"; };
 		44EE3093FB586088788D1DBE /* CalendarView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CalendarView.swift; sourceTree = "<group>"; };
@@ -222,27 +224,30 @@
 		A20000010000000000000072 /* RecordingCardFilesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingCardFilesView.swift; sourceTree = "<group>"; };
 		A20000010000000000000073 /* WatchSyncView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchSyncView.swift; sourceTree = "<group>"; };
 		A20000010000000000000074 /* DevicePriorityService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DevicePriorityService.swift; sourceTree = "<group>"; };
+		APLY001001001001001001A2 /* AuraAudioPlayer.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AuraAudioPlayer.swift; path = Services/AuraAudioPlayer.swift; sourceTree = "<group>"; };
+		AREC001001001001001001A2 /* AudioRecorder.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AudioRecorder.swift; path = Services/AudioRecorder.swift; sourceTree = "<group>"; };
+		AZUP001001001001001001A2 /* AzureBlobUploader.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AzureBlobUploader.swift; path = Services/AzureBlobUploader.swift; sourceTree = "<group>"; };
 		B20000010000000000000000 /* Hemory Watch App.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Hemory Watch App.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		B20000010000000000000001 /* HemoryWatchApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HemoryWatchApp.swift; sourceTree = "<group>"; };
 		B20000010000000000000003 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		BCA25EFE785D9DEFA2C29A31 /* StartRecordingIntent.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = StartRecordingIntent.swift; path = Intents/StartRecordingIntent.swift; sourceTree = "<group>"; };
 		C6BE1B20388DAEBF833AD351 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = Platforms/WatchOS.platform/Developer/SDKs/WatchOS11.0.sdk/System/Library/Frameworks/Foundation.framework; sourceTree = DEVELOPER_DIR; };
 		CDEE987D0C79976A76C2E4D5 /* AuraPlaybackDetailView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AuraPlaybackDetailView.swift; path = Views/AuraPlaybackDetailView.swift; sourceTree = "<group>"; };
+		CRC3001001001001001001A2 /* CRC32.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CRC32.swift; path = "Hemory Watch App/Utils/CRC32.swift"; sourceTree = SOURCE_ROOT; };
 		D111C356ABDA9821E0E025A4 /* CalendarIntegrationExample.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CalendarIntegrationExample.swift; sourceTree = "<group>"; };
 		DE63E7A5B2B40480D191768D /* AddCalendarSourceView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AddCalendarSourceView.swift; sourceTree = "<group>"; };
 		DE92D8425D3C2E587487F7C7 /* Hemory Watch Widget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = "Hemory Watch Widget.appex"; sourceTree = BUILT_PRODUCTS_DIR; };
 		E48E8C31225FA01A94877098 /* HemoryShortcuts.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = HemoryShortcuts.swift; path = Intents/HemoryShortcuts.swift; sourceTree = "<group>"; };
 		E9D09C68B4C27DEEADCC7160 /* CalendarIntegrationExample.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CalendarIntegrationExample.swift; sourceTree = "<group>"; };
 		EXTRT001001001001001001A2 /* ExtendedRuntimeManager.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ExtendedRuntimeManager.swift; path = Services/ExtendedRuntimeManager.swift; sourceTree = "<group>"; };
-		STRG001001001001001001A2 /* StorageManager.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = StorageManager.swift; path = Services/StorageManager.swift; sourceTree = "<group>"; };
-		AREC001001001001001001A2 /* AudioRecorder.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AudioRecorder.swift; path = Services/AudioRecorder.swift; sourceTree = "<group>"; };
-		SLOG001001001001001001A2 /* SyncLogger.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SyncLogger.swift; path = Services/SyncLogger.swift; sourceTree = "<group>"; };
-		M4AR001001001001001001A2 /* M4ARepairService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = M4ARepairService.swift; path = Services/M4ARepairService.swift; sourceTree = "<group>"; };
-		CRC3001001001001001001A2 /* CRC32.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CRC32.swift; path = "Hemory Watch App/Utils/CRC32.swift"; sourceTree = SOURCE_ROOT; };
-		APLY001001001001001001A2 /* AuraAudioPlayer.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AuraAudioPlayer.swift; path = Services/AuraAudioPlayer.swift; sourceTree = "<group>"; };
-		SHA2001001001001001001A2 /* SHA256.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SHA256.swift; sourceTree = "<group>"; };
 		F253838E6ED84A6CCD38B8DE /* AuraSettingsView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AuraSettingsView.swift; path = Views/AuraSettingsView.swift; sourceTree = "<group>"; };
+		LOGM001001001001001001A2 /* LogManager.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = LogManager.swift; path = Services/LogManager.swift; sourceTree = "<group>"; };
 		LOGO001001001001001001A2 /* HemoryLogoShape.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = HemoryLogoShape.swift; sourceTree = "<group>"; };
+		LOGV001001001001001001A2 /* LogViewerView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = LogViewerView.swift; path = Views/LogViewerView.swift; sourceTree = "<group>"; };
+		M4AR001001001001001001A2 /* M4ARepairService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = M4ARepairService.swift; path = Services/M4ARepairService.swift; sourceTree = "<group>"; };
+		SHA2001001001001001001A2 /* SHA256.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SHA256.swift; sourceTree = "<group>"; };
+		SLOG001001001001001001A2 /* SyncLogger.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SyncLogger.swift; path = Services/SyncLogger.swift; sourceTree = "<group>"; };
+		STRG001001001001001001A2 /* StorageManager.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = StorageManager.swift; path = Services/StorageManager.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -276,6 +281,14 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		32FAC4A32F333F2200A3FA1C /* Recovered References */ = {
+			isa = PBXGroup;
+			children = (
+				CRC3001001001001001001A2 /* CRC32.swift */,
+			);
+			name = "Recovered References";
+			sourceTree = "<group>";
+		};
 		43B99149E5C2A3DCB54A4E7A /* Views */ = {
 			isa = PBXGroup;
 			children = (
@@ -284,6 +297,7 @@
 				49B7E086D214A70749497AD0 /* WatchMainView.swift */,
 				248866B40A7CFD6EBFABBA35 /* MemoriesListView.swift */,
 				F253838E6ED84A6CCD38B8DE /* AuraSettingsView.swift */,
+				LOGV001001001001001001A2 /* LogViewerView.swift */,
 			);
 			name = Views;
 			sourceTree = "<group>";
@@ -349,6 +363,7 @@
 				A40000010000000000000099 /* Products */,
 				A1881B33754B72A8FD58E15E /* Frameworks */,
 				856EEA3B232B9CBEEA8CF3CC /* Hemory Watch Widget */,
+				32FAC4A32F333F2200A3FA1C /* Recovered References */,
 			);
 			sourceTree = "<group>";
 		};
@@ -553,6 +568,7 @@
 		B40000010000000000000001 /* Hemory Watch App */ = {
 			isa = PBXGroup;
 			children = (
+				32FAC4A42F33425000A3FA1C /* Hemory Watch App.entitlements */,
 				B20000010000000000000001 /* HemoryWatchApp.swift */,
 				B40000010000000000000002 /* Resources */,
 				9FAB37B57C80721A1B6C6094 /* Models */,
@@ -589,8 +605,10 @@
 				93BEBE7EE32EF16C11AC5BB0 /* WatchSessionManager.swift */,
 				EXTRT001001001001001001A2 /* ExtendedRuntimeManager.swift */,
 				STRG001001001001001001A2 /* StorageManager.swift */,
+				AZUP001001001001001001A2 /* AzureBlobUploader.swift */,
 				AREC001001001001001001A2 /* AudioRecorder.swift */,
 				SLOG001001001001001001A2 /* SyncLogger.swift */,
+				LOGM001001001001001001A2 /* LogManager.swift */,
 				APLY001001001001001001A2 /* AuraAudioPlayer.swift */,
 				M4AR001001001001001001A2 /* M4ARepairService.swift */,
 			);
@@ -831,8 +849,11 @@
 				B7C3218BB7FE71157902B002 /* WatchSessionManager.swift in Sources */,
 				EXTRT001001001001001001A1 /* ExtendedRuntimeManager.swift in Sources */,
 				STRG001001001001001001A1 /* StorageManager.swift in Sources */,
+				AZUP001001001001001001A1 /* AzureBlobUploader.swift in Sources */,
 				AREC001001001001001001A1 /* AudioRecorder.swift in Sources */,
 				SLOG001001001001001001A1 /* SyncLogger.swift in Sources */,
+				LOGM001001001001001001A1 /* LogManager.swift in Sources */,
+				LOGV001001001001001001A1 /* LogViewerView.swift in Sources */,
 				CRC3001001001001001001A1 /* CRC32.swift in Sources */,
 				APLY001001001001001001A1 /* AuraAudioPlayer.swift in Sources */,
 				M4AR001001001001001001A1 /* M4ARepairService.swift in Sources */,
@@ -872,7 +893,7 @@
 				ASSETCATALOG_COMPILER_WIDGET_BACKGROUND_COLOR_NAME = WidgetBackground;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = "Hemory Watch Widget/Info.plist";
-				PRODUCT_BUNDLE_IDENTIFIER = com.hemory.app.watchkitapp.widget;
+				PRODUCT_BUNDLE_IDENTIFIER = com.hemory.app.watch.widget;
 				PRODUCT_NAME = "Hemory Watch Widget";
 				SDKROOT = watchos;
 				SKIP_INSTALL = YES;
@@ -1065,6 +1086,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = "Hemory Watch App/Hemory Watch App.entitlements";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = KCS8N3QJ92;
@@ -1076,7 +1098,7 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.hemory.app.watchkitapp;
+				PRODUCT_BUNDLE_IDENTIFIER = com.hemory.app.watch;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = watchos;
 				SWIFT_VERSION = 5.0;
@@ -1089,6 +1111,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = "Hemory Watch App/Hemory Watch App.entitlements";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = KCS8N3QJ92;
@@ -1100,7 +1123,7 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.hemory.app.watchkitapp;
+				PRODUCT_BUNDLE_IDENTIFIER = com.hemory.app.watch;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = watchos;
 				SWIFT_VERSION = 5.0;
@@ -1116,7 +1139,7 @@
 				ASSETCATALOG_COMPILER_WIDGET_BACKGROUND_COLOR_NAME = WidgetBackground;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = "Hemory Watch Widget/Info.plist";
-				PRODUCT_BUNDLE_IDENTIFIER = com.hemory.app.watchkitapp.widget;
+				PRODUCT_BUNDLE_IDENTIFIER = com.hemory.app.watch.widget;
 				PRODUCT_NAME = "Hemory Watch Widget";
 				SDKROOT = watchos;
 				SKIP_INSTALL = YES;

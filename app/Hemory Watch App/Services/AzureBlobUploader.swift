@@ -45,7 +45,7 @@ class AzureBlobUploader: ObservableObject {
     
     private let networkMonitor = NWPathMonitor()
     private let networkQueue = DispatchQueue(label: "app.hemory.network")
-    @Published private(set) var isNetworkAvailable: Bool = true
+    @Published private(set) var isNetworkAvailable: Bool = false  // 默认 false，等待实际检测
     
     // MARK: - 离线缓存队列
     
@@ -86,18 +86,26 @@ class AzureBlobUploader: ObservableObject {
         networkMonitor.pathUpdateHandler = { [weak self] path in
             DispatchQueue.main.async {
                 let wasAvailable = self?.isNetworkAvailable ?? false
-                self?.isNetworkAvailable = path.status == .satisfied
+                let nowAvailable = path.status == .satisfied
+                self?.isNetworkAvailable = nowAvailable
                 
-                print("🌐 [AzureUpload] Network status: \(path.status == .satisfied ? "available" : "unavailable")")
+                LogManager.shared.info(.network, "Network status: \(nowAvailable ? "available" : "unavailable")")
                 
                 // 网络恢复时，处理待上传队列
-                if !wasAvailable && path.status == .satisfied {
-                    print("🌐 [AzureUpload] Network restored, processing pending uploads...")
+                if !wasAvailable && nowAvailable {
+                    LogManager.shared.info(.network, "Network restored, processing pending uploads...")
                     self?.processPendingUploads()
                 }
             }
         }
         networkMonitor.start(queue: networkQueue)
+        
+        // 立即获取当前网络状态
+        let currentPath = networkMonitor.currentPath
+        DispatchQueue.main.async { [weak self] in
+            self?.isNetworkAvailable = currentPath.status == .satisfied
+            LogManager.shared.info(.network, "Initial network status: \(currentPath.status == .satisfied ? "available" : "unavailable")")
+        }
     }
     
     // MARK: - 离线缓存管理
@@ -122,7 +130,7 @@ class AzureBlobUploader: ObservableObject {
             let data = try Data(contentsOf: pendingUploadsURL)
             pendingUploads = try JSONDecoder().decode([PendingUpload].self, from: data)
             pendingSegments = pendingUploads.count
-            print("📂 [AzureUpload] Loaded \(pendingUploads.count) pending uploads")
+            LogManager.shared.info(.azure, "Loaded \(pendingUploads.count) pending uploads")
             
             // 清理已不存在的文件
             cleanupOrphanedPendingUploads()
@@ -134,7 +142,7 @@ class AzureBlobUploader: ObservableObject {
                 }
             }
         } catch {
-            print("❌ [AzureUpload] Failed to load pending uploads: \(error)")
+            LogManager.shared.error(.azure, "Failed to load pending uploads: \(error)")
             pendingUploads = []
         }
     }
@@ -147,7 +155,7 @@ class AzureBlobUploader: ObservableObject {
                 self.pendingSegments = self.pendingUploads.count
             }
         } catch {
-            print("❌ [AzureUpload] Failed to save pending uploads: \(error)")
+            LogManager.shared.error(.azure, "Failed to save pending uploads: \(error)")
         }
     }
     
@@ -156,7 +164,7 @@ class AzureBlobUploader: ObservableObject {
         pendingUploads = pendingUploads.filter { upload in
             let exists = FileManager.default.fileExists(atPath: upload.localPath)
             if !exists {
-                print("🗑️ [AzureUpload] Removing orphaned pending upload: \(upload.blobName)")
+                LogManager.shared.warning(.azure, "Removing orphaned pending upload: \(upload.blobName)")
             }
             return exists
         }
@@ -169,7 +177,7 @@ class AzureBlobUploader: ObservableObject {
     private func addToPendingQueue(blobName: String, localPath: String, fileSize: Int64) {
         // 检查是否已存在
         if pendingUploads.contains(where: { $0.blobName == blobName }) {
-            print("⏭️ [AzureUpload] Already in pending queue: \(blobName)")
+            LogManager.shared.debug(.azure, "Already in pending queue: \(blobName)")
             return
         }
         
@@ -185,7 +193,7 @@ class AzureBlobUploader: ObservableObject {
         
         pendingUploads.append(pending)
         savePendingUploads()
-        print("📥 [AzureUpload] Added to pending queue: \(blobName)")
+        LogManager.shared.info(.azure, "Added to pending queue: \(blobName)")
     }
     
     private func removeFromPendingQueue(blobName: String) {
@@ -197,16 +205,16 @@ class AzureBlobUploader: ObservableObject {
     func processPendingUploads() {
         guard !isProcessingPendingUploads else { return }
         guard isNetworkAvailable else {
-            print("⏸️ [AzureUpload] Network unavailable, skipping pending uploads")
+            LogManager.shared.debug(.azure, "Network unavailable, skipping pending uploads")
             return
         }
         guard !pendingUploads.isEmpty else {
-            print("✅ [AzureUpload] No pending uploads")
+            LogManager.shared.debug(.azure, "No pending uploads")
             return
         }
         
         isProcessingPendingUploads = true
-        print("🔄 [AzureUpload] Processing \(pendingUploads.count) pending uploads...")
+        LogManager.shared.info(.azure, "Processing \(pendingUploads.count) pending uploads...")
         
         Task {
             // 复制一份避免遍历时修改
@@ -214,31 +222,31 @@ class AzureBlobUploader: ObservableObject {
             
             for upload in uploadsToProcess {
                 guard isNetworkAvailable else {
-                    print("⏸️ [AzureUpload] Network lost during processing, stopping")
+                    LogManager.shared.warning(.azure, "Network lost during processing, stopping")
                     break
                 }
                 
                 // 检查重试次数
                 guard upload.retryCount < PendingUpload.maxRetries else {
-                    print("❌ [AzureUpload] Max retries exceeded for: \(upload.blobName)")
+                    LogManager.shared.error(.azure, "Max retries exceeded for: \(upload.blobName)")
                     continue
                 }
                 
                 // 检查文件是否存在
                 guard FileManager.default.fileExists(atPath: upload.localPath) else {
-                    print("⚠️ [AzureUpload] File not found, removing from queue: \(upload.localPath)")
+                    LogManager.shared.warning(.azure, "File not found, removing from queue: \(upload.localPath)")
                     removeFromPendingQueue(blobName: upload.blobName)
                     continue
                 }
                 
                 do {
                     let fileData = try Data(contentsOf: URL(fileURLWithPath: upload.localPath))
-                    print("☁️ [AzureUpload] Retrying upload: \(upload.blobName) (\(fileData.count) bytes)")
+                    LogManager.shared.info(.azure, "Retrying upload: \(upload.blobName) (\(fileData.count) bytes)")
                     
                     let success = try await uploadBlob(data: fileData, blobName: upload.blobName)
                     
                     if success {
-                        print("✅ [AzureUpload] Pending upload succeeded: \(upload.blobName)")
+                        LogManager.shared.info(.azure, "Pending upload succeeded: \(upload.blobName)")
                         
                         // 上传成功，删除本地文件和队列项
                         try? FileManager.default.removeItem(atPath: upload.localPath)
@@ -249,7 +257,7 @@ class AzureBlobUploader: ObservableObject {
                         }
                     }
                 } catch {
-                    print("❌ [AzureUpload] Pending upload failed: \(upload.blobName) - \(error.localizedDescription)")
+                    LogManager.shared.error(.azure, "Pending upload failed: \(upload.blobName) - \(error.localizedDescription)")
                     
                     // 更新重试计数
                     if let idx = pendingUploads.firstIndex(where: { $0.id == upload.id }) {
@@ -264,7 +272,7 @@ class AzureBlobUploader: ObservableObject {
             }
             
             isProcessingPendingUploads = false
-            print("✅ [AzureUpload] Finished processing pending uploads, remaining: \(pendingUploads.count)")
+            LogManager.shared.info(.azure, "Finished processing pending uploads, remaining: \(pendingUploads.count)")
         }
     }
     
@@ -278,9 +286,9 @@ class AzureBlobUploader: ObservableObject {
         currentBaseFileName = baseFileName.replacingOccurrences(of: ".m4a", with: "")
         uploadedSegments = 0
         
-        print("☁️ [AzureUpload] Starting streaming session for: \(baseFileName)")
-        print("☁️ [AzureUpload] Segment duration: \(Int(segmentDurationSeconds))s (\(Int(segmentDurationSeconds / 60)) minutes)")
-        print("☁️ [AzureUpload] Network available: \(isNetworkAvailable)")
+        LogManager.shared.info(.azure, "Starting streaming session for: \(baseFileName)")
+        LogManager.shared.info(.azure, "Segment duration: \(Int(segmentDurationSeconds))s (\(Int(segmentDurationSeconds / 60)) minutes)")
+        LogManager.shared.info(.azure, "Network available: \(isNetworkAvailable)")
         
         // 启动定时器，每15分钟触发 segment 切分
         DispatchQueue.main.async { [weak self] in
@@ -295,7 +303,7 @@ class AzureBlobUploader: ObservableObject {
     func stopStreamingUpload() {
         guard isStreamingActive else { return }
         
-        print("☁️ [AzureUpload] Stopping streaming session...")
+        LogManager.shared.info(.azure, "Stopping streaming session")
         
         segmentTimer?.invalidate()
         segmentTimer = nil
@@ -313,7 +321,7 @@ class AzureBlobUploader: ObservableObject {
     
     /// 触发 segment 切分（由定时器调用）
     private func triggerSegmentRotation() {
-        print("🔄 [AzureUpload] Triggering segment rotation...")
+        LogManager.shared.info(.azure, "Triggering segment rotation")
         onSegmentRotate?()
     }
     
@@ -326,19 +334,18 @@ class AzureBlobUploader: ObservableObject {
         Task {
             do {
                 guard FileManager.default.fileExists(atPath: fileURL.path) else {
-                    print("⚠️ [AzureUpload] Segment file not found: \(fileURL.path)")
+                    LogManager.shared.warning(.azure, "Segment file not found: \(fileURL.path)")
                     return
                 }
                 
                 let fileData = try Data(contentsOf: fileURL)
                 let fileSize = Int64(fileData.count)
                 
-                print("☁️ [AzureUpload] Uploading segment \(segmentIndex): \(blobName) (\(fileData.count) bytes)")
-                print("☁️ [AzureUpload] Network available: \(isNetworkAvailable)")
+                LogManager.shared.info(.azure, "Uploading segment \(segmentIndex): \(blobName) (\(fileData.count) bytes)")
                 
                 // 检查网络状态
                 guard isNetworkAvailable else {
-                    print("📥 [AzureUpload] Network unavailable, caching segment \(segmentIndex) for later upload")
+                    LogManager.shared.warning(.azure, "Network unavailable, caching segment \(segmentIndex) for later upload")
                     addToPendingQueue(blobName: blobName, localPath: fileURL.path, fileSize: fileSize)
                     await MainActor.run {
                         self.status = .offline
@@ -353,13 +360,13 @@ class AzureBlobUploader: ObservableObject {
                         self.uploadedSegments += 1
                         self.status = .success
                     }
-                    print("✅ [AzureUpload] Segment \(segmentIndex) uploaded successfully")
+                    LogManager.shared.info(.azure, "Segment \(segmentIndex) uploaded successfully")
                     
                     // 上传成功后删除本地文件
                     try? FileManager.default.removeItem(at: fileURL)
                 }
             } catch {
-                print("❌ [AzureUpload] Segment \(segmentIndex) upload failed: \(error.localizedDescription)")
+                LogManager.shared.error(.azure, "Segment \(segmentIndex) upload failed: \(error.localizedDescription)")
                 
                 // 上传失败，加入待上传队列
                 if FileManager.default.fileExists(atPath: fileURL.path) {
@@ -381,7 +388,7 @@ class AzureBlobUploader: ObservableObject {
         let fileURL = storage.recordingURL(for: recording.fileName)
         
         guard FileManager.default.fileExists(atPath: fileURL.path) else {
-            print("❌ [AzureUpload] File not found: \(recording.fileName)")
+            LogManager.shared.error(.azure, "File not found: \(recording.fileName)")
             status = .failed(error: "File not found")
             return false
         }
@@ -390,22 +397,22 @@ class AzureBlobUploader: ObservableObject {
             let fileData = try Data(contentsOf: fileURL)
             let blobName = recording.fileName
             
-            print("☁️ [AzureUpload] Starting upload: \(blobName) (\(fileData.count) bytes)")
+            LogManager.shared.info(.azure, "Starting upload: \(blobName) (\(fileData.count) bytes)")
             status = .uploading(progress: 0)
             
             let success = try await uploadBlob(data: fileData, blobName: blobName)
             
             if success {
-                print("✅ [AzureUpload] Upload successful: \(blobName)")
+                LogManager.shared.info(.azure, "Upload successful: \(blobName)")
                 status = .success
                 return true
             } else {
-                print("❌ [AzureUpload] Upload failed: \(blobName)")
+                LogManager.shared.error(.azure, "Upload failed: \(blobName)")
                 status = .failed(error: "Upload failed")
                 return false
             }
         } catch {
-            print("❌ [AzureUpload] Error: \(error.localizedDescription)")
+            LogManager.shared.error(.azure, "Upload error: \(error.localizedDescription)")
             status = .failed(error: error.localizedDescription)
             return false
         }
@@ -453,7 +460,7 @@ class AzureBlobUploader: ObservableObject {
             status = .uploading(progress: 1.0)
             return true
         } else {
-            print("❌ [AzureUpload] HTTP \(httpResponse.statusCode)")
+            LogManager.shared.error(.azure, "HTTP error: \(httpResponse.statusCode)")
             throw AzureUploadError.httpError(statusCode: httpResponse.statusCode)
         }
     }

@@ -56,6 +56,7 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
     private var micIdleStartTime: Date?  // 麦克风开始空闲的时间
     private let micIdleRequiredSeconds: TimeInterval = 5.0  // 需要持续空闲的秒数
     private var wasInterrupted = false  // 标记是否因中断而尝试恢复
+    private var isSplittingSegment = false  // 标记是否正在切分 segment（避免 delegate 干扰）
     
     private let recordingManager = RecordingManager.shared
     private let syncManager = WatchSessionManager.shared
@@ -194,7 +195,10 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
     private func splitAndUploadSegment() {
         guard isRecording, let currentFileName = pendingFileName else { return }
         
-        print("🔄 [RecordingVM] Splitting segment at \(elapsedSeconds)s")
+        LogManager.shared.info(.recording, "Splitting segment at \(elapsedSeconds)s")
+        
+        // 标记正在切分，避免 audioRecorderDidFinishRecording 干扰
+        isSplittingSegment = true
         
         // 保存当前状态
         let segmentIndex = sessionSegmentIndex
@@ -202,11 +206,13 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         let savedStartTime = sessionStartTime
         previousSegmentsDuration += elapsedSeconds
         
+        // 停止计时器
+        stopTimer()
+        
         // 停止当前录音
         audioRecorder?.stop()
         
         // 等待文件写入完成后上传
-        let tempURL = storage.tempRecordingURL(for: currentFileName)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
             guard let self = self else { return }
             
@@ -216,10 +222,10 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
                 let finalURL = self.storage.recordingURL(for: currentFileName)
                 
                 // 上传到 Azure
-                print("☁️ [RecordingVM] Uploading segment \(segmentIndex): \(currentFileName)")
+                LogManager.shared.info(.recording, "Uploading segment \(segmentIndex): \(currentFileName)")
                 AzureBlobUploader.shared.uploadSegmentFile(fileURL: finalURL, segmentIndex: segmentIndex)
             } catch {
-                print("❌ [RecordingVM] Failed to finalize segment: \(error)")
+                LogManager.shared.error(.recording, "Failed to finalize segment: \(error)")
             }
             
             // 恢复会话状态并开始新的 segment
@@ -231,6 +237,8 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
             self.elapsedSeconds = 0
             self.recordingStartTime = nil
             self.pausedDuration = 0
+            self.isRecording = false  // 重置以便 startRecording 可以执行
+            self.isSplittingSegment = false  // 重置标志
             
             // 开始下一个 segment
             self.startRecording()
@@ -275,8 +283,7 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         currentSegmentIndex = sessionSegmentIndex
         
         let fileURL = storage.tempRecordingURL(for: fileName)
-        print("🎙️ [RecordingVM] Starting recording: \(fileName) (segment \(sessionSegmentIndex)), retry=\(retryCount)")
-        print("🎙️ [RecordingVM] File URL: \(fileURL.path)")
+        LogManager.shared.info(.recording, "Starting recording: \(fileName) (segment \(sessionSegmentIndex)), retry=\(retryCount)")
         
         let settings: [String: Any] = [
             AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
@@ -290,17 +297,11 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         do {
             let audioSession = AVAudioSession.sharedInstance()
             
-            print("🎙️ ========== START RECORDING AUDIO SETUP ==========")
-            print("🎙️ [StartRec] Current category: \(audioSession.category.rawValue)")
-            print("🎙️ [StartRec] isOtherAudioPlaying: \(audioSession.isOtherAudioPlaying)")
-            print("🎙️ [StartRec] secondaryAudioShouldBeSilencedHint: \(audioSession.secondaryAudioShouldBeSilencedHint)")
+            LogManager.shared.debug(.recording, "Audio session category: \(audioSession.category.rawValue)")
             
             // 确保设置正确的 category
             try audioSession.setCategory(.playAndRecord, mode: .default, options: [])
-            print("🎙️ [StartRec] setCategory succeeded")
-            
             try audioSession.setActive(true, options: [])
-            print("🎙️ [StartRec] setActive(true) succeeded")
             
             let recorder = try AVAudioRecorder(url: fileURL, settings: settings)
             recorder.delegate = self
@@ -324,23 +325,19 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
                 // 启动 ExtendedRuntimeSession 保持后台运行
                 extendedRuntimeManager.startSession()
                 WKInterfaceDevice.current().play(.start)
-                print("✅ [StartRec] Recording started successfully")
-                print("🎙️ ========== RECORDING STARTED ==========")
+                LogManager.shared.info(.recording, "Recording started successfully: \(fileName)")
             } else {
-                print("❌ [StartRec] prepareToRecord or record() returned false")
+                LogManager.shared.error(.recording, "prepareToRecord or record() returned false")
                 throw NSError(domain: "RecordingError", code: -1)
             }
         } catch {
-            print("❌ ========== START RECORDING FAILED ==========")
-            print("❌ [StartRec] Error: \(error)")
-            print("❌ [StartRec] Error domain: \((error as NSError).domain)")
-            print("❌ [StartRec] Error code: \((error as NSError).code)")
+            let nsError = error as NSError
+            LogManager.shared.error(.recording, "Start recording failed: \(nsError.domain) code=\(nsError.code) - \(error.localizedDescription)")
             
             // 如果是会话激活失败且重试次数未超限，延迟重试
-            let nsError = error as NSError
             let maxRetries = 3
             if nsError.code == 560557684 && retryCount < maxRetries {
-                print("🔄 [StartRec] Session activation failed, will retry in 1s (attempt \(retryCount + 1)/\(maxRetries))")
+                LogManager.shared.warning(.recording, "Session activation failed, will retry in 1s (attempt \(retryCount + 1)/\(maxRetries))")
                 isPreparing = false
                 // 保留会话状态，重试时继续作为子录音
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
@@ -412,12 +409,8 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
     /// 中断时停止录音，但保留会话状态以便恢复为子录音
     private func stopRecordingForInterruption() {
         guard isRecording else { return }
-        print("🛑 [RecordingVM] stopRecordingForInterruption called (preserving session)")
-        print("   sessionBaseFileName: \(sessionBaseFileName ?? "nil")")
-        print("   sessionSegmentIndex: \(sessionSegmentIndex)")
-        print("   pendingRecordingID: \(pendingRecordingID?.uuidString ?? "nil")")
-        print("   pendingFileName: \(pendingFileName ?? "nil")")
-        print("   elapsedSeconds: \(elapsedSeconds)")
+        LogManager.shared.info(.recording, "stopRecordingForInterruption called (preserving session)")
+        LogManager.shared.debug(.recording, "Session state - base: \(sessionBaseFileName ?? "nil"), segment: \(sessionSegmentIndex), elapsed: \(elapsedSeconds)s")
         
         // 保存当前会话状态
         previousSegmentsDuration += elapsedSeconds
@@ -443,7 +436,14 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
     }
     
     func audioRecorderDidFinishRecording(_ recorder: AVAudioRecorder, successfully flag: Bool) {
-        print("🎙️ [RecordingVM] audioRecorderDidFinishRecording called, success: \(flag)")
+        LogManager.shared.info(.recording, "audioRecorderDidFinishRecording called, success: \(flag), isSplittingSegment: \(isSplittingSegment)")
+        
+        // 如果是 segment 切分触发的，不执行 finalizeRecording
+        guard !isSplittingSegment else {
+            LogManager.shared.debug(.recording, "Skipping finalizeRecording (segment splitting in progress)")
+            return
+        }
+        
         DispatchQueue.main.async { self.finalizeRecording(success: flag) }
     }
     
@@ -456,14 +456,11 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
     }
     
     private func finalizeRecording(success: Bool) {
-        print("🎙️ [RecordingVM] finalizeRecording called, success: \(success)")
-        print("   pendingRecordingID: \(pendingRecordingID?.uuidString ?? "nil")")
-        print("   pendingFileName: \(pendingFileName ?? "nil")")
-        print("   elapsedSeconds: \(elapsedSeconds)")
+        LogManager.shared.info(.recording, "finalizeRecording called, success: \(success), fileName: \(pendingFileName ?? "nil"), elapsed: \(elapsedSeconds)s")
         
         guard let recordingID = pendingRecordingID,
               let fileName = pendingFileName else {
-            print("❌ [RecordingVM] No pending recording to finalize")
+            LogManager.shared.warning(.recording, "No pending recording to finalize")
             resetRecordingState()
             return
         }
@@ -480,6 +477,7 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         do {
             try storage.finalizeRecording(fileName: fileName)
         } catch {
+            LogManager.shared.error(.recording, "Failed to finalize recording: \(error)")
             resetRecordingState()
             return
         }
@@ -488,12 +486,13 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         
         guard let fileSize = storage.fileSize(for: fileName),
               let crc32 = CRC32.calculate(at: finalURL) else {
+            LogManager.shared.error(.recording, "Failed to get file size or CRC32")
             resetRecordingState()
             return
         }
         
         // 上传最后一个 segment 到 Azure
-        print("☁️ [RecordingVM] Uploading final segment: \(fileName)")
+        LogManager.shared.info(.recording, "Uploading final segment: \(fileName) (\(fileSize) bytes)")
         AzureBlobUploader.shared.uploadSegmentFile(fileURL: finalURL, segmentIndex: sessionSegmentIndex)
         
         let recording = Recording(
@@ -511,6 +510,7 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         
         recordingManager.add(recording)
         syncManager.autoSyncNewRecording(recording)
+        LogManager.shared.info(.recording, "Recording finalized: \(fileName), duration: \(elapsedSeconds)s")
         resetRecordingState()
     }
     

@@ -15,6 +15,9 @@ struct AuraSettingsView: View {
     
     // Auto resume when mic becomes available
     @AppStorage("autoResumeOnMicAvailable") private var autoResumeOnMic = true
+    
+    // Navigation state
+    @State private var showLogViewer = false
 
     var body: some View {
         ZStack {
@@ -66,6 +69,15 @@ struct AuraSettingsView: View {
                             label: "Storage",
                             value: "Cloud + Local"
                         )
+                        
+                        // Logs button
+                        AuraSettingsButton(
+                            label: "View Logs",
+                            sublabel: logsSublabel,
+                            icon: "doc.text"
+                        ) {
+                            showLogViewer = true
+                        }
 
                         AuraSettingsItem(
                             label: "Version",
@@ -78,6 +90,20 @@ struct AuraSettingsView: View {
             }
         }
         .toolbar(.hidden)
+        .fullScreenCover(isPresented: $showLogViewer) {
+            LogViewerView()
+        }
+    }
+    
+    private var logsSublabel: String {
+        let stats = LogManager.shared.getLogStats(for: Date())
+        if stats.total == 0 {
+            return "No logs today"
+        } else if stats.errors > 0 {
+            return "\(stats.total) entries, \(stats.errors) errors"
+        } else {
+            return "\(stats.total) entries today"
+        }
     }
 }
 
@@ -139,6 +165,45 @@ struct AuraSettingsItem: View {
             RoundedRectangle(cornerRadius: 10)
                 .stroke(AuraTheme.lavender.opacity(0.15), lineWidth: 1)
         )
+    }
+}
+
+// MARK: - Settings Button
+struct AuraSettingsButton: View {
+    let label: String
+    let sublabel: String
+    let icon: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(label)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundColor(AuraTheme.amber.opacity(0.85))
+
+                    Text(sublabel)
+                        .font(.system(size: 9))
+                        .foregroundColor(.white.opacity(0.4))
+                        .lineLimit(1)
+                }
+
+                Spacer()
+
+                Image(systemName: icon)
+                    .font(.system(size: 12))
+                    .foregroundColor(AuraTheme.lavender.opacity(0.6))
+            }
+            .padding(10)
+            .background(Color.white.opacity(0.03))
+            .cornerRadius(10)
+            .overlay(
+                RoundedRectangle(cornerRadius: 10)
+                    .stroke(AuraTheme.lavender.opacity(0.15), lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
     }
 }
 

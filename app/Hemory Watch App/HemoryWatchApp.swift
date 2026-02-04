@@ -21,6 +21,10 @@ struct HemoryWatchApp: App {
     @StateObject private var notificationDelegate = NotificationDelegate()
     
     init() {
+        // Initialize LogManager first
+        _ = LogManager.shared
+        LogManager.shared.info(.app, "Hemory Watch App starting...")
+        
         // Initialize WatchSessionManager early to establish connection with iPhone
         _ = WatchSessionManager.shared
         // Initialize ExtendedRuntimeManager early for background recording
@@ -41,13 +45,13 @@ struct HemoryWatchApp: App {
                     
                     // Ensure WCSession is active when app becomes active
                     if newPhase == .active {
-                        print("⌚️ [App] Scene became active, ensuring session is active...")
+                        LogManager.shared.info(.app, "Scene became active")
                         WatchSessionManager.shared.ensureSessionActive()
                         
                         // Check if we should resume recording from notification
                         if notificationDelegate.shouldResumeRecording {
                             notificationDelegate.shouldResumeRecording = false
-                            print("🔔 [App] Resuming recording from notification tap")
+                            LogManager.shared.info(.app, "Resuming recording from notification tap")
                             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
                                 recordingViewModel.startRecording()
                             }
