@@ -30,6 +30,11 @@ class StorageManager {
         appSupportDirectory.appendingPathComponent("recordings", isDirectory: true)
     }
     
+    /// 上传快照目录（用于 15 分钟上传的临时副本）
+    var uploadSnapshotsDirectory: URL {
+        appSupportDirectory.appendingPathComponent("upload_snapshots", isDirectory: true)
+    }
+    
     /// 临时文件目录（与录音目录相同，临时文件以 _ 开头）
     var tempDirectory: URL {
         recordingsDirectory
@@ -73,6 +78,13 @@ class StorageManager {
                 try fm.createDirectory(at: recordingsDirectory, withIntermediateDirectories: true)
                 try excludeFromBackup(url: recordingsDirectory)
                 print("📁 [Storage] Created recordings directory")
+            }
+            
+            // 创建上传快照目录
+            if !fm.fileExists(atPath: uploadSnapshotsDirectory.path) {
+                try fm.createDirectory(at: uploadSnapshotsDirectory, withIntermediateDirectories: true)
+                try excludeFromBackup(url: uploadSnapshotsDirectory)
+                print("📁 [Storage] Created upload snapshots directory")
             }
         } catch {
             print("❌ [Storage] Failed to create directories: \(error)")

@@ -240,6 +240,56 @@ class WatchSessionManager: NSObject, ObservableObject {
         return device.batteryState == .charging || device.batteryState == .full
     }
     
+    // MARK: - Log Sync to iPhone
+    
+    /// 发送日志内容到 iPhone（由 iPhone 上传到 iCloud）
+    func sendLogsToPhone(logContent: String, date: Date, completion: ((Bool) -> Void)? = nil) {
+        guard let session = session, session.activationState == .activated else {
+            print("[WatchSessionManager] Session not activated, cannot send logs")
+            completion?(false)
+            return
+        }
+        
+        let dateFormatter = DateFormatter()
+        dateFormatter.dateFormat = "yyyyMMdd"
+        let dateString = dateFormatter.string(from: date)
+        
+        let message: [String: Any] = [
+            "action": "syncLogs",
+            "logContent": logContent,
+            "logDate": dateString,
+            "timestamp": Date().timeIntervalSince1970
+        ]
+        
+        if session.isReachable {
+            session.sendMessage(message, replyHandler: { response in
+                let success = response["success"] as? Bool ?? false
+                print("[WatchSessionManager] Log sync response: \(success)")
+                completion?(success)
+            }, errorHandler: { error in
+                print("[WatchSessionManager] Log sync error: \(error.localizedDescription)")
+                // Fallback to transferUserInfo
+                session.transferUserInfo(message)
+                completion?(true) // UserInfo will be delivered eventually
+            })
+        } else {
+            // Phone not reachable, queue for later delivery
+            session.transferUserInfo(message)
+            print("[WatchSessionManager] Phone not reachable, queued logs via transferUserInfo")
+            completion?(true)
+        }
+    }
+    
+    /// 发送今天的日志到 iPhone
+    func syncTodayLogs() {
+        let logContent = LogManager.shared.getLogContent(for: Date()) ?? ""
+        guard !logContent.isEmpty else {
+            print("[WatchSessionManager] No logs to sync")
+            return
+        }
+        sendLogsToPhone(logContent: logContent, date: Date())
+    }
+    
     private func handleRequestFileList(replyHandler: @escaping ([String: Any]) -> Void) {
         let recordings = recordingManager.recordings
         var fileList: [[String: Any]] = []

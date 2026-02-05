@@ -410,7 +410,6 @@ struct AuraRingsView: View {
                 .opacity(glowOpacity)
             }
         }
-        .animation(.easeInOut(duration: 0.1), value: stopProgress)
         .onAppear {
             // 始终显示下弦月光晕（默认在底部）
             baseRotation = 180  // 底部位置
@@ -486,7 +485,6 @@ struct AuraGlowOverlay: View {
             .blur(radius: 2)
             .opacity(glowOpacity)
         }
-        .animation(.easeInOut(duration: 0.1), value: stopProgress)
         .onAppear {
             startGlowRotation()
             withAnimation(.easeInOut(duration: 0.5)) {

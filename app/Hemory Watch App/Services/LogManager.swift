@@ -77,9 +77,6 @@ class LogManager {
         timestampFormatter = DateFormatter()
         timestampFormatter.dateFormat = "yyyy-MM-dd HH:mm:ss.SSS"
         
-        createLogsDirectoriesIfNeeded()
-        cleanupOldLogs()
-        
         // 诊断 iCloud 状态
         let hasToken = fileManager.ubiquityIdentityToken != nil
         let containerURL = fileManager.url(forUbiquityContainerIdentifier: iCloudContainerID)
@@ -87,6 +84,16 @@ class LogManager {
         print("   - ubiquityIdentityToken: \(hasToken ? "present" : "nil")")
         print("   - containerURL: \(containerURL?.path ?? "nil")")
         print("   - isICloudAvailable: \(isICloudAvailable)")
+        print("   - iCloudLogsDirectory: \(iCloudLogsDirectory?.path ?? "nil")")
+        
+        createLogsDirectoriesIfNeeded()
+        cleanupOldLogs()
+        
+        // 验证目录创建结果
+        print("   - localLogsDirectory exists: \(fileManager.fileExists(atPath: localLogsDirectory.path))")
+        if let iCloudDir = iCloudLogsDirectory {
+            print("   - iCloudLogsDirectory exists: \(fileManager.fileExists(atPath: iCloudDir.path))")
+        }
         
         // 启动时同步本地日志到 iCloud
         syncLocalLogsToICloud()
@@ -317,8 +324,41 @@ class LogManager {
     
     // MARK: - 手动同步
     
+    /// 通过 WatchConnectivity 将日志发送到 iPhone（iPhone 会上传到 iCloud）
     func forceSync() {
-        syncLocalLogsToICloud()
+        syncLogsToPhone()
+    }
+    
+    /// 发送今天的日志到 iPhone
+    func syncLogsToPhone() {
+        guard let content = getLogContent(for: Date()), !content.isEmpty else {
+            print("[LogManager] No logs to sync")
+            return
+        }
+        
+        WatchSessionManager.shared.sendLogsToPhone(logContent: content, date: Date()) { success in
+            if success {
+                print("[LogManager] Logs sent to iPhone successfully")
+            } else {
+                print("[LogManager] Failed to send logs to iPhone")
+            }
+        }
+    }
+    
+    /// 发送指定日期的日志到 iPhone
+    func syncLogsToPhone(for date: Date) {
+        guard let content = getLogContent(for: date), !content.isEmpty else {
+            print("[LogManager] No logs to sync for \(date)")
+            return
+        }
+        
+        WatchSessionManager.shared.sendLogsToPhone(logContent: content, date: date) { success in
+            if success {
+                print("[LogManager] Logs for \(date) sent to iPhone successfully")
+            } else {
+                print("[LogManager] Failed to send logs for \(date) to iPhone")
+            }
+        }
     }
 }
 

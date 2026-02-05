@@ -24,6 +24,47 @@ class AuraAudioPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
         // 清除之前的错误
         playbackError = nil
         
+        // 诊断：检查文件是否存在
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: url.path) else {
+            print("❌ [AuraAudioPlayer] File not found: \(url.path)")
+            
+            // 检查临时文件是否存在（以 _ 开头）
+            let directory = url.deletingLastPathComponent()
+            let fileName = url.lastPathComponent
+            let tempFileName = "_\(fileName)"
+            let tempURL = directory.appendingPathComponent(tempFileName)
+            if fm.fileExists(atPath: tempURL.path) {
+                print("⚠️ [AuraAudioPlayer] Found temp file instead: \(tempURL.path)")
+                print("   Recording may not have been finalized properly")
+            }
+            
+            // 列出目录中的文件
+            if let files = try? fm.contentsOfDirectory(atPath: directory.path) {
+                print("📂 [AuraAudioPlayer] Files in directory:")
+                for file in files.prefix(10) {
+                    print("   - \(file)")
+                }
+                if files.count > 10 {
+                    print("   ... and \(files.count - 10) more")
+                }
+            }
+            
+            playbackError = "File not found"
+            return
+        }
+        
+        // 诊断：检查文件大小
+        if let attrs = try? fm.attributesOfItem(atPath: url.path),
+           let size = attrs[.size] as? Int64 {
+            print("📁 [AuraAudioPlayer] File size: \(size) bytes")
+            if size == 0 {
+                print("❌ [AuraAudioPlayer] File is empty")
+                playbackError = "File is empty"
+                return
+            }
+        }
+        
         do {
             let audioSession = AVAudioSession.sharedInstance()
             
@@ -32,6 +73,7 @@ class AuraAudioPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
             if audioSession.category != .playAndRecord {
                 try audioSession.setCategory(.playAndRecord, mode: .default, options: [])
             }
+            try audioSession.setActive(true, options: [])
             
             audioPlayer = try AVAudioPlayer(contentsOf: url)
             audioPlayer?.delegate = self
@@ -46,7 +88,10 @@ class AuraAudioPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 throw NSError(domain: "AuraAudioPlayer", code: -1, userInfo: [NSLocalizedDescriptionKey: "Failed to start playback"])
             }
         } catch {
+            let nsError = error as NSError
             print("❌ [AuraAudioPlayer] Error playing audio: \(error)")
+            print("   Domain: \(nsError.domain), Code: \(nsError.code)")
+            print("   File: \(url.path)")
             playbackError = "Cannot play audio"
             cleanup()
         }

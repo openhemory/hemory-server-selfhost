@@ -276,7 +276,22 @@ class RecordingManager: ObservableObject {
     
     private func loadRecordings() {
         if let store = storage.readJSONSafe(RecordingListStore.self, from: storage.recordingsListURL) {
-            recordings = store.recordings.sorted { $0.createdAt > $1.createdAt }
+            // 过滤掉文件不存在的记录
+            let validRecordings = store.recordings.filter { recording in
+                let fileExists = storage.recordingExists(fileName: recording.fileName)
+                if !fileExists {
+                    print("⚠️ [RecordingManager] Removing orphaned record (file not found): \(recording.fileName)")
+                }
+                return fileExists
+            }
+            recordings = validRecordings.sorted { $0.createdAt > $1.createdAt }
+            
+            // 如果有记录被清理，保存更新后的列表
+            if validRecordings.count < store.recordings.count {
+                print("🧹 [RecordingManager] Cleaned \(store.recordings.count - validRecordings.count) orphaned record(s)")
+                saveRecordings()
+            }
+            
             print("📂 [RecordingManager] Loaded \(recordings.count) recordings")
         }
     }

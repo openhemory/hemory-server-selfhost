@@ -86,6 +86,7 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
     private var sessionSegmentIndex: Int = 0  // 0=主文件, 1+=分段 _01, _02...
     private var previousSegmentsDuration: Int = 0
     private var sessionStartTime: Date?  // 录音会话开始时间
+    private var uploadSegmentIndex: Int = 0
     private var cancellables = Set<AnyCancellable>()
     private var isAudioSessionWarmedUp = false  // 音频会话预热标志
     
@@ -195,53 +196,26 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
     private func splitAndUploadSegment() {
         guard isRecording, let currentFileName = pendingFileName else { return }
         
-        LogManager.shared.info(.recording, "Splitting segment at \(elapsedSeconds)s")
+        let tempURL = storage.tempRecordingURL(for: currentFileName)
+        guard FileManager.default.fileExists(atPath: tempURL.path) else {
+            LogManager.shared.warning(.recording, "Temp file not found for snapshot upload: \(tempURL.path)")
+            return
+        }
         
-        // 标记正在切分，避免 audioRecorderDidFinishRecording 干扰
-        isSplittingSegment = true
+        uploadSegmentIndex += 1
+        let baseName = sessionBaseFileName ?? currentFileName.replacingOccurrences(of: ".m4a", with: "")
+        let snapshotName = "\(baseName)_u\(String(format: "%02d", uploadSegmentIndex)).m4a"
+        let snapshotURL = storage.uploadSnapshotsDirectory.appendingPathComponent(snapshotName)
         
-        // 保存当前状态
-        let segmentIndex = sessionSegmentIndex
-        let savedBase = sessionBaseFileName
-        let savedStartTime = sessionStartTime
-        previousSegmentsDuration += elapsedSeconds
-        
-        // 停止计时器
-        stopTimer()
-        
-        // 停止当前录音
-        audioRecorder?.stop()
-        
-        // 等待文件写入完成后上传
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
-            guard let self = self else { return }
-            
-            // 将临时文件移动到正式目录
-            do {
-                try self.storage.finalizeRecording(fileName: currentFileName)
-                let finalURL = self.storage.recordingURL(for: currentFileName)
-                
-                // 上传到 Azure
-                LogManager.shared.info(.recording, "Uploading segment \(segmentIndex): \(currentFileName)")
-                AzureBlobUploader.shared.uploadSegmentFile(fileURL: finalURL, segmentIndex: segmentIndex)
-            } catch {
-                LogManager.shared.error(.recording, "Failed to finalize segment: \(error)")
+        do {
+            if FileManager.default.fileExists(atPath: snapshotURL.path) {
+                try FileManager.default.removeItem(at: snapshotURL)
             }
-            
-            // 恢复会话状态并开始新的 segment
-            self.sessionBaseFileName = savedBase
-            self.sessionStartTime = savedStartTime
-            self.audioRecorder = nil
-            self.pendingRecordingID = nil
-            self.pendingFileName = nil
-            self.elapsedSeconds = 0
-            self.recordingStartTime = nil
-            self.pausedDuration = 0
-            self.isRecording = false  // 重置以便 startRecording 可以执行
-            self.isSplittingSegment = false  // 重置标志
-            
-            // 开始下一个 segment
-            self.startRecording()
+            try FileManager.default.copyItem(at: tempURL, to: snapshotURL)
+            LogManager.shared.info(.recording, "Uploading snapshot segment \(uploadSegmentIndex): \(snapshotName)")
+            AzureBlobUploader.shared.uploadSegmentFile(fileURL: snapshotURL, segmentIndex: uploadSegmentIndex)
+        } catch {
+            LogManager.shared.error(.recording, "Failed to create snapshot segment: \(error)")
         }
     }
     
@@ -269,6 +243,7 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
             sessionSegmentIndex = 0
             sessionStartTime = startTime
             previousSegmentsDuration = 0
+            uploadSegmentIndex = 0
             // 主文件不带后缀
             fileName = "\(sessionBaseFileName!).m4a"
         } else {
@@ -402,6 +377,7 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         sessionSegmentIndex = 0
         sessionStartTime = nil
         previousSegmentsDuration = 0
+        uploadSegmentIndex = 0
         wasInterrupted = false  // 用户手动停止，清除中断标志
         WKInterfaceDevice.current().play(.stop)
     }
@@ -865,7 +841,7 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         
         stopHoldTimer?.invalidate()
         let startTime = Date()
-        stopHoldTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] timer in
+        stopHoldTimer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] timer in
             guard let self = self, self.isPreparingToStop else {
                 timer.invalidate()
                 return

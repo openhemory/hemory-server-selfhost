@@ -694,6 +694,12 @@ extension WatchConnectivityService: WCSessionDelegate {
         }
     }
     
+    nonisolated func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any]) {
+        Task { @MainActor in
+            handleMessage(userInfo)
+        }
+    }
+    
     @MainActor
     @discardableResult
     private func handleMessage(_ message: [String: Any]) -> [String: Any] {
@@ -712,9 +718,112 @@ extension WatchConnectivityService: WCSessionDelegate {
             NotificationCenter.default.post(name: .watchRecordingStopped, object: message["duration"])
             return ["status": "ok"]
             
+        case "syncLogs":
+            return handleSyncLogs(message)
+            
         default:
             return ["status": "unknown action"]
         }
+    }
+    
+    // MARK: - Watch Logs Sync to iCloud
+    
+    @MainActor
+    private func handleSyncLogs(_ message: [String: Any]) -> [String: Any] {
+        guard let logContent = message["logContent"] as? String,
+              let logDate = message["logDate"] as? String else {
+            return ["success": false, "error": "Missing log content or date"]
+        }
+        
+        print("[WatchSync] Received logs from Watch for date: \(logDate)")
+        
+        let success = saveWatchLogsToICloud(content: logContent, dateString: logDate)
+        return ["success": success]
+    }
+    
+    private func saveWatchLogsToICloud(content: String, dateString: String) -> Bool {
+        let fileManager = FileManager.default
+        let iCloudContainerID = "iCloud.app.hemory"
+        
+        // 获取 iCloud 容器
+        guard let containerURL = fileManager.url(forUbiquityContainerIdentifier: iCloudContainerID) else {
+            print("[WatchSync] iCloud container not available, saving locally")
+            return saveWatchLogsLocally(content: content, dateString: dateString)
+        }
+        
+        let logsDir = containerURL.appendingPathComponent("Documents/watch_logs", isDirectory: true)
+        
+        // 创建目录
+        if !fileManager.fileExists(atPath: logsDir.path) {
+            do {
+                try fileManager.createDirectory(at: logsDir, withIntermediateDirectories: true)
+            } catch {
+                print("[WatchSync] Failed to create iCloud logs directory: \(error)")
+                return saveWatchLogsLocally(content: content, dateString: dateString)
+            }
+        }
+        
+        let logFileName = "hemory_watch_\(dateString).log"
+        let logFileURL = logsDir.appendingPathComponent(logFileName)
+        
+        do {
+            // 如果文件已存在，追加内容；否则创建新文件
+            if fileManager.fileExists(atPath: logFileURL.path) {
+                let existingContent = try String(contentsOf: logFileURL, encoding: .utf8)
+                let mergedContent = mergeLogContent(existing: existingContent, new: content)
+                try mergedContent.write(to: logFileURL, atomically: true, encoding: .utf8)
+            } else {
+                try content.write(to: logFileURL, atomically: true, encoding: .utf8)
+            }
+            
+            print("[WatchSync] Watch logs saved to iCloud: \(logFileName)")
+            return true
+        } catch {
+            print("[WatchSync] Failed to save logs to iCloud: \(error)")
+            return saveWatchLogsLocally(content: content, dateString: dateString)
+        }
+    }
+    
+    private func saveWatchLogsLocally(content: String, dateString: String) -> Bool {
+        let documentsPath = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let logsDir = documentsPath.appendingPathComponent("watch_logs", isDirectory: true)
+        
+        do {
+            if !FileManager.default.fileExists(atPath: logsDir.path) {
+                try FileManager.default.createDirectory(at: logsDir, withIntermediateDirectories: true)
+            }
+            
+            let logFileName = "hemory_watch_\(dateString).log"
+            let logFileURL = logsDir.appendingPathComponent(logFileName)
+            
+            if FileManager.default.fileExists(atPath: logFileURL.path) {
+                let existingContent = try String(contentsOf: logFileURL, encoding: .utf8)
+                let mergedContent = mergeLogContent(existing: existingContent, new: content)
+                try mergedContent.write(to: logFileURL, atomically: true, encoding: .utf8)
+            } else {
+                try content.write(to: logFileURL, atomically: true, encoding: .utf8)
+            }
+            
+            print("[WatchSync] Watch logs saved locally: \(logFileName)")
+            return true
+        } catch {
+            print("[WatchSync] Failed to save logs locally: \(error)")
+            return false
+        }
+    }
+    
+    /// 合并日志内容，避免重复行
+    private func mergeLogContent(existing: String, new: String) -> String {
+        let existingLines = Set(existing.components(separatedBy: "\n"))
+        let newLines = new.components(separatedBy: "\n")
+        
+        var result = existing
+        for line in newLines {
+            if !line.isEmpty && !existingLines.contains(line) {
+                result += "\n" + line
+            }
+        }
+        return result
     }
 }
 

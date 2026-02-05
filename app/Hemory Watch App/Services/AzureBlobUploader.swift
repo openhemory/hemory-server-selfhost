@@ -34,7 +34,8 @@ class AzureBlobUploader: ObservableObject {
     // MARK: - Segment 上传配置
     
     let segmentDurationSeconds: TimeInterval = 900.0  // 15分钟一个segment
-    private var segmentTimer: Timer?
+    private var segmentTimer: DispatchSourceTimer?
+    private let segmentTimerQueue = DispatchQueue(label: "app.hemory.segmenttimer")
     private var currentBaseFileName: String?
     private var isStreamingActive: Bool = false
     
@@ -175,9 +176,22 @@ class AzureBlobUploader: ObservableObject {
     }
     
     private func addToPendingQueue(blobName: String, localPath: String, fileSize: Int64) {
-        // 检查是否已存在
-        if pendingUploads.contains(where: { $0.blobName == blobName }) {
-            LogManager.shared.debug(.azure, "Already in pending queue: \(blobName)")
+        // 检查是否已存在，如果存在则更新重试计数
+        if let existingIndex = pendingUploads.firstIndex(where: { $0.blobName == blobName }) {
+            pendingUploads[existingIndex].retryCount += 1
+            pendingUploads[existingIndex].lastAttemptAt = Date()
+            // 更新本地路径（可能文件位置变化）
+            pendingUploads[existingIndex] = PendingUpload(
+                id: pendingUploads[existingIndex].id,
+                blobName: blobName,
+                localPath: localPath,
+                fileSize: fileSize,
+                createdAt: pendingUploads[existingIndex].createdAt,
+                retryCount: pendingUploads[existingIndex].retryCount,
+                lastAttemptAt: Date()
+            )
+            savePendingUploads()
+            LogManager.shared.debug(.azure, "Updated pending queue item: \(blobName), retryCount: \(pendingUploads[existingIndex].retryCount)")
             return
         }
         
@@ -219,6 +233,9 @@ class AzureBlobUploader: ObservableObject {
         Task {
             // 复制一份避免遍历时修改
             let uploadsToProcess = pendingUploads
+            var successCount = 0
+            var failedCount = 0
+            var removedCount = 0
             
             for upload in uploadsToProcess {
                 guard isNetworkAvailable else {
@@ -226,9 +243,12 @@ class AzureBlobUploader: ObservableObject {
                     break
                 }
                 
-                // 检查重试次数
+                // 检查重试次数，超过最大次数则移除
                 guard upload.retryCount < PendingUpload.maxRetries else {
-                    LogManager.shared.error(.azure, "Max retries exceeded for: \(upload.blobName)")
+                    LogManager.shared.error(.azure, "Max retries (\(PendingUpload.maxRetries)) exceeded, removing: \(upload.blobName)")
+                    try? FileManager.default.removeItem(atPath: upload.localPath)
+                    removeFromPendingQueue(blobName: upload.blobName)
+                    removedCount += 1
                     continue
                 }
                 
@@ -236,12 +256,21 @@ class AzureBlobUploader: ObservableObject {
                 guard FileManager.default.fileExists(atPath: upload.localPath) else {
                     LogManager.shared.warning(.azure, "File not found, removing from queue: \(upload.localPath)")
                     removeFromPendingQueue(blobName: upload.blobName)
+                    removedCount += 1
+                    continue
+                }
+                
+                // 检查文件可读性
+                guard FileManager.default.isReadableFile(atPath: upload.localPath) else {
+                    LogManager.shared.warning(.azure, "File not readable, removing from queue: \(upload.localPath)")
+                    removeFromPendingQueue(blobName: upload.blobName)
+                    removedCount += 1
                     continue
                 }
                 
                 do {
                     let fileData = try Data(contentsOf: URL(fileURLWithPath: upload.localPath))
-                    LogManager.shared.info(.azure, "Retrying upload: \(upload.blobName) (\(fileData.count) bytes)")
+                    LogManager.shared.info(.azure, "Retrying upload (\(upload.retryCount + 1)/\(PendingUpload.maxRetries)): \(upload.blobName) (\(fileData.count) bytes)")
                     
                     let success = try await uploadBlob(data: fileData, blobName: upload.blobName)
                     
@@ -251,6 +280,7 @@ class AzureBlobUploader: ObservableObject {
                         // 上传成功，删除本地文件和队列项
                         try? FileManager.default.removeItem(atPath: upload.localPath)
                         removeFromPendingQueue(blobName: upload.blobName)
+                        successCount += 1
                         
                         await MainActor.run {
                             self.uploadedSegments += 1
@@ -258,6 +288,7 @@ class AzureBlobUploader: ObservableObject {
                     }
                 } catch {
                     LogManager.shared.error(.azure, "Pending upload failed: \(upload.blobName) - \(error.localizedDescription)")
+                    failedCount += 1
                     
                     // 更新重试计数
                     if let idx = pendingUploads.firstIndex(where: { $0.id == upload.id }) {
@@ -272,7 +303,7 @@ class AzureBlobUploader: ObservableObject {
             }
             
             isProcessingPendingUploads = false
-            LogManager.shared.info(.azure, "Finished processing pending uploads, remaining: \(pendingUploads.count)")
+            LogManager.shared.info(.azure, "Finished processing pending uploads - success: \(successCount), failed: \(failedCount), removed: \(removedCount), remaining: \(pendingUploads.count)")
         }
     }
     
@@ -290,13 +321,18 @@ class AzureBlobUploader: ObservableObject {
         LogManager.shared.info(.azure, "Segment duration: \(Int(segmentDurationSeconds))s (\(Int(segmentDurationSeconds / 60)) minutes)")
         LogManager.shared.info(.azure, "Network available: \(isNetworkAvailable)")
         
-        // 启动定时器，每15分钟触发 segment 切分
-        DispatchQueue.main.async { [weak self] in
-            guard let self = self else { return }
-            self.segmentTimer = Timer.scheduledTimer(withTimeInterval: self.segmentDurationSeconds, repeats: true) { [weak self] _ in
+        // 使用 DispatchSourceTimer 替代 Timer，确保后台也能触发
+        let timer = DispatchSource.makeTimerSource(queue: segmentTimerQueue)
+        timer.schedule(deadline: .now() + segmentDurationSeconds, repeating: segmentDurationSeconds)
+        timer.setEventHandler { [weak self] in
+            DispatchQueue.main.async {
                 self?.triggerSegmentRotation()
             }
         }
+        timer.resume()
+        segmentTimer = timer
+        
+        LogManager.shared.info(.azure, "Segment timer started")
     }
     
     /// 停止流式上传会话（录音结束时调用）
@@ -305,7 +341,7 @@ class AzureBlobUploader: ObservableObject {
         
         LogManager.shared.info(.azure, "Stopping streaming session")
         
-        segmentTimer?.invalidate()
+        segmentTimer?.cancel()
         segmentTimer = nil
         
         isStreamingActive = false
@@ -332,27 +368,41 @@ class AzureBlobUploader: ObservableObject {
         let blobName = fileURL.lastPathComponent
         
         Task {
-            do {
-                guard FileManager.default.fileExists(atPath: fileURL.path) else {
-                    LogManager.shared.warning(.azure, "Segment file not found: \(fileURL.path)")
-                    return
+            // 校验文件存在性
+            guard FileManager.default.fileExists(atPath: fileURL.path) else {
+                LogManager.shared.error(.azure, "Segment file not found, cannot upload: \(fileURL.path)")
+                await MainActor.run {
+                    self.status = .failed(error: "File not found")
                 }
-                
+                return
+            }
+            
+            // 校验文件可读性
+            guard FileManager.default.isReadableFile(atPath: fileURL.path) else {
+                LogManager.shared.error(.azure, "Segment file not readable: \(fileURL.path)")
+                await MainActor.run {
+                    self.status = .failed(error: "File not readable")
+                }
+                return
+            }
+            
+            // 校验文件大小
+            guard let attrs = try? FileManager.default.attributesOfItem(atPath: fileURL.path),
+                  let fileSize = attrs[.size] as? Int64,
+                  fileSize > 0 else {
+                LogManager.shared.error(.azure, "Segment file is empty or cannot get size: \(fileURL.path)")
+                await MainActor.run {
+                    self.status = .failed(error: "File is empty")
+                }
+                return
+            }
+            
+            do {
                 let fileData = try Data(contentsOf: fileURL)
-                let fileSize = Int64(fileData.count)
                 
                 LogManager.shared.info(.azure, "Uploading segment \(segmentIndex): \(blobName) (\(fileData.count) bytes)")
                 
-                // 检查网络状态
-                guard isNetworkAvailable else {
-                    LogManager.shared.warning(.azure, "Network unavailable, caching segment \(segmentIndex) for later upload")
-                    addToPendingQueue(blobName: blobName, localPath: fileURL.path, fileSize: fileSize)
-                    await MainActor.run {
-                        self.status = .offline
-                    }
-                    return
-                }
-                
+                // 直接尝试上传，不依赖网络状态检测（watchOS 后台网络状态可能不准确）
                 let success = try await uploadBlob(data: fileData, blobName: blobName)
                 
                 if success {
@@ -362,7 +412,7 @@ class AzureBlobUploader: ObservableObject {
                     }
                     LogManager.shared.info(.azure, "Segment \(segmentIndex) uploaded successfully")
                     
-                    // 上传成功后删除本地文件
+                    // 上传成功后删除本地快照文件
                     try? FileManager.default.removeItem(at: fileURL)
                 }
             } catch {
@@ -375,6 +425,8 @@ class AzureBlobUploader: ObservableObject {
                     await MainActor.run {
                         self.status = .failed(error: error.localizedDescription)
                     }
+                } else {
+                    LogManager.shared.error(.azure, "Segment file disappeared during upload: \(fileURL.path)")
                 }
             }
         }
