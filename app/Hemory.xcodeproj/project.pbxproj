@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		CLKF001001001001001001A1 /* ClockFaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CLKF001001001001001001A2 /* ClockFaceView.swift */; };
 		082C7C37B0B69DCCFFE03755 /* BreathingAuraView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B69BED5C9ED04D988BEBD6D /* BreathingAuraView.swift */; };
 		12C223BDB002F5544A7ECD1D /* WatchMainView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49B7E086D214A70749497AD0 /* WatchMainView.swift */; };
 		1C3E00CA07F366E7BDBD0079 /* CalendarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 44EE3093FB586088788D1DBE /* CalendarView.swift */; };
@@ -162,6 +163,7 @@
 		44EE3093FB586088788D1DBE /* CalendarView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CalendarView.swift; sourceTree = "<group>"; };
 		49B7E086D214A70749497AD0 /* WatchMainView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = WatchMainView.swift; path = Views/WatchMainView.swift; sourceTree = "<group>"; };
 		4B69BED5C9ED04D988BEBD6D /* BreathingAuraView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = BreathingAuraView.swift; path = Views/BreathingAuraView.swift; sourceTree = "<group>"; };
+		CLKF001001001001001001A2 /* ClockFaceView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ClockFaceView.swift; path = Views/ClockFaceView.swift; sourceTree = "<group>"; };
 		7017417315571BAE2C9BCC0E /* HemoryWidget.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = HemoryWidget.swift; sourceTree = "<group>"; };
 		7585FE0CC0C6D8A0171A1ECF /* TopicDetailView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TopicDetailView.swift; sourceTree = "<group>"; };
 		93BEBE7EE32EF16C11AC5BB0 /* WatchSessionManager.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = WatchSessionManager.swift; path = Services/WatchSessionManager.swift; sourceTree = "<group>"; };
@@ -293,6 +295,7 @@
 			isa = PBXGroup;
 			children = (
 				4B69BED5C9ED04D988BEBD6D /* BreathingAuraView.swift */,
+				CLKF001001001001001001A2 /* ClockFaceView.swift */,
 				CDEE987D0C79976A76C2E4D5 /* AuraPlaybackDetailView.swift */,
 				49B7E086D214A70749497AD0 /* WatchMainView.swift */,
 				248866B40A7CFD6EBFABBA35 /* MemoriesListView.swift */,
@@ -859,6 +862,7 @@
 				M4AR001001001001001001A1 /* M4ARepairService.swift in Sources */,
 				9AF6C0022909D2A140179C7C /* RecordingViewModel.swift in Sources */,
 				082C7C37B0B69DCCFFE03755 /* BreathingAuraView.swift in Sources */,
+				CLKF001001001001001001A1 /* ClockFaceView.swift in Sources */,
 				F9A6E4EC2C0F14B2A85C5EA1 /* AuraPlaybackDetailView.swift in Sources */,
 				12C223BDB002F5544A7ECD1D /* WatchMainView.swift in Sources */,
 				E6E9CB8A9EBC0F26AA22E8A6 /* MemoriesListView.swift in Sources */,
@@ -1087,6 +1091,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = "Hemory Watch App/Hemory Watch App.entitlements";
+				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = KCS8N3QJ92;
@@ -1100,6 +1105,7 @@
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.hemory.app.watch;
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				PROVISIONING_PROFILE_SPECIFIER = "";
 				SDKROOT = watchos;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = 4;
@@ -1112,6 +1118,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = "Hemory Watch App/Hemory Watch App.entitlements";
+				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = KCS8N3QJ92;
@@ -1125,6 +1132,7 @@
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.hemory.app.watch;
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				PROVISIONING_PROFILE_SPECIFIER = "";
 				SDKROOT = watchos;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = 4;

@@ -88,14 +88,23 @@ struct BreathingAuraView: View {
                     Spacer()
                 }
 
-                // Breathing aura in center - with long press gesture
-                AuraRingsView(
-                    isActive: isActive,
-                    screenSize: screenSize,
-                    crownRotationBoost: crownRotationBoost,
-                    isPreparingToStop: viewModel.isPreparingToStop,
-                    stopProgress: viewModel.stopProgress
-                )
+                // Center content: Clock with Aura glow overlay
+                ZStack {
+                    // Clock face - always shown
+                    ClockFaceView(screenSize: screenSize)
+                    
+                    // Aura glow rings overlay - shown when recording
+                    if isActive {
+                        AuraGlowOverlay(
+                            screenSize: screenSize,
+                            crownRotationBoost: crownRotationBoost,
+                            isPreparingToStop: viewModel.isPreparingToStop,
+                            stopProgress: viewModel.stopProgress
+                        )
+                        .transition(.opacity)
+                    }
+                }
+                .animation(.easeInOut(duration: 0.5), value: isActive)
                 .contentShape(Circle())
                 .gesture(
                     DragGesture(minimumDistance: 0)
@@ -436,6 +445,62 @@ struct AuraRingsView: View {
                 .repeatForever(autoreverses: false)
         ) {
             baseRotation = 180 + 360  // 从底部开始转一圈
+        }
+    }
+}
+
+// MARK: - Aura Glow Overlay (光晕叠加层 - 用于时钟上方)
+struct AuraGlowOverlay: View {
+    let screenSize: CGFloat
+    var crownRotationBoost: Double = 0
+    var isPreparingToStop: Bool = false
+    var stopProgress: Double = 0
+
+    @State private var baseRotation: Double = 180
+    @State private var glowOpacity: Double = 0.0
+
+    private var glowRotation: Double {
+        baseRotation + crownRotationBoost
+    }
+
+    var body: some View {
+        let clockSize = screenSize * 0.85
+
+        ZStack {
+            // Primary glow arc
+            MoonGlowArc(
+                size: clockSize,
+                glowColor: Color(red: 0.2, green: 0.5, blue: 1.0),
+                progress: isPreparingToStop ? stopProgress : 0.0
+            )
+            .rotationEffect(.degrees(glowRotation))
+            .opacity(glowOpacity)
+
+            // Secondary glow layer
+            MoonGlowArc(
+                size: clockSize * 0.98,
+                glowColor: Color(red: 0.3, green: 0.6, blue: 1.0).opacity(0.6),
+                progress: isPreparingToStop ? stopProgress : 0.0
+            )
+            .rotationEffect(.degrees(glowRotation))
+            .blur(radius: 2)
+            .opacity(glowOpacity)
+        }
+        .animation(.easeInOut(duration: 0.1), value: stopProgress)
+        .onAppear {
+            startGlowRotation()
+            withAnimation(.easeInOut(duration: 0.5)) {
+                glowOpacity = 1.0
+            }
+        }
+    }
+
+    private func startGlowRotation() {
+        withAnimation(
+            Animation.linear(duration: 8.0)
+                .repeatForever(autoreverses: false)
+        ) {
+            baseRotation = 180 + 360
         }
     }
 }
