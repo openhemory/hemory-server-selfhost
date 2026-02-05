@@ -2,7 +2,7 @@
 //  ClockFaceView.swift
 //  Hemory Watch App
 //
-//  时钟表盘视图 - 在非录音状态时显示
+//  时钟表盘视图 - 始终显示
 //  设计风格与 BreathingAuraView 的月球主题一致
 //
 
@@ -12,11 +12,17 @@ import SwiftUI
 struct ClockFaceView: View {
     let screenSize: CGFloat
     
-    // 时间状态
-    @State private var currentTime = Date()
-    
-    // 定时器更新时间
-    let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1.0)) { timeline in
+            ClockFaceContent(screenSize: screenSize, currentTime: timeline.date)
+        }
+    }
+}
+
+// MARK: - Clock Face Content
+struct ClockFaceContent: View {
+    let screenSize: CGFloat
+    let currentTime: Date
     
     private var calendar: Calendar { Calendar.current }
     
@@ -151,9 +157,6 @@ struct ClockFaceView: View {
                 .fill(AuraTheme.amber)
                 .frame(width: 6, height: 6)
                 .shadow(color: AuraTheme.amber.opacity(0.5), radius: 4)
-        }
-        .onReceive(timer) { time in
-            currentTime = time
         }
     }
 }
