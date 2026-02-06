@@ -1,0 +1,111 @@
+# Hemory Spec 清单
+
+> 版本: 1.3 | 更新: 2026-02-06
+
+---
+
+## 1. Spec 类型
+
+| 类型 | 路径格式 | 说明 |
+|------|----------|------|
+| **Arch** | `arch/<endpoint>/spec.md` | 技术架构约束 |
+| **Local** | `local/<endpoint>/<layer>_<capability>/spec.md` | 单端改动 |
+| **Domain** | `domain/<domain>/<capability>/spec.md` | 跨端协作 |
+
+**端点 (endpoint)**: iosapp, watchapp, router, worker
+
+**层级 (layer)**:
+| 层级 | 说明 |
+|------|------|
+| **ui** | UI 展示、交互、视觉反馈 |
+| **app** | 业务流程编排、用例协调 |
+| **dom** | 核心业务逻辑、领域模型 |
+| **inf** | 基础设施：存储、网络、认证 |
+| **int** | 外部系统集成 |
+| **ops** | 运维可观测：健康检查、日志、监控 |
+
+---
+
+## 2. Arch Spec
+
+| ID | 说明 |
+|----|------|
+| `spec.arch.global` | 全局约束：错误处理、日志、命名、安全、幂等 |
+| `spec.arch.iosapp` | Swift 5.9+, Clean Architecture, DIContainer |
+| `spec.arch.watchapp` | watchOS 资源限制, ExtendedRuntimeSession |
+| `spec.arch.router` | FastAPI, DDD 子域, Pydantic 2.x |
+| `spec.arch.worker` | 处理流水线, faster-whisper, SRT 输出 |
+
+---
+
+## 3. Local Spec
+
+### iosapp
+| ID | 层级 | 说明 |
+|----|------|------|
+| `ui_conversation` | ui | 会话工作台、SRT 解析、时间轴播放 |
+| `app_task-queue` | app | 后台任务队列、断点续传 |
+| `inf_local-first` | inf | Local First 存储、iCloud 同步 |
+| `int_calendar-link` | int | 日历联动、日程关联 |
+
+### watchapp
+| ID | 层级 | 说明 |
+|----|------|------|
+| `ui_aura` | ui | 录音界面、呼吸光环 |
+| `ui_playback` | ui | 播放控制、分段导航 |
+| `app_background-recording` | app | 后台录音、55分钟切分 |
+| `inf_file-management` | inf | 文件命名、目录结构 |
+
+### router
+| ID | 层级 | 说明 |
+|----|------|------|
+| `inf_token-management` | inf | Token 签名、24h 滑动过期 |
+| `inf_sas-generation` | inf | Azure SAS 凭证、15分钟过期 |
+| `ops_health` | ops | 健康检查、日志、指标 |
+
+### worker
+| ID | 层级 | 依赖 | 说明 |
+|----|------|------|------|
+| `dom_preprocess` | dom | - | FFmpeg 转码、VAD 切割 |
+| `dom_transcribe` | dom | preprocess | Whisper 推理、SRT 生成 |
+| `dom_voiceprint` | dom | preprocess | WeSpeaker、说话人分离 |
+| `app_batch` | app | - | 任务队列、并发控制 |
+
+---
+
+## 4. Domain Spec
+
+| ID | Actors | 说明 |
+|----|--------|------|
+| `transcription.audio-upload-and-transcribe` | iosapp, router, worker | 上传音频并转写 |
+| `sync.watch-phone-transfer` | watchapp, iosapp | Watch→iPhone 文件传输 |
+| `voiceprint.recognition` | iosapp, router, worker | 声纹注册与识别 |
+| `agent.chat` | iosapp, router | AI Agent 对话 |
+| `agent.summary` | iosapp, router | 摘要生成 |
+| `auth.identity-session` | iosapp, router | Apple ID 认证 |
+
+---
+
+## 5. 依赖关系
+
+```
+auth.identity-session
+    └─► transcription.audio-upload-and-transcribe
+            ├─► voiceprint.recognition
+            ├─► agent.summary
+            └─► agent.chat
+
+sync.watch-phone-transfer
+    └─► transcription.audio-upload-and-transcribe
+```
+
+---
+
+## 6. 端点引用
+
+| 端点 | Arch | Local | Domain |
+|------|------|-------|--------|
+| **iosapp** | iosapp | ui_conversation, app_task-queue, inf_local-first, int_calendar-link | transcription, sync, voiceprint, agent.*, auth |
+| **watchapp** | watchapp | ui_aura, ui_playback, app_background-recording, inf_file-management | sync |
+| **router** | router | inf_token-management, inf_sas-generation, ops_health | transcription, voiceprint, agent.*, auth |
+| **worker** | worker | dom_preprocess, dom_transcribe, dom_voiceprint, app_batch | transcription, voiceprint |
