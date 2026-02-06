@@ -8,10 +8,10 @@
 
 ### 1.1 范围划分
 
-| 类型 | 命名格式 | 说明 |
-|------|----------|------|
-| **Local Spec** | `spec.local.<endpoint>.<layer>.<capability>` | 单端改动，endpoint ∈ {iosapp, watchapp, router, worker} |
-| **Domain Spec** | `spec.domain.<domain>.<capability>` | 跨端协作，必含 Actors + 状态语义 + API 契约 |
+| 类型 | 命名格式 | 文件路径 | 说明 |
+|------|----------|----------|------|
+| **Local Spec** | `spec.local.<endpoint>.<layer>.<capability>` | `local/<endpoint>/<layer>/<capability>/spec.md` | 单端改动，endpoint ∈ {iosapp, watchapp, router, worker} |
+| **Domain Spec** | `spec.domain.<domain>.<capability>` | `domain/<domain>/<capability>/spec.md` | 跨端协作，必含 Actors + 状态语义 + API 契约 |
 
 ### 1.2 层级分类 (layer)
 

@@ -1,20 +1,32 @@
 schema: spec-driven
 
-# Project context (optional)
-# This is shown to AI when creating artifacts.
-# Add your tech stack, conventions, style guides, domain knowledge, etc.
-# Example:
-#   context: |
-#     Tech stack: TypeScript, React, Node.js
-#     We use conventional commits
-#     Domain: e-commerce platform
-
-# Per-artifact rules (optional)
-# Add custom rules for specific artifacts.
-# Example:
-#   rules:
-#     proposal:
-#       - Keep proposals under 500 words
-#       - Always include a "Non-goals" section
-#     tasks:
-#       - Break tasks into chunks of max 2 hours
+context: |
+  ## Specs 目录结构
+  
+  specs 分为两类，存放在不同目录：
+  
+  ### Local Spec（单端改动）
+  路径: `openspec/specs/local/<endpoint>/<layer>/<capability>/spec.md`
+  命名: `spec.local.<endpoint>.<layer>.<capability>`
+  endpoint: iosapp, watchapp, router, worker
+  layer: ui, app, dom, inf, int, ops
+  
+  示例:
+  - `openspec/specs/local/watchapp/ui/recording-display-logic/spec.md`
+  - `openspec/specs/local/watchapp/inf/azure-segment-upload/spec.md`
+  - `openspec/specs/local/iosapp/app/task-queue/spec.md`
+  
+  ### Domain Spec（跨端协作）
+  路径: `openspec/specs/domain/<domain>/<capability>/spec.md`
+  命名: `spec.domain.<domain>.<capability>`
+  domain: transcription, sync, voiceprint, agent, auth
+  
+  示例:
+  - `openspec/specs/domain/transcription/audio-upload-and-transcribe/spec.md`
+  - `openspec/specs/domain/voiceprint/recognition/spec.md`
+  
+  ### Sync 时的目录判断
+  - 单端相关 → `specs/local/<endpoint>/<layer>/<capability>/`
+  - 跨端协作 → `specs/domain/<domain>/<capability>/`
+  
+  详见 `openspec/specs/spec_list.md`
