@@ -6,15 +6,15 @@ context: |
   specs 分为两类，存放在不同目录：
   
   ### Local Spec（单端改动）
-  路径: `openspec/specs/local/<endpoint>/<layer>/<capability>/spec.md`
-  命名: `spec.local.<endpoint>.<layer>.<capability>`
+  路径: `openspec/specs/local/<endpoint>/<layer>_<capability>/spec.md`
+  命名: `spec.local.<endpoint>.<layer>_<capability>`
   endpoint: iosapp, watchapp, router, worker
   layer: ui, app, dom, inf, int, ops
   
   示例:
-  - `openspec/specs/local/watchapp/ui/recording-display-logic/spec.md`
-  - `openspec/specs/local/watchapp/inf/azure-segment-upload/spec.md`
-  - `openspec/specs/local/iosapp/app/task-queue/spec.md`
+  - `openspec/specs/local/watchapp/ui_aura/spec.md`
+  - `openspec/specs/local/watchapp/inf_azure-segment-upload/spec.md`
+  - `openspec/specs/local/iosapp/app_task-queue/spec.md`
   
   ### Domain Spec（跨端协作）
   路径: `openspec/specs/domain/<domain>/<capability>/spec.md`
@@ -26,7 +26,7 @@ context: |
   - `openspec/specs/domain/voiceprint/recognition/spec.md`
   
   ### Sync 时的目录判断
-  - 单端相关 → `specs/local/<endpoint>/<layer>/<capability>/`
+  - 单端相关 → `specs/local/<endpoint>/<layer>_<capability>/`
   - 跨端协作 → `specs/domain/<domain>/<capability>/`
   
   详见 `openspec/specs/spec_list.md`
