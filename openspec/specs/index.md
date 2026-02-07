@@ -12,7 +12,7 @@
 | **Local** | `local/<endpoint>/<layer>_<capability>/spec.md` | 单端改动 |
 | **Domain** | `domain/<domain>/<capability>/spec.md` | 跨端协作 |
 
-**端点 (endpoint)**: iosapp, watchapp, router, worker
+**端点 (endpoint)**: iosapp, watchapp, router, worker, vault
 
 **层级 (layer)**:
 | 层级 | 说明 |
@@ -35,6 +35,7 @@
 | `spec.arch.watchapp` | watchOS 资源限制, ExtendedRuntimeSession |
 | `spec.arch.router` | FastAPI, DDD 子域, Pydantic 2.x |
 | `spec.arch.worker` | 处理流水线, faster-whisper, SRT 输出 |
+| `spec.arch.vault` | 用户数据管理, filesystem-first, SQLite index, Storage Backend 抽象 |
 
 ---
 
@@ -59,7 +60,7 @@
 ### router
 | ID | 层级 | 说明 |
 |----|------|------|
-| `inf_token-management` | inf | Token 签名、24h 滑动过期 |
+| `inf_token-management` | inf | JWT RS256 签发与验证、Refresh Token Rotation、RSA 密钥管理 |
 | `inf_sas-generation` | inf | Azure SAS 凭证、15分钟过期 |
 | `ops_health` | ops | 健康检查、日志、指标 |
 
@@ -70,6 +71,15 @@
 | `dom_transcribe` | dom | preprocess | Whisper 推理、SRT 生成 |
 | `dom_voiceprint` | dom | preprocess | WeSpeaker、说话人分离 |
 | `app_batch` | app | - | 任务队列、并发控制 |
+
+### vault
+| ID | 层级 | 说明 |
+|----|------|------|
+| `inf_storage` | inf | Storage Backend 抽象、多用户隔离、index.db、FTS5 |
+| `dom_core-data` | dom | Conversation/Utterance/Speaker 查询、全文搜索、数据保留 |
+| `dom_voiceprint` | dom | 声纹档案管理、说话人识别 |
+| `dom_summarize` | dom | LLM 摘要生成、上下文生成 |
+| `app_ingest` | app | 数据摄入 API、JWT 认证、后处理链编排 |
 
 ---
 
@@ -82,7 +92,11 @@
 | `voiceprint.recognition` | iosapp, router, worker | 声纹注册与识别 |
 | `agent.chat` | iosapp, router | AI Agent 对话 |
 | `agent.summary` | iosapp, router | 摘要生成 |
-| `auth.identity-session` | iosapp, router | Apple ID 认证 |
+| `auth.identity-session` | iosapp, router, vault, worker | 身份认证与会话管理 |
+| `auth.apple-id-login` | iosapp, router | Apple ID 登录、身份映射、Token 签发 |
+| `auth.token-refresh` | iosapp, router | Token 刷新、Rotation、安全防护 |
+| `auth.session-management` | iosapp, router | Auth Session 创建、查询、销毁 |
+| `auth.auth-middleware` | router, vault, worker | JWT 认证中间件、user_id 注入 |
 
 ---
 
@@ -109,3 +123,4 @@ sync.watch-phone-transfer
 | **watchapp** | watchapp | ui_aura, ui_playback, app_background-recording, inf_file-management | sync |
 | **router** | router | inf_token-management, inf_sas-generation, ops_health | transcription, voiceprint, agent.*, auth |
 | **worker** | worker | dom_preprocess, dom_transcribe, dom_voiceprint, app_batch | transcription, voiceprint |
+| **vault** | vault | inf_storage, dom_core-data, dom_voiceprint, dom_summarize, app_ingest | - |
