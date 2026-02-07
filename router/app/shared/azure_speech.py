@@ -5,8 +5,8 @@ import json
 import requests
 from typing import Optional
 
-from app.config import get_config
-from app.utils.logger import setup_logger
+from app.shared.config import get_config
+from app.shared.logger import setup_logger
 
 logger = setup_logger("services.azure_speech")
 
@@ -182,7 +182,7 @@ class AzureSpeechService:
         logger.info(f"Downloaded transcription result: {len(json.dumps(result_json))} bytes")
 
         # 5. Save to Blob Storage
-        from app.services.blob_storage_service import BlobStorageService
+        from app.shared.blob_storage import BlobStorageService
         blob_service = BlobStorageService()
         
         json_data = json.dumps(result_json, ensure_ascii=False, indent=2).encode('utf-8')

@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import List, Dict, Optional, Any
 from pydantic import BaseModel
 
-from app.utils.logger import setup_logger
+from app.shared.logger import setup_logger
 
 logger = setup_logger("services.agent")
 

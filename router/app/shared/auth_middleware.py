@@ -4,8 +4,8 @@ Authentication Middleware
 from fastapi import HTTPException, Header, status
 from typing import Optional
 
-from app.services.redis_service import RedisService
-from app.utils.logger import setup_logger
+from app.shared.redis import RedisService
+from app.shared.logger import setup_logger
 
 logger = setup_logger("auth.middleware")
 redis_service = RedisService()

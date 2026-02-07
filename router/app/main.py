@@ -7,9 +7,12 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.exceptions import RequestValidationError
 
-from app.api.v1 import auth, sessions, upload, download, voiceprints, agents, health, summary
-from app.config import load_config
-from app.utils.logger import setup_logger
+from app.auth.api import router as auth_router
+from app.transcription.api import router as transcription_router
+from app.agent.api import router as agent_router
+from app.health.api import router as health_router
+from app.shared.config import load_config
+from app.shared.logger import setup_logger
 import os
 
 # 加载配置
@@ -34,14 +37,10 @@ app.add_middleware(
 )
 
 # 注册路由
-app.include_router(auth.router, prefix="/api/v1")
-app.include_router(sessions.router, prefix="/api/v1")
-app.include_router(upload.router, prefix="/api/v1")
-app.include_router(download.router, prefix="/api/v1")
-app.include_router(voiceprints.router, prefix="/api/v1/voiceprint")
-app.include_router(agents.router, prefix="/api/v1")
-app.include_router(summary.router, prefix="/api/v1")
-app.include_router(health.router)
+app.include_router(auth_router, prefix="/api/v1")
+app.include_router(transcription_router, prefix="/api/v1")
+app.include_router(agent_router, prefix="/api/v1")
+app.include_router(health_router)
 
 
 @app.exception_handler(RequestValidationError)

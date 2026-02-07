@@ -20,11 +20,11 @@ Router SHALL 使用以下技术栈：
 Router SHALL 按 DDD 子域组织代码：
 - **auth**: 认证与会话管理
 - **transcription**: 语音转写调度
-- **voiceprint**: 声纹匹配服务
 - **agent**: AI Agent 服务
+- **health**: 健康检查
 - **shared**: 共享基础设施
 
-每个子域 MUST 包含：api.py、models.py、services.py
+每个子域 MUST 包含：api.py、models.py、services.py（health 除外，仅需 api.py）
 
 #### Scenario: 新增功能归属
 - **WHEN** 需要新增功能
@@ -32,7 +32,11 @@ Router SHALL 按 DDD 子域组织代码：
 
 #### Scenario: 子域目录结构
 - **WHEN** 创建新的子域
-- **THEN** MUST 包含 api.py、models.py、services.py 三个文件
+- **THEN** MUST 包含 `__init__.py`、`api.py`、`models.py`、`services.py` 四个文件（health 除外）
+
+#### Scenario: 共享基础设施归属
+- **WHEN** 某个模块被多个子域使用
+- **THEN** MUST 放入 `shared/` 目录，MUST NOT 放在任何业务子域内
 
 ### Requirement: API 设计约束
 Router API SHALL 遵循以下约束：
@@ -97,8 +101,8 @@ Router SHALL 使用以下中间件：
 ### Requirement: 依赖注入约束
 Router SHALL 使用 FastAPI 依赖注入：
 - Service MUST 通过 Depends() 注入
-- 配置 MUST 通过 Settings 单例获取
-- 数据库连接 MUST 通过依赖注入管理生命周期
+- 配置 MUST 通过 shared/config.py 的 get_config() 获取
+- 认证 MUST 通过 shared/auth_middleware.py 的 verify_token 注入
 
 #### Scenario: Service 注入
 - **WHEN** API 端点需要 Service
@@ -106,33 +110,48 @@ Router SHALL 使用 FastAPI 依赖注入：
 
 #### Scenario: 配置获取
 - **WHEN** 需要读取配置
-- **THEN** MUST 通过 get_settings() 依赖获取
+- **THEN** MUST 通过 `from app.shared.config import get_config` 获取
+
+#### Scenario: 认证注入
+- **WHEN** API 端点需要认证
+- **THEN** MUST 通过 `from app.shared.auth_middleware import verify_token` 注入
 
 ### Requirement: 外部服务集成约束
 Router 集成外部服务 SHALL 遵循：
-- Azure Blob：通过 shared/providers/azure.py
+- Azure Blob：通过 shared/blob_storage.py
+- Azure Speech：通过 shared/azure_speech.py
 - Redis：通过 shared/redis.py
-- Supabase：通过 shared/supabase.py
+- LLM：通过 shared/llm.py
 - 外部调用 MUST 有超时设置和重试机制
 
 #### Scenario: Azure Blob 调用
 - **WHEN** 需要操作 Azure Blob
-- **THEN** MUST 通过 azure provider，设置超时和重试
+- **THEN** MUST 通过 shared/blob_storage.py，设置超时和重试
 
 #### Scenario: Redis 调用
 - **WHEN** 需要缓存操作
 - **THEN** MUST 通过 shared/redis.py，处理连接异常
 
+#### Scenario: LLM 调用
+- **WHEN** 需要调用 LLM 服务
+- **THEN** MUST 通过 shared/llm.py，设置超时和重试
+
+#### Scenario: Azure Speech 调用
+- **WHEN** 需要调用 Azure Speech 服务
+- **THEN** MUST 通过 shared/azure_speech.py，设置超时和重试
+
 ### Requirement: Agent 检查清单
 Agent 在实现 Router 代码前 SHALL 检查：
 - [ ] 使用 Python 3.11+ 语法
 - [ ] API 端点使用 async def
-- [ ] 代码放在正确的子域目录
+- [ ] 代码放在正确的子域目录（auth/transcription/agent/health/shared）
 - [ ] 使用 Pydantic 定义模型
 - [ ] 错误使用统一格式
 - [ ] Service 通过 Depends() 注入
 - [ ] 外部调用有超时和重试
 - [ ] API 路径符合规范
+- [ ] 共享基础设施从 shared/ 导入
+- [ ] 依赖方向为 `业务子域 → shared`
 
 #### Scenario: 代码审查
 - **WHEN** Agent 完成 Router 代码实现

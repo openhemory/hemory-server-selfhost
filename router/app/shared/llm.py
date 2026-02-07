@@ -4,8 +4,8 @@ LLM Service - OpenRouter API Integration
 from openai import OpenAI
 from typing import AsyncIterator, Dict, Any, List, Optional
 
-from app.config import get_config
-from app.utils.logger import setup_logger
+from app.shared.config import get_config
+from app.shared.logger import setup_logger
 
 logger = setup_logger("services.llm")
 

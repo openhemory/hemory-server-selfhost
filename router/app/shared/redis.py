@@ -6,8 +6,8 @@ import json
 import time
 from typing import Optional, Dict, Any
 
-from app.config import get_config
-from app.utils.logger import setup_logger
+from app.shared.config import get_config
+from app.shared.logger import setup_logger
 
 logger = setup_logger("services.redis")
 
