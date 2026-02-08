@@ -56,6 +56,7 @@ actor LocalStorageService {
     func loadConversation(id: String, date: Date) async throws -> Conversation? {
         let dateFormatter = DateFormatter()
         dateFormatter.dateFormat = "yyyy/MM/dd"
+        dateFormatter.timeZone = TimeZone(identifier: "UTC")
         let datePath = dateFormatter.string(from: date)
         
         let conversationsDir = baseDirectory.appendingPathComponent("conversations/\(datePath)")
@@ -76,6 +77,7 @@ actor LocalStorageService {
     func listConversations(for date: Date) async -> [Conversation] {
         let dateFormatter = DateFormatter()
         dateFormatter.dateFormat = "yyyy/MM/dd"
+        dateFormatter.timeZone = TimeZone(identifier: "UTC")
         let datePath = dateFormatter.string(from: date)
         
         let conversationsDir = baseDirectory.appendingPathComponent("conversations/\(datePath)")

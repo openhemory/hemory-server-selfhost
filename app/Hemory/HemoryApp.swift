@@ -53,6 +53,16 @@ class AppDelegate: NSObject, UIApplicationDelegate {
         _ = WatchConnectivityService.shared
         logger.info("WatchConnectivityService initialized in AppDelegate")
         
+        // Run directory migration (async, non-blocking)
+        Task {
+            do {
+                try await DirectoryMigrationService.shared.migrateIfNeeded()
+                logger.info("Directory migration check completed")
+            } catch {
+                logger.error("Directory migration failed: \(error.localizedDescription)")
+            }
+        }
+        
         BackgroundTaskManager.shared.registerBackgroundTasks()
         return true
     }

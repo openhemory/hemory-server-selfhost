@@ -5,3 +5,15 @@ node_modules/
 .env
 .cc-report/
 router/venv/
+
+# Xcode user-specific files
+*.xcuserstate
+*.xcuserdatad/
+xcuserdata/
+
+# Build artifacts
+app/build/
+ui/dist/
+
+# Fastlane reports
+app/fastlane/report.xml

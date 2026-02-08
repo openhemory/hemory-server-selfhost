@@ -225,6 +225,7 @@ struct EmptyResponse: Decodable {}
 
 enum VoiceprintError: Error {
     case networkError
+    case authenticationFailed
     case serverError(statusCode: Int)
     case invalidEmbedding
 }

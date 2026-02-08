@@ -2,7 +2,7 @@
 //  Conversation.swift
 //  Hemory
 //
-//  会话实体 - 映射到 conversations/{date}/{session_id}/
+//  会话实体 - 映射到 conversations/{YYYY}/{MM}/{DD}/session_{YYYYMMDD_HHmmss}_{id}/
 //
 
 import Foundation
@@ -29,15 +29,17 @@ struct Conversation: Codable, Identifiable {
     var cloudSynced: Bool
     var cloudPath: String?
     
-    // 计算属性
+    // 计算属性 - 使用 session_{YYYYMMDD_HHmmss}_{id} 格式，兼容 iCloud 同步
     var localDirectory: URL {
         let dateFormatter = DateFormatter()
         dateFormatter.dateFormat = "yyyy/MM/dd"
+        dateFormatter.timeZone = TimeZone(identifier: "UTC")
         let datePath = dateFormatter.string(from: createdAt)
         
         let timeFormatter = DateFormatter()
-        timeFormatter.dateFormat = "yyyy-MM-dd'T'HH-mm-ss"
-        let sessionDir = "\(timeFormatter.string(from: createdAt))_\(id)"
+        timeFormatter.dateFormat = "yyyyMMdd_HHmmss"
+        timeFormatter.timeZone = TimeZone(identifier: "UTC")
+        let sessionDir = "session_\(timeFormatter.string(from: createdAt))_\(id)"
         
         return FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Hemory/conversations/\(datePath)/\(sessionDir)")

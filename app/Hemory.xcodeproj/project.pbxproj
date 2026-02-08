@@ -101,6 +101,19 @@
 		SHA2001001001001001001A1 /* SHA256.swift in Sources */ = {isa = PBXBuildFile; fileRef = SHA2001001001001001001A2 /* SHA256.swift */; };
 		SLOG001001001001001001A1 /* SyncLogger.swift in Sources */ = {isa = PBXBuildFile; fileRef = SLOG001001001001001001A2 /* SyncLogger.swift */; };
 		STRG001001001001001001A1 /* StorageManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = STRG001001001001001001A2 /* StorageManager.swift */; };
+		LF01000100010001000100A1 /* FileSystemService.swift in Sources */ = {isa = PBXBuildFile; fileRef = LF01000100010001000100A2 /* FileSystemService.swift */; };
+		LF02000100010001000100A1 /* MetadataService.swift in Sources */ = {isa = PBXBuildFile; fileRef = LF02000100010001000100A2 /* MetadataService.swift */; };
+		LF03000100010001000100A1 /* iCloudSyncService.swift in Sources */ = {isa = PBXBuildFile; fileRef = LF03000100010001000100A2 /* iCloudSyncService.swift */; };
+		LF04000100010001000100A1 /* LocalSearchService.swift in Sources */ = {isa = PBXBuildFile; fileRef = LF04000100010001000100A2 /* LocalSearchService.swift */; };
+		LF05000100010001000100A1 /* NetworkMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = LF05000100010001000100A2 /* NetworkMonitor.swift */; };
+		LF06000100010001000100A1 /* SyncQueueService.swift in Sources */ = {isa = PBXBuildFile; fileRef = LF06000100010001000100A2 /* SyncQueueService.swift */; };
+		LF07000100010001000100A1 /* ConflictResolutionService.swift in Sources */ = {isa = PBXBuildFile; fileRef = LF07000100010001000100A2 /* ConflictResolutionService.swift */; };
+		LF08000100010001000100A1 /* DirectoryMigrationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = LF08000100010001000100A2 /* DirectoryMigrationService.swift */; };
+		LF09000100010001000100A1 /* SessionMetadata.swift in Sources */ = {isa = PBXBuildFile; fileRef = LF09000100010001000100A2 /* SessionMetadata.swift */; };
+		LF10000100010001000100A1 /* SyncStatusIndicator.swift in Sources */ = {isa = PBXBuildFile; fileRef = LF10000100010001000100A2 /* SyncStatusIndicator.swift */; };
+		LFT1000100010001000100A1 /* FileSystemServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = LFT1000100010001000100A2 /* FileSystemServiceTests.swift */; };
+		LFT2000100010001000100A1 /* MetadataServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = LFT2000100010001000100A2 /* MetadataServiceTests.swift */; };
+		LFT3000100010001000100A1 /* OfflineIntegrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = LFT3000100010001000100A2 /* OfflineIntegrationTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -117,6 +130,13 @@
 			proxyType = 1;
 			remoteGlobalIDString = 9CF31FA80A876067011B405F;
 			remoteInfo = "Hemory Watch Widget";
+		};
+		C30000010000000000000001 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A80000010000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A50000010000000000000001;
+			remoteInfo = Hemory;
 		};
 /* End PBXContainerItemProxy section */
 
@@ -250,6 +270,20 @@
 		SHA2001001001001001001A2 /* SHA256.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SHA256.swift; sourceTree = "<group>"; };
 		SLOG001001001001001001A2 /* SyncLogger.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SyncLogger.swift; path = Services/SyncLogger.swift; sourceTree = "<group>"; };
 		STRG001001001001001001A2 /* StorageManager.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = StorageManager.swift; path = Services/StorageManager.swift; sourceTree = "<group>"; };
+		LF01000100010001000100A2 /* FileSystemService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileSystemService.swift; sourceTree = "<group>"; };
+		LF02000100010001000100A2 /* MetadataService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetadataService.swift; sourceTree = "<group>"; };
+		LF03000100010001000100A2 /* iCloudSyncService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = iCloudSyncService.swift; sourceTree = "<group>"; };
+		LF04000100010001000100A2 /* LocalSearchService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalSearchService.swift; sourceTree = "<group>"; };
+		LF05000100010001000100A2 /* NetworkMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetworkMonitor.swift; sourceTree = "<group>"; };
+		LF06000100010001000100A2 /* SyncQueueService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyncQueueService.swift; sourceTree = "<group>"; };
+		LF07000100010001000100A2 /* ConflictResolutionService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConflictResolutionService.swift; sourceTree = "<group>"; };
+		LF08000100010001000100A2 /* DirectoryMigrationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DirectoryMigrationService.swift; sourceTree = "<group>"; };
+		LF09000100010001000100A2 /* SessionMetadata.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionMetadata.swift; sourceTree = "<group>"; };
+		LF10000100010001000100A2 /* SyncStatusIndicator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyncStatusIndicator.swift; sourceTree = "<group>"; };
+		LFT1000100010001000100A2 /* FileSystemServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileSystemServiceTests.swift; sourceTree = "<group>"; };
+		LFT2000100010001000100A2 /* MetadataServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetadataServiceTests.swift; sourceTree = "<group>"; };
+		LFT3000100010001000100A2 /* OfflineIntegrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OfflineIntegrationTests.swift; sourceTree = "<group>"; };
+		C20000010000000000000000 /* HemoryTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = HemoryTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -274,6 +308,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		B30000010000000000000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C60000010000000000000002 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -363,6 +404,7 @@
 			children = (
 				A40000010000000000000002 /* Hemory */,
 				B40000010000000000000001 /* Hemory Watch App */,
+				C40000010000000000000001 /* HemoryTests */,
 				A40000010000000000000099 /* Products */,
 				A1881B33754B72A8FD58E15E /* Frameworks */,
 				856EEA3B232B9CBEEA8CF3CC /* Hemory Watch Widget */,
@@ -467,6 +509,14 @@
 				A20000010000000000000034 /* LocalStorageService.swift */,
 				A20000010000000000000035 /* OpusProcessorWrapper.swift */,
 				A20000010000000000000036 /* RecordingDeviceService.swift */,
+				LF01000100010001000100A2 /* FileSystemService.swift */,
+				LF02000100010001000100A2 /* MetadataService.swift */,
+				LF03000100010001000100A2 /* iCloudSyncService.swift */,
+				LF04000100010001000100A2 /* LocalSearchService.swift */,
+				LF05000100010001000100A2 /* NetworkMonitor.swift */,
+				LF06000100010001000100A2 /* SyncQueueService.swift */,
+				LF07000100010001000100A2 /* ConflictResolutionService.swift */,
+				LF08000100010001000100A2 /* DirectoryMigrationService.swift */,
 			);
 			path = Services;
 			sourceTree = "<group>";
@@ -477,6 +527,7 @@
 				A20000010000000000000009 /* User.swift */,
 				A20000010000000000000010 /* Conversation.swift */,
 				A20000010000000000000011 /* VoiceprintProfile.swift */,
+				LF09000100010001000100A2 /* SessionMetadata.swift */,
 			);
 			path = Entities;
 			sourceTree = "<group>";
@@ -499,6 +550,7 @@
 				A20000010000000000000063 /* TaskQueueDebugView.swift */,
 				7585FE0CC0C6D8A0171A1ECF /* TopicDetailView.swift */,
 				44EE3093FB586088788D1DBE /* CalendarView.swift */,
+				LF10000100010001000100A2 /* SyncStatusIndicator.swift */,
 			);
 			path = Views;
 			sourceTree = "<group>";
@@ -548,6 +600,7 @@
 				A20000010000000000000000 /* Hemory.app */,
 				B20000010000000000000000 /* Hemory Watch App.app */,
 				DE92D8425D3C2E587487F7C7 /* Hemory Watch Widget.appex */,
+				C20000010000000000000000 /* HemoryTests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -643,6 +696,24 @@
 			path = Utils;
 			sourceTree = "<group>";
 		};
+		C40000010000000000000001 /* HemoryTests */ = {
+			isa = PBXGroup;
+			children = (
+				C40000010000000000000002 /* LocalFirst */,
+			);
+			path = HemoryTests;
+			sourceTree = "<group>";
+		};
+		C40000010000000000000002 /* LocalFirst */ = {
+			isa = PBXGroup;
+			children = (
+				LFT1000100010001000100A2 /* FileSystemServiceTests.swift */,
+				LFT2000100010001000100A2 /* MetadataServiceTests.swift */,
+				LFT3000100010001000100A2 /* OfflineIntegrationTests.swift */,
+			);
+			path = LocalFirst;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -701,6 +772,23 @@
 			productReference = B20000010000000000000000 /* Hemory Watch App.app */;
 			productType = "com.apple.product-type.application";
 		};
+		C50000010000000000000001 /* HemoryTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = C70000010000000000000001 /* Build configuration list for PBXNativeTarget "HemoryTests" */;
+			buildPhases = (
+				C60000010000000000000001 /* Sources */,
+				C60000010000000000000002 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				C80000010000000000000001 /* PBXTargetDependency */,
+			);
+			name = HemoryTests;
+			productName = HemoryTests;
+			productReference = C20000010000000000000000 /* HemoryTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -736,6 +824,7 @@
 				A50000010000000000000001 /* Hemory */,
 				B50000010000000000000001 /* Hemory Watch App */,
 				9CF31FA80A876067011B405F /* Hemory Watch Widget */,
+				C50000010000000000000001 /* HemoryTests */,
 			);
 		};
 /* End PBXProject section */
@@ -839,6 +928,16 @@
 				465E9EAE4EA0B3CA0447C6BA /* CalendarSyncManager.swift in Sources */,
 				5427C4FA5A6A02222429A7CC /* SyncStatisticsView.swift in Sources */,
 				SHA2001001001001001001A1 /* SHA256.swift in Sources */,
+				LF01000100010001000100A1 /* FileSystemService.swift in Sources */,
+				LF02000100010001000100A1 /* MetadataService.swift in Sources */,
+				LF03000100010001000100A1 /* iCloudSyncService.swift in Sources */,
+				LF04000100010001000100A1 /* LocalSearchService.swift in Sources */,
+				LF05000100010001000100A1 /* NetworkMonitor.swift in Sources */,
+				LF06000100010001000100A1 /* SyncQueueService.swift in Sources */,
+				LF07000100010001000100A1 /* ConflictResolutionService.swift in Sources */,
+				LF08000100010001000100A1 /* DirectoryMigrationService.swift in Sources */,
+				LF09000100010001000100A1 /* SessionMetadata.swift in Sources */,
+				LF10000100010001000100A1 /* SyncStatusIndicator.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -872,6 +971,16 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		C60000010000000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				LFT1000100010001000100A1 /* FileSystemServiceTests.swift in Sources */,
+				LFT2000100010001000100A1 /* MetadataServiceTests.swift in Sources */,
+				LFT3000100010001000100A1 /* OfflineIntegrationTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -886,6 +995,12 @@
 			name = "Hemory Watch App";
 			target = B50000010000000000000001 /* Hemory Watch App */;
 			targetProxy = 32395FAF2F2278BC00FAF738 /* PBXContainerItemProxy */;
+		};
+		C80000010000000000000001 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			name = Hemory;
+			target = A50000010000000000000001 /* Hemory */;
+			targetProxy = C30000010000000000000001 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -1158,6 +1273,47 @@
 			};
 			name = Release;
 		};
+		C90000010000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = KCS8N3QJ92;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.hemory.app.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Hemory.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Hemory";
+			};
+			name = Debug;
+		};
+		C90000010000000000000002 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = KCS8N3QJ92;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.hemory.app.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Hemory.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Hemory";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -1193,6 +1349,15 @@
 			buildConfigurations = (
 				CDF2235C33DED54F31B506DB /* Release */,
 				1FF66F89366DA4AFC91531E3 /* Debug */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		C70000010000000000000001 /* Build configuration list for PBXNativeTarget "HemoryTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C90000010000000000000001 /* Debug */,
+				C90000010000000000000002 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

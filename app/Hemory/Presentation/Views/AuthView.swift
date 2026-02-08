@@ -2,7 +2,7 @@
 //  AuthView.swift
 //  Hemory
 //
-//  登录视图
+//  登录视图 — Sign in with Apple (JWT)
 //
 
 import SwiftUI
@@ -72,29 +72,24 @@ struct AuthView: View {
         switch result {
         case .success(let auth):
             guard let credential = auth.credential as? ASAuthorizationAppleIDCredential else {
-                print("[AuthView] ❌ Invalid credential type")
                 return
             }
-            print("[AuthView] ✅ Apple credential received")
-            print("[AuthView] 👤 User ID: \(credential.user)")
-            print("[AuthView] 📧 Email: \(credential.email ?? "nil")")
-            print("[AuthView] 👤 Name: \(credential.fullName?.givenName ?? "nil") \(credential.fullName?.familyName ?? "nil")")
             
             isLoading = true
+            errorMessage = nil
             Task {
                 do {
                     _ = try await AuthManager.shared.signInWithApple(credential: credential)
-                    print("[AuthView] ✅ Sign in completed")
                     await appState.checkAuthStatus()
                 } catch {
-                    print("[AuthView] ❌ Sign in error: \(error)")
                     errorMessage = "登录失败，请重试"
                 }
                 isLoading = false
             }
         case .failure(let error):
-            print("[AuthView] ❌ Apple Sign In failed: \(error)")
-            errorMessage = error.localizedDescription
+            if (error as NSError).code != ASAuthorizationError.canceled.rawValue {
+                errorMessage = "Apple 登录失败"
+            }
         }
     }
 }
