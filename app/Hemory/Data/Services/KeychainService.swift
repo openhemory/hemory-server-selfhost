@@ -2,7 +2,7 @@
 //  KeychainService.swift
 //  Hemory
 //
-//  Keychain 存储服务
+//  Keychain 存储服务 — JWT access_token + refresh_token
 //
 
 import Foundation
@@ -12,24 +12,40 @@ final class KeychainService {
     static let shared = KeychainService()
     
     private let service = "app.hemory"
-    private let tokenKey = "auth_token"
+    private let accessTokenKey = "jwt_access_token"
+    private let refreshTokenKey = "jwt_refresh_token"
     private let userKey = "user_data"
     
     private init() {}
     
-    // MARK: - Token
+    // MARK: - Access Token
     
-    func saveToken(_ token: String) throws {
-        try save(key: tokenKey, data: token.data(using: .utf8)!)
+    func saveAccessToken(_ token: String) throws {
+        try save(key: accessTokenKey, data: token.data(using: .utf8)!)
     }
     
-    func getToken() throws -> String? {
-        guard let data = try load(key: tokenKey) else { return nil }
+    func getAccessToken() throws -> String? {
+        guard let data = try load(key: accessTokenKey) else { return nil }
         return String(data: data, encoding: .utf8)
     }
     
-    func deleteToken() throws {
-        try delete(key: tokenKey)
+    func deleteAccessToken() throws {
+        try delete(key: accessTokenKey)
+    }
+    
+    // MARK: - Refresh Token
+    
+    func saveRefreshToken(_ token: String) throws {
+        try save(key: refreshTokenKey, data: token.data(using: .utf8)!)
+    }
+    
+    func getRefreshToken() throws -> String? {
+        guard let data = try load(key: refreshTokenKey) else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+    
+    func deleteRefreshToken() throws {
+        try delete(key: refreshTokenKey)
     }
     
     // MARK: - User Data
@@ -48,6 +64,14 @@ final class KeychainService {
         try delete(key: userKey)
     }
     
+    // MARK: - Clear All Auth Data
+    
+    func clearAllAuthData() throws {
+        try deleteAccessToken()
+        try deleteRefreshToken()
+        try deleteUserData()
+    }
+    
     // MARK: - Private
     
     private func save(key: String, data: Data) throws {
@@ -57,7 +81,8 @@ final class KeychainService {
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: key,
-            kSecValueData as String: data
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         ]
         
         let status = SecItemAdd(query as CFDictionary, nil)

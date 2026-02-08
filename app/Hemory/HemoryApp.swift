@@ -7,6 +7,7 @@
 
 import SwiftUI
 import UIKit
+import os.log
 
 @main
 struct HemoryApp: App {
@@ -20,16 +21,21 @@ struct HemoryApp: App {
     
     var body: some Scene {
         WindowGroup {
-            MainView()
-                .environmentObject(appState)
-                .preferredColorScheme(.dark)
-                .onAppear {
-                    // App 启动时尝试自动重连录音卡
-                    Task { @MainActor in
-                        BluetoothLogManager.shared.info("App launched, checking for saved device...")
-                        BluetoothManager.shared.tryAutoReconnect()
-                    }
+            Group {
+                if appState.isAuthenticated {
+                    MainView()
+                        .onAppear {
+                            Task { @MainActor in
+                                BluetoothLogManager.shared.info("App launched, checking for saved device...")
+                                BluetoothManager.shared.tryAutoReconnect()
+                            }
+                        }
+                } else {
+                    AuthView()
                 }
+            }
+            .environmentObject(appState)
+            .preferredColorScheme(.dark)
         }
     }
 }
@@ -37,6 +43,7 @@ struct HemoryApp: App {
 // MARK: - AppDelegate
 
 class AppDelegate: NSObject, UIApplicationDelegate {
+    private let logger = Logger(subsystem: "app.hemory", category: "AppDelegate")
     
     func application(
         _ application: UIApplication,
@@ -44,7 +51,7 @@ class AppDelegate: NSObject, UIApplicationDelegate {
     ) -> Bool {
         // Initialize WatchConnectivity in AppDelegate for earliest possible activation
         _ = WatchConnectivityService.shared
-        print("[App] WatchConnectivityService initialized in AppDelegate")
+        logger.info("WatchConnectivityService initialized in AppDelegate")
         
         BackgroundTaskManager.shared.registerBackgroundTasks()
         return true
@@ -84,6 +91,12 @@ class AppState: ObservableObject {
         if isAuthenticated {
             currentUser = await AuthManager.shared.getCurrentUser()
         }
+    }
+    
+    func signOut() async {
+        await AuthManager.shared.signOut()
+        isAuthenticated = false
+        currentUser = nil
     }
 }
 

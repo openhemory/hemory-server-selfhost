@@ -1,0 +1,39 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "hemory-vault"
+version = "0.1.0"
+description = "Hemory Vault - User core data management service"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.104.0",
+    "uvicorn[standard]>=0.24.0",
+    "openai>=1.0.0",
+    "pydantic>=2.0.0",
+    "pydantic-settings>=2.0.0",
+    "pyyaml>=6.0",
+    "PyJWT>=2.8.0",
+    "cryptography>=42.0.0",
+    "httpx>=0.25.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.0.0",
+    "pytest-asyncio>=0.21.0",
+    "httpx>=0.25.0",
+    "PyJWT>=2.8.0",
+    "cryptography>=42.0.0",
+]
+
+[project.scripts]
+hemory-vault = "hemory_vault.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/hemory_vault"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"

@@ -1,0 +1,226 @@
+"""Tests for filesystem storage operations."""
+
+from __future__ import annotations
+
+import json
+import pytest
+from pathlib import Path
+
+from hemory_vault.shared.storage.local import LocalStorageBackend
+from hemory_vault.core_data.filesystem import (
+    conv_dir_path,
+    create_conversation_dir,
+    init_user_space,
+    parse_conv_id,
+    parse_speakers_from_srt,
+    read_voiceprint_registry,
+    register_voiceprint,
+    update_speaker,
+    update_voiceprint_name,
+    verify_user_space,
+    write_agent_result,
+    write_meta,
+    write_session_context,
+    write_speakers,
+    write_srt,
+    write_summary,
+)
+
+
+@pytest.fixture
+def backend(tmp_path: Path) -> LocalStorageBackend:
+    return LocalStorageBackend(tmp_path)
+
+
+USER_ID = "user_abc123"
+CONV_ID = "conv_20251203_140000"
+
+
+class TestParseConvId:
+    def test_basic(self) -> None:
+        result = parse_conv_id("conv_20251203_140000")
+        assert result == {"date": "20251203", "time": "140000", "suffix": None, "month": "202512"}
+
+    def test_with_suffix(self) -> None:
+        result = parse_conv_id("conv_20251203_140000_01")
+        assert result is not None
+        assert result["suffix"] == "01"
+
+    def test_invalid(self) -> None:
+        assert parse_conv_id("invalid") is None
+        assert parse_conv_id("conv_2025_140000") is None
+        assert parse_conv_id("") is None
+
+
+class TestConvDirPath:
+    def test_basic(self) -> None:
+        path = conv_dir_path(USER_ID, CONV_ID)
+        assert path == f"{USER_ID}/conversations/202512/conv_20251203_140000"
+
+    def test_invalid_raises(self) -> None:
+        with pytest.raises(ValueError):
+            conv_dir_path(USER_ID, "bad_id")
+
+
+class TestInitUserSpace:
+    def test_creates_structure(self, backend: LocalStorageBackend) -> None:
+        init_user_space(backend, USER_ID)
+
+        assert backend.exists(f"{USER_ID}/hemory.md")
+        assert backend.exists(f"{USER_ID}/conversations")
+        assert backend.exists(f"{USER_ID}/voiceprints")
+        assert backend.exists(f"{USER_ID}/voiceprints/registry.json")
+
+        # Check hemory.md content
+        content = backend.read_text(f"{USER_ID}/hemory.md")
+        assert "Hemory Context" in content
+
+        # Check registry.json
+        registry = json.loads(backend.read_text(f"{USER_ID}/voiceprints/registry.json"))
+        assert registry["voiceprints"] == []
+        assert registry["version"] == 1
+
+    def test_idempotent(self, backend: LocalStorageBackend) -> None:
+        init_user_space(backend, USER_ID)
+        # Modify hemory.md
+        backend.write_text(f"{USER_ID}/hemory.md", "custom content")
+        # Re-init should not overwrite
+        init_user_space(backend, USER_ID)
+        assert backend.read_text(f"{USER_ID}/hemory.md") == "custom content"
+
+
+class TestVerifyUserSpace:
+    def test_creates_missing(self, backend: LocalStorageBackend) -> None:
+        created = verify_user_space(backend, USER_ID)
+        assert len(created) > 0
+        assert backend.exists(f"{USER_ID}/conversations")
+        assert backend.exists(f"{USER_ID}/voiceprints/registry.json")
+
+    def test_returns_empty_when_ok(self, backend: LocalStorageBackend) -> None:
+        init_user_space(backend, USER_ID)
+        created = verify_user_space(backend, USER_ID)
+        assert created == []
+
+
+class TestConversationDir:
+    def test_create(self, backend: LocalStorageBackend) -> None:
+        path = create_conversation_dir(backend, USER_ID, CONV_ID)
+        assert backend.exists(path)
+        assert "202512" in path
+
+
+class TestWriteSrt:
+    def test_write(self, backend: LocalStorageBackend) -> None:
+        create_conversation_dir(backend, USER_ID, CONV_ID)
+        srt = "1\n00:00:01,000 --> 00:00:02,000\n[spk_00] Hello\n"
+        path = write_srt(backend, USER_ID, CONV_ID, srt)
+        assert backend.read_text(path) == srt
+
+
+class TestWriteMeta:
+    def test_write_new(self, backend: LocalStorageBackend) -> None:
+        create_conversation_dir(backend, USER_ID, CONV_ID)
+        meta = {"conv_id": CONV_ID, "source": "test"}
+        path = write_meta(backend, USER_ID, CONV_ID, meta)
+        data = json.loads(backend.read_text(path))
+        assert data["conv_id"] == CONV_ID
+        assert data["version"] == 1
+
+    def test_merge_update(self, backend: LocalStorageBackend) -> None:
+        create_conversation_dir(backend, USER_ID, CONV_ID)
+        write_meta(backend, USER_ID, CONV_ID, {"conv_id": CONV_ID, "source": "test"})
+        # Update with new field — existing fields preserved
+        write_meta(backend, USER_ID, CONV_ID, {"new_field": "value", "source": "overwrite"})
+        path = f"{conv_dir_path(USER_ID, CONV_ID)}/meta.json"
+        data = json.loads(backend.read_text(path))
+        assert data["source"] == "test"  # Original preserved
+        assert data["new_field"] == "value"  # New field added
+
+
+class TestSpeakers:
+    SRT_CONTENT = (
+        "1\n00:00:01,000 --> 00:00:02,000\n[spk_00] Hello\n\n"
+        "2\n00:00:03,000 --> 00:00:04,000\n[spk_01] Hi there\n\n"
+        "3\n00:00:05,000 --> 00:00:06,000\n[spk_00] How are you?\n"
+    )
+
+    def test_parse_speakers(self) -> None:
+        speakers = parse_speakers_from_srt(self.SRT_CONTENT)
+        assert "spk_00" in speakers
+        assert "spk_01" in speakers
+        assert speakers["spk_00"]["name"] is None
+        assert speakers["spk_00"]["voiceprint_id"] is None
+
+    def test_write_speakers(self, backend: LocalStorageBackend) -> None:
+        create_conversation_dir(backend, USER_ID, CONV_ID)
+        speakers = parse_speakers_from_srt(self.SRT_CONTENT)
+        path = write_speakers(backend, USER_ID, CONV_ID, speakers)
+        data = json.loads(backend.read_text(path))
+        assert data["version"] == 1
+        assert "spk_00" in data["speakers"]
+
+    def test_update_speaker(self, backend: LocalStorageBackend) -> None:
+        create_conversation_dir(backend, USER_ID, CONV_ID)
+        speakers = parse_speakers_from_srt(self.SRT_CONTENT)
+        write_speakers(backend, USER_ID, CONV_ID, speakers)
+        update_speaker(backend, USER_ID, CONV_ID, "spk_00", name="Alice", voiceprint_id="vp_001")
+        path = f"{conv_dir_path(USER_ID, CONV_ID)}/speakers.json"
+        data = json.loads(backend.read_text(path))
+        assert data["speakers"]["spk_00"]["name"] == "Alice"
+        assert data["speakers"]["spk_00"]["voiceprint_id"] == "vp_001"
+
+
+class TestSummaryAndContext:
+    def test_write_summary(self, backend: LocalStorageBackend) -> None:
+        create_conversation_dir(backend, USER_ID, CONV_ID)
+        path = write_summary(backend, USER_ID, CONV_ID, "# Summary\nKey points...")
+        assert "Summary" in backend.read_text(path)
+
+    def test_write_session_context(self, backend: LocalStorageBackend) -> None:
+        create_conversation_dir(backend, USER_ID, CONV_ID)
+        path = write_session_context(backend, USER_ID, CONV_ID, "# Context\nSpeakers...")
+        assert "Context" in backend.read_text(path)
+
+
+class TestAgentResult:
+    def test_write_agent_result(self, backend: LocalStorageBackend) -> None:
+        create_conversation_dir(backend, USER_ID, CONV_ID)
+        path1 = write_agent_result(backend, USER_ID, CONV_ID, "todo", "- Buy milk")
+        path2 = write_agent_result(backend, USER_ID, CONV_ID, "todo", "- Call Bob")
+        assert "todo_001.md" in path1
+        assert "todo_002.md" in path2
+
+    def test_different_agents(self, backend: LocalStorageBackend) -> None:
+        create_conversation_dir(backend, USER_ID, CONV_ID)
+        path1 = write_agent_result(backend, USER_ID, CONV_ID, "todo", "content")
+        path2 = write_agent_result(backend, USER_ID, CONV_ID, "email", "content")
+        assert "todo_001" in path1
+        assert "email_001" in path2
+
+
+class TestVoiceprintRegistry:
+    def test_read_empty(self, backend: LocalStorageBackend) -> None:
+        init_user_space(backend, USER_ID)
+        registry = read_voiceprint_registry(backend, USER_ID)
+        assert registry["voiceprints"] == []
+
+    def test_register(self, backend: LocalStorageBackend) -> None:
+        init_user_space(backend, USER_ID)
+        register_voiceprint(backend, USER_ID, "vp_001", name="Alice")
+        registry = read_voiceprint_registry(backend, USER_ID)
+        assert len(registry["voiceprints"]) == 1
+        assert registry["voiceprints"][0]["voiceprint_id"] == "vp_001"
+        assert registry["voiceprints"][0]["name"] == "Alice"
+
+    def test_update_name(self, backend: LocalStorageBackend) -> None:
+        init_user_space(backend, USER_ID)
+        register_voiceprint(backend, USER_ID, "vp_001")
+        result = update_voiceprint_name(backend, USER_ID, "vp_001", "Bob")
+        assert result is True
+        registry = read_voiceprint_registry(backend, USER_ID)
+        assert registry["voiceprints"][0]["name"] == "Bob"
+
+    def test_update_name_not_found(self, backend: LocalStorageBackend) -> None:
+        init_user_space(backend, USER_ID)
+        result = update_voiceprint_name(backend, USER_ID, "vp_999", "Nobody")
+        assert result is False
