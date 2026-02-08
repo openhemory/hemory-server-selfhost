@@ -1,0 +1,1602 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Hemory Specification Document</title>
+    <style>
+        :root {
+            --primary-color: #1f2d3d;
+            --accent-color: #2f74c0;
+            --bg-color: #ffffff;
+            --text-color: #2a2a2a;
+            --code-bg: #f5f7f9;
+            --border-color: #d9dee3;
+            --muted-color: #667085;
+        }
+
+        body {
+            margin: 0;
+            padding: 0;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+            font-size: 16px;
+            line-height: 1.6;
+            background: var(--bg-color);
+            color: var(--text-color);
+        }
+
+        .container {
+            max-width: 900px;
+            margin: 0 auto;
+            padding: 40px 24px 80px;
+        }
+
+        h1, h2, h3, h4 {
+            color: var(--primary-color);
+            margin: 1.6em 0 0.5em;
+            line-height: 1.25;
+        }
+
+        h1 {
+            font-size: 2.4em;
+            margin-top: 0;
+            padding-bottom: 0.4em;
+            border-bottom: 2px solid var(--border-color);
+        }
+
+        h2 {
+            font-size: 1.9em;
+            padding-bottom: 0.3em;
+            border-bottom: 1px solid var(--border-color);
+        }
+
+        h3 { font-size: 1.4em; }
+        h4 { font-size: 1.15em; color: #394150; }
+
+        p {
+            margin: 0.6em 0;
+        }
+
+        a {
+            color: var(--accent-color);
+            text-decoration: none;
+        }
+
+        a:hover { text-decoration: underline; }
+
+        code {
+            font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+            background: var(--code-bg);
+            padding: 0.2em 0.4em;
+            border-radius: 3px;
+            font-size: 0.9em;
+        }
+
+        pre {
+            background: var(--code-bg);
+            border: 1px solid var(--border-color);
+            border-radius: 6px;
+            padding: 16px;
+            overflow-x: auto;
+        }
+
+        pre code {
+            background: none;
+            padding: 0;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            margin: 16px 0;
+        }
+
+        th, td {
+            border: 1px solid var(--border-color);
+            padding: 10px 12px;
+            text-align: left;
+            vertical-align: top;
+        }
+
+        th {
+            background: #f6f8fb;
+            font-weight: 600;
+        }
+
+        tr:nth-child(even) { background: #fbfcfd; }
+
+        ul, ol {
+            padding-left: 1.8em;
+            margin: 0.6em 0 1em;
+        }
+
+        li { margin: 0.4em 0; }
+
+        blockquote {
+            margin: 12px 0;
+            padding: 8px 16px;
+            border-left: 4px solid var(--accent-color);
+            background: #f6f9ff;
+            color: var(--muted-color);
+        }
+
+        .meta {
+            color: var(--muted-color);
+            font-size: 0.95em;
+        }
+
+        .toc {
+            background: #f7f8fa;
+            border: 1px solid var(--border-color);
+            border-radius: 8px;
+            padding: 20px;
+            margin: 28px 0 40px;
+        }
+
+        .toc ul { list-style: none; padding-left: 0; }
+        .toc ul ul { padding-left: 1.2em; }
+        .toc li { margin: 6px 0; }
+
+        .section { margin-top: 48px; }
+        .spec-block { margin-top: 24px; }
+
+        @media print {
+            body { font-size: 12pt; }
+            .container { max-width: 100%; padding: 0; }
+            a { color: #000; text-decoration: none; }
+            pre, table { page-break-inside: avoid; }
+            h1, h2, h3 { page-break-after: avoid; }
+        }
+    </style>
+</head>
+<body>
+<div class="container">
+    <h1>Hemory Specification Document</h1>
+    <div class="meta">
+        <p>生成日期: 2026-02-06</p>
+        <p>版本: 1.3</p>
+    </div>
+
+    <div class="toc">
+        <h2>目录</h2>
+        <ul>
+            <li><a href="#section-index">1. Spec Index</a></li>
+            <li><a href="#section-arch">2. Architecture Specs</a>
+                <ul>
+                    <li><a href="#arch-global">global</a></li>
+                    <li><a href="#arch-iosapp">iosapp</a></li>
+                    <li><a href="#arch-watchapp">watchapp</a></li>
+                    <li><a href="#arch-router">router</a></li>
+                    <li><a href="#arch-worker">worker</a></li>
+                </ul>
+            </li>
+            <li><a href="#section-local">3. Local Specs</a>
+                <ul>
+                    <li><a href="#local-iosapp">iosapp</a></li>
+                    <li><a href="#local-watchapp">watchapp</a></li>
+                    <li><a href="#local-router">router</a></li>
+                    <li><a href="#local-worker">worker</a></li>
+                </ul>
+            </li>
+            <li><a href="#section-domain">4. Domain Specs</a>
+                <ul>
+                    <li><a href="#domain-agent">agent</a></li>
+                    <li><a href="#domain-auth">auth</a></li>
+                    <li><a href="#domain-sync">sync</a></li>
+                    <li><a href="#domain-transcription">transcription</a></li>
+                    <li><a href="#domain-voiceprint">voiceprint</a></li>
+                </ul>
+            </li>
+        </ul>
+    </div>
+
+    <section id="section-index" class="section">
+        <h2>1. Spec Index</h2>
+        <h3>Hemory Spec 清单</h3>
+        <blockquote>版本: 1.3 | 更新: 2026-02-06</blockquote>
+
+        <h4>1. Spec 类型</h4>
+        <table>
+            <thead>
+                <tr><th>类型</th><th>路径格式</th><th>说明</th></tr>
+            </thead>
+            <tbody>
+                <tr><td><strong>Arch</strong></td><td><code>arch/&lt;endpoint&gt;/spec.md</code></td><td>技术架构约束</td></tr>
+                <tr><td><strong>Local</strong></td><td><code>local/&lt;endpoint&gt;/&lt;layer&gt;_&lt;capability&gt;/spec.md</code></td><td>单端改动</td></tr>
+                <tr><td><strong>Domain</strong></td><td><code>domain/&lt;domain&gt;/&lt;capability&gt;/spec.md</code></td><td>跨端协作</td></tr>
+            </tbody>
+        </table>
+
+        <p><strong>端点 (endpoint)</strong>: iosapp, watchapp, router, worker</p>
+        <p><strong>层级 (layer)</strong>:</p>
+        <table>
+            <thead><tr><th>层级</th><th>说明</th></tr></thead>
+            <tbody>
+                <tr><td><strong>ui</strong></td><td>UI 展示、交互、视觉反馈</td></tr>
+                <tr><td><strong>app</strong></td><td>业务流程编排、用例协调</td></tr>
+                <tr><td><strong>dom</strong></td><td>核心业务逻辑、领域模型</td></tr>
+                <tr><td><strong>inf</strong></td><td>基础设施：存储、网络、认证</td></tr>
+                <tr><td><strong>int</strong></td><td>外部系统集成</td></tr>
+                <tr><td><strong>ops</strong></td><td>运维可观测：健康检查、日志、监控</td></tr>
+            </tbody>
+        </table>
+
+        <h4>2. Arch Spec</h4>
+        <table>
+            <thead><tr><th>ID</th><th>说明</th></tr></thead>
+            <tbody>
+                <tr><td><code>spec.arch.global</code></td><td>全局约束：错误处理、日志、命名、安全、幂等</td></tr>
+                <tr><td><code>spec.arch.iosapp</code></td><td>Swift 5.9+, Clean Architecture, DIContainer</td></tr>
+                <tr><td><code>spec.arch.watchapp</code></td><td>watchOS 资源限制, ExtendedRuntimeSession</td></tr>
+                <tr><td><code>spec.arch.router</code></td><td>FastAPI, DDD 子域, Pydantic 2.x</td></tr>
+                <tr><td><code>spec.arch.worker</code></td><td>处理流水线, faster-whisper, SRT 输出</td></tr>
+            </tbody>
+        </table>
+
+        <h4>3. Local Spec</h4>
+        <h4>iosapp</h4>
+        <table>
+            <thead><tr><th>ID</th><th>层级</th><th>说明</th></tr></thead>
+            <tbody>
+                <tr><td><code>ui_conversation</code></td><td>ui</td><td>会话工作台、SRT 解析、时间轴播放</td></tr>
+                <tr><td><code>app_task-queue</code></td><td>app</td><td>后台任务队列、断点续传</td></tr>
+                <tr><td><code>inf_local-first</code></td><td>inf</td><td>Local First 存储、iCloud 同步</td></tr>
+                <tr><td><code>int_calendar-link</code></td><td>int</td><td>日历联动、日程关联</td></tr>
+            </tbody>
+        </table>
+
+        <h4>watchapp</h4>
+        <table>
+            <thead><tr><th>ID</th><th>层级</th><th>说明</th></tr></thead>
+            <tbody>
+                <tr><td><code>ui_aura</code></td><td>ui</td><td>录音界面、呼吸光环</td></tr>
+                <tr><td><code>ui_playback</code></td><td>ui</td><td>播放控制、分段导航</td></tr>
+                <tr><td><code>app_background-recording</code></td><td>app</td><td>后台录音、55分钟切分</td></tr>
+                <tr><td><code>inf_file-management</code></td><td>inf</td><td>文件命名、目录结构</td></tr>
+            </tbody>
+        </table>
+
+        <h4>router</h4>
+        <table>
+            <thead><tr><th>ID</th><th>层级</th><th>说明</th></tr></thead>
+            <tbody>
+                <tr><td><code>inf_token-management</code></td><td>inf</td><td>Token 签名、24h 滑动过期</td></tr>
+                <tr><td><code>inf_sas-generation</code></td><td>inf</td><td>Azure SAS 凭证、15分钟过期</td></tr>
+                <tr><td><code>ops_health</code></td><td>ops</td><td>健康检查、日志、指标</td></tr>
+            </tbody>
+        </table>
+
+        <h4>worker</h4>
+        <table>
+            <thead><tr><th>ID</th><th>层级</th><th>依赖</th><th>说明</th></tr></thead>
+            <tbody>
+                <tr><td><code>dom_preprocess</code></td><td>dom</td><td>-</td><td>FFmpeg 转码、VAD 切割</td></tr>
+                <tr><td><code>dom_transcribe</code></td><td>dom</td><td>preprocess</td><td>Whisper 推理、SRT 生成</td></tr>
+                <tr><td><code>dom_voiceprint</code></td><td>dom</td><td>preprocess</td><td>WeSpeaker、说话人分离</td></tr>
+                <tr><td><code>app_batch</code></td><td>app</td><td>-</td><td>任务队列、并发控制</td></tr>
+            </tbody>
+        </table>
+
+        <h4>4. Domain Spec</h4>
+        <table>
+            <thead><tr><th>ID</th><th>Actors</th><th>说明</th></tr></thead>
+            <tbody>
+                <tr><td><code>transcription.audio-upload-and-transcribe</code></td><td>iosapp, router, worker</td><td>上传音频并转写</td></tr>
+                <tr><td><code>sync.watch-phone-transfer</code></td><td>watchapp, iosapp</td><td>Watch→iPhone 文件传输</td></tr>
+                <tr><td><code>voiceprint.recognition</code></td><td>iosapp, router, worker</td><td>声纹注册与识别</td></tr>
+                <tr><td><code>agent.chat</code></td><td>iosapp, router</td><td>AI Agent 对话</td></tr>
+                <tr><td><code>agent.summary</code></td><td>iosapp, router</td><td>摘要生成</td></tr>
+                <tr><td><code>auth.identity-session</code></td><td>iosapp, router</td><td>Apple ID 认证</td></tr>
+            </tbody>
+        </table>
+
+        <h4>5. 依赖关系</h4>
+        <pre><code>auth.identity-session
+    └─► transcription.audio-upload-and-transcribe
+            ├─► voiceprint.recognition
+            ├─► agent.summary
+            └─► agent.chat
+
+sync.watch-phone-transfer
+    └─► transcription.audio-upload-and-transcribe</code></pre>
+
+        <h4>6. 端点引用</h4>
+        <table>
+            <thead><tr><th>端点</th><th>Arch</th><th>Local</th><th>Domain</th></tr></thead>
+            <tbody>
+                <tr><td><strong>iosapp</strong></td><td>iosapp</td><td>ui_conversation, app_task-queue, inf_local-first, int_calendar-link</td><td>transcription, sync, voiceprint, agent.*, auth</td></tr>
+                <tr><td><strong>watchapp</strong></td><td>watchapp</td><td>ui_aura, ui_playback, app_background-recording, inf_file-management</td><td>sync</td></tr>
+                <tr><td><strong>router</strong></td><td>router</td><td>inf_token-management, inf_sas-generation, ops_health</td><td>transcription, voiceprint, agent.*, auth</td></tr>
+                <tr><td><strong>worker</strong></td><td>worker</td><td>dom_preprocess, dom_transcribe, dom_voiceprint, app_batch</td><td>transcription, voiceprint</td></tr>
+            </tbody>
+        </table>
+    </section>
+
+    <section id="section-arch" class="section">
+        <h2>2. Architecture Specs</h2>
+
+        <div id="arch-global" class="spec-block">
+            <h3>spec.arch.global</h3>
+            <h4>ADDED Requirements</h4>
+            <h4>Requirement: 错误处理原则</h4>
+            <p>系统 SHALL 采用统一的错误处理模式，所有端点 MUST 遵循以下原则：</p>
+            <ul>
+                <li>错误 MUST 包含错误码、错误消息、可选的调试信息</li>
+                <li>错误 MUST NOT 暴露内部实现细节给最终用户</li>
+                <li>错误日志 MUST 包含足够的上下文信息用于调试</li>
+            </ul>
+            <h4>Scenario: 错误响应格式</h4>
+            <ul>
+                <li><strong>WHEN</strong> 系统发生错误</li>
+                <li><strong>THEN</strong> 返回结构化错误，包含 code、message 字段</li>
+            </ul>
+            <h4>Scenario: 敏感信息保护</h4>
+            <ul>
+                <li><strong>WHEN</strong> 错误涉及敏感信息（如数据库连接、内部路径）</li>
+                <li><strong>THEN</strong> 错误消息 MUST NOT 包含敏感信息，仅记录到内部日志</li>
+            </ul>
+
+            <h4>Requirement: 日志规范</h4>
+            <p>所有端点 SHALL 采用统一的日志规范：</p>
+            <ul>
+                <li>日志级别：DEBUG、INFO、WARN、ERROR</li>
+                <li>日志 MUST 包含时间戳、级别、模块、消息</li>
+                <li>敏感数据（Token、密码、个人信息）MUST 脱敏后记录</li>
+            </ul>
+            <h4>Scenario: 日志级别使用</h4>
+            <ul>
+                <li><strong>WHEN</strong> 记录正常业务流程</li>
+                <li><strong>THEN</strong> 使用 INFO 级别</li>
+            </ul>
+            <h4>Scenario: 日志脱敏</h4>
+            <ul>
+                <li><strong>WHEN</strong> 日志包含 Token 或密码</li>
+                <li><strong>THEN</strong> MUST 用 <code>***</code> 替换敏感部分，仅保留前后各 4 字符</li>
+            </ul>
+
+            <h4>Requirement: 命名约定</h4>
+            <p>跨端共享的命名约定 SHALL 保持一致：</p>
+            <ul>
+                <li>API 端点：kebab-case（如 <code>/api/v1/upload-token</code>）</li>
+                <li>JSON 字段：snake_case（如 <code>session_id</code>）</li>
+                <li>文件名：kebab-case（如 <code>audio-upload.md</code>）</li>
+                <li>Spec ID：点分隔（如 <code>spec.local.iosapp.ui.conversation</code>）</li>
+            </ul>
+            <h4>Scenario: API 端点命名</h4>
+            <ul>
+                <li><strong>WHEN</strong> 定义新的 API 端点</li>
+                <li><strong>THEN</strong> MUST 使用 kebab-case 命名</li>
+            </ul>
+            <h4>Scenario: JSON 字段命名</h4>
+            <ul>
+                <li><strong>WHEN</strong> 定义 API 请求/响应的 JSON 字段</li>
+                <li><strong>THEN</strong> MUST 使用 snake_case 命名</li>
+            </ul>
+
+            <h4>Requirement: 安全基线</h4>
+            <p>所有端点 SHALL 遵循以下安全基线：</p>
+            <ul>
+                <li>传输层 MUST 使用 HTTPS/TLS 1.2+</li>
+                <li>敏感数据存储 MUST 加密</li>
+                <li>认证凭证 MUST NOT 硬编码在代码中</li>
+                <li>第三方依赖 MUST 定期检查安全漏洞</li>
+            </ul>
+            <h4>Scenario: 传输加密</h4>
+            <ul>
+                <li><strong>WHEN</strong> 客户端与服务端通信</li>
+                <li><strong>THEN</strong> MUST 使用 HTTPS，禁止 HTTP</li>
+            </ul>
+            <h4>Scenario: 凭证管理</h4>
+            <ul>
+                <li><strong>WHEN</strong> 代码需要使用 API Key 或密码</li>
+                <li><strong>THEN</strong> MUST 从环境变量或安全存储读取，MUST NOT 硬编码</li>
+            </ul>
+
+            <h4>Requirement: 幂等性原则</h4>
+            <p>所有写操作 SHALL 定义幂等键：</p>
+            <ul>
+                <li>幂等键 MUST 在 API 文档中明确定义</li>
+                <li>服务端 MUST 检测重复请求并返回已有结果</li>
+                <li>客户端重试时 MUST 携带相同幂等键</li>
+            </ul>
+            <h4>Scenario: 幂等请求处理</h4>
+            <ul>
+                <li><strong>WHEN</strong> 客户端使用相同幂等键重复请求</li>
+                <li><strong>THEN</strong> 服务端返回首次请求的结果，不重复执行</li>
+            </ul>
+
+            <h4>Requirement: 版本兼容性</h4>
+            <p>API 版本管理 SHALL 遵循以下原则：</p>
+            <ul>
+                <li>API 路径 MUST 包含版本号（如 <code>/api/v1/</code>）</li>
+                <li>破坏性变更 MUST 升级主版本号</li>
+                <li>废弃的 API MUST 保留至少一个版本周期</li>
+            </ul>
+            <h4>Scenario: API 版本升级</h4>
+            <ul>
+                <li><strong>WHEN</strong> 需要引入破坏性变更</li>
+                <li><strong>THEN</strong> MUST 创建新版本（如 v2），旧版本保持可用</li>
+            </ul>
+        </div>
+
+        <div id="arch-iosapp" class="spec-block">
+            <h3>spec.arch.iosapp</h3>
+            <h4>ADDED Requirements</h4>
+            <h4>Requirement: 技术栈约束</h4>
+            <p>iOS App SHALL 使用以下技术栈：</p>
+            <ul>
+                <li>语言：Swift 5.9+</li>
+                <li>UI 框架：SwiftUI 5.0+</li>
+                <li>最低系统：iOS 17.0+</li>
+                <li>架构模式：Clean Architecture + MVVM</li>
+                <li>并发模型：Swift Concurrency (async/await, Actor)</li>
+            </ul>
+            <h4>Scenario: Swift 版本检查</h4>
+            <ul>
+                <li><strong>WHEN</strong> 编写新的 Swift 代码</li>
+                <li><strong>THEN</strong> MUST 使用 Swift 5.9+ 语法特性</li>
+            </ul>
+            <h4>Scenario: 并发模型选择</h4>
+            <ul>
+                <li><strong>WHEN</strong> 需要处理异步操作</li>
+                <li><strong>THEN</strong> MUST 使用 async/await，MUST NOT 使用 completion handler（新代码）</li>
+            </ul>
+
+            <h4>Requirement: 分层架构约束</h4>
+            <p>iOS App SHALL 遵循 Clean Architecture 分层：</p>
+            <ul>
+                <li><strong>Presentation</strong>: Views (SwiftUI) + ViewModels (@Observable)</li>
+                <li><strong>Domain</strong>: Entities + Repository Protocols + UseCases</li>
+                <li><strong>Data</strong>: Services (Actor) + DataSources + Repository Implementations</li>
+                <li><strong>Core</strong>: DI Container + Configuration + Utilities</li>
+            </ul>
+            <p>依赖方向：Presentation → Domain ← Data，Core 被所有层依赖</p>
+            <h4>Scenario: 层级依赖方向</h4>
+            <ul>
+                <li><strong>WHEN</strong> Presentation 层需要数据</li>
+                <li><strong>THEN</strong> MUST 通过 Domain 层的 Protocol 访问，MUST NOT 直接依赖 Data 层</li>
+            </ul>
+            <h4>Scenario: ViewModel 定义</h4>
+            <ul>
+                <li><strong>WHEN</strong> 创建新的 ViewModel</li>
+                <li><strong>THEN</strong> MUST 使用 @Observable 宏，MUST NOT 使用 ObservableObject</li>
+            </ul>
+
+            <h4>Requirement: 依赖注入约束</h4>
+            <p>iOS App SHALL 使用 DIContainer 管理依赖：</p>
+            <ul>
+                <li>所有 Service MUST 通过 DIContainer 注入</li>
+                <li>ViewModel MUST NOT 直接实例化 Service</li>
+                <li>测试时 MUST 能够替换为 Mock 实现</li>
+            </ul>
+            <h4>Scenario: Service 获取</h4>
+            <ul>
+                <li><strong>WHEN</strong> ViewModel 需要使用 Service</li>
+                <li><strong>THEN</strong> MUST 通过 DIContainer 获取，MUST NOT 直接 init</li>
+            </ul>
+            <h4>Scenario: Mock 注入</h4>
+            <ul>
+                <li><strong>WHEN</strong> 编写单元测试</li>
+                <li><strong>THEN</strong> MUST 能够通过 DIContainer 注入 Mock Service</li>
+            </ul>
+
+            <h4>Requirement: 文件组织约束</h4>
+            <pre><code>Hemory/
+├── Core/           # 核心层
+├── Domain/         # 领域层
+│   ├── Entities/
+│   ├── Repositories/  # Protocol 定义
+│   └── UseCases/
+├── Data/           # 数据层
+│   ├── DataSources/
+│   ├── Repositories/  # Protocol 实现
+│   └── Services/
+└── Presentation/   # 表现层
+    ├── ViewModels/
+    └── Views/</code></pre>
+            <h4>Scenario: 新增 Entity</h4>
+            <ul>
+                <li><strong>WHEN</strong> 需要定义新的业务实体</li>
+                <li><strong>THEN</strong> MUST 放在 Domain/Entities/ 目录</li>
+            </ul>
+            <h4>Scenario: 新增 Service</h4>
+            <ul>
+                <li><strong>WHEN</strong> 需要实现新的服务</li>
+                <li><strong>THEN</strong> MUST 放在 Data/Services/ 目录，并在 Domain/Repositories/ 定义 Protocol</li>
+            </ul>
+
+            <h4>Requirement: 命名约定</h4>
+            <p>iOS App 代码 SHALL 遵循以下命名约定：</p>
+            <ul>
+                <li>类型名：PascalCase（如 <code>ConversationViewModel</code>）</li>
+                <li>变量/函数：camelCase（如 <code>fetchConversations()</code>）</li>
+                <li>常量：camelCase 或 UPPER_SNAKE_CASE（静态常量）</li>
+                <li>文件名：与主类型名一致（如 <code>ConversationViewModel.swift</code>）</li>
+            </ul>
+            <h4>Scenario: ViewModel 命名</h4>
+            <ul>
+                <li><strong>WHEN</strong> 创建新的 ViewModel</li>
+                <li><strong>THEN</strong> MUST 以 <code>ViewModel</code> 后缀命名（如 <code>HomeViewModel</code>）</li>
+            </ul>
+            <h4>Scenario: Service 命名</h4>
+            <ul>
+                <li><strong>WHEN</strong> 创建新的 Service</li>
+                <li><strong>THEN</strong> MUST 以 <code>Service</code> 或 <code>Manager</code> 后缀命名</li>
+            </ul>
+
+            <h4>Requirement: 错误处理约束</h4>
+            <p>iOS App SHALL 使用 Swift Error 处理：</p>
+            <ul>
+                <li>可恢复错误 MUST 使用 throws/try</li>
+                <li>异步错误 MUST 使用 async throws</li>
+                <li>错误类型 MUST 定义为 enum 实现 Error 协议</li>
+                <li>UI 层 MUST 捕获错误并展示用户友好消息</li>
+            </ul>
+            <h4>Scenario: 异步错误处理</h4>
+            <ul>
+                <li><strong>WHEN</strong> 调用可能失败的异步方法</li>
+                <li><strong>THEN</strong> MUST 使用 do-catch 或 try? 处理错误</li>
+            </ul>
+            <h4>Scenario: 错误类型定义</h4>
+            <ul>
+                <li><strong>WHEN</strong> 定义新的错误类型</li>
+                <li><strong>THEN</strong> MUST 使用 enum 并实现 LocalizedError 协议</li>
+            </ul>
+
+            <h4>Requirement: 数据持久化约束</h4>
+            <p>iOS App 本地数据 SHALL 遵循 Local First 原则：</p>
+            <ul>
+                <li>数据以目录和纯文件形式存储</li>
+                <li>SRT 文件是转录的唯一数据源</li>
+                <li>文件名 MUST 包含 ISO8601 时间戳</li>
+                <li>敏感数据 MUST 存储在 Keychain</li>
+            </ul>
+            <h4>Scenario: 会话数据存储</h4>
+            <ul>
+                <li><strong>WHEN</strong> 存储会话数据</li>
+                <li><strong>THEN</strong> MUST 按 <code>conversations/YYYY/MM/DD/conv_YYYYMMDD_HHmmss/</code> 结构组织</li>
+            </ul>
+            <h4>Scenario: Token 存储</h4>
+            <ul>
+                <li><strong>WHEN</strong> 存储认证 Token</li>
+                <li><strong>THEN</strong> MUST 使用 Keychain，MUST NOT 使用 UserDefaults</li>
+            </ul>
+
+            <h4>Requirement: Agent 检查清单</h4>
+            <p>Agent 在实现 iOS App 代码前 SHALL 检查：</p>
+            <ul>
+                <li>[ ] 使用 Swift 5.9+ 语法</li>
+                <li>[ ] 遵循 Clean Architecture 分层</li>
+                <li>[ ] 通过 DIContainer 注入依赖</li>
+                <li>[ ] 使用 async/await 处理异步</li>
+                <li>[ ] 使用 @Observable 定义 ViewModel</li>
+                <li>[ ] 错误类型实现 LocalizedError</li>
+                <li>[ ] 敏感数据存储在 Keychain</li>
+                <li>[ ] 文件放置在正确的目录层级</li>
+            </ul>
+            <h4>Scenario: 代码审查</h4>
+            <ul>
+                <li><strong>WHEN</strong> Agent 完成代码实现</li>
+                <li><strong>THEN</strong> MUST 逐项检查清单，确保全部通过</li>
+            </ul>
+        </div>
+
+        <div id="arch-watchapp" class="spec-block">
+            <h3>spec.arch.watchapp</h3>
+            <h4>ADDED Requirements</h4>
+            <h4>Requirement: 技术栈约束</h4>
+            <p>Watch App SHALL 使用以下技术栈：</p>
+            <ul>
+                <li>语言：Swift 5.9+</li>
+                <li>UI 框架：SwiftUI + WatchKit</li>
+                <li>最低系统：watchOS 10.0+</li>
+                <li>架构模式：MVVM（简化版，无 Clean Architecture）</li>
+                <li>并发模型：Swift Concurrency (async/await)</li>
+            </ul>
+            <h4>Scenario: Swift 版本检查</h4>
+            <ul>
+                <li><strong>WHEN</strong> 编写新的 Watch App 代码</li>
+                <li><strong>THEN</strong> MUST 使用 Swift 5.9+ 语法特性</li>
+            </ul>
+            <h4>Scenario: 架构简化</h4>
+            <ul>
+                <li><strong>WHEN</strong> Watch App 需要访问数据</li>
+                <li><strong>THEN</strong> MAY 直接在 ViewModel 中调用 Service，无需 UseCase 层</li>
+            </ul>
+
+            <h4>Requirement: 资源限制约束</h4>
+            <p>Watch App SHALL 遵循 watchOS 资源限制：</p>
+            <ul>
+                <li>内存使用 MUST 控制在 50MB 以内</li>
+                <li>后台任务 MUST 使用 ExtendedRuntimeSession</li>
+                <li>单次录音 MUST 在 55 分钟内自动切分</li>
+                <li>文件操作 MUST 异步执行，避免阻塞 UI</li>
+            </ul>
+            <h4>Scenario: 长时间录音</h4>
+            <ul>
+                <li><strong>WHEN</strong> 录音时长接近 55 分钟</li>
+                <li><strong>THEN</strong> MUST 自动切分并开始新片段</li>
+            </ul>
+            <h4>Scenario: 内存监控</h4>
+            <ul>
+                <li><strong>WHEN</strong> 内存使用接近限制</li>
+                <li><strong>THEN</strong> MUST 释放非必要资源，优先保证录音功能</li>
+            </ul>
+
+            <h4>Requirement: 后台任务约束</h4>
+            <p>Watch App 后台录音 SHALL 遵循以下约束：</p>
+            <ul>
+                <li>MUST 使用 ExtendedRuntimeSession 维持后台运行</li>
+                <li>MUST 监听 session 过期事件并优雅处理</li>
+                <li>MUST 在 session 即将过期前保存当前录音</li>
+                <li>MUST NOT 在后台执行非录音相关的重计算</li>
+            </ul>
+            <h4>Scenario: Session 过期处理</h4>
+            <ul>
+                <li><strong>WHEN</strong> ExtendedRuntimeSession 即将过期</li>
+                <li><strong>THEN</strong> MUST 保存当前录音片段，准备切换到新 session</li>
+            </ul>
+            <h4>Scenario: 后台任务限制</h4>
+            <ul>
+                <li><strong>WHEN</strong> 在后台运行</li>
+                <li><strong>THEN</strong> MUST NOT 执行音频处理、网络请求等重操作</li>
+            </ul>
+
+            <h4>Requirement: 与 iOS 通信约束</h4>
+            <p>Watch App 与 iOS App 通信 SHALL 遵循以下约束：</p>
+            <ul>
+                <li>文件传输 MUST 使用 WCSession.transferFile</li>
+                <li>消息传递 MUST 使用 WCSession.sendMessage（前台）或 transferUserInfo（后台）</li>
+                <li>传输数据 MUST 包含 CRC32 校验</li>
+                <li>接收端 MUST 发送 ACK 确认</li>
+            </ul>
+            <h4>Scenario: 文件传输</h4>
+            <ul>
+                <li><strong>WHEN</strong> 需要传输录音文件到 iOS</li>
+                <li><strong>THEN</strong> MUST 使用 transferFile，包含 metadata（recordingID, crc32, duration）</li>
+            </ul>
+            <h4>Scenario: ACK 确认</h4>
+            <ul>
+                <li><strong>WHEN</strong> iOS 端成功接收文件</li>
+                <li><strong>THEN</strong> MUST 发送 ACK 消息，Watch 端收到后标记为 synced</li>
+            </ul>
+
+            <h4>Requirement: 文件管理约束</h4>
+            <p>Watch App 本地文件 SHALL 遵循以下约束：</p>
+            <ul>
+                <li>录音文件 MUST 存储在 Documents 目录</li>
+                <li>文件名格式：<code>rec_YYYYMMDD_HHmmss_NNN.m4a</code>（NNN 为片段序号）</li>
+                <li>临时文件 MUST 在传输完成后清理</li>
+                <li>MUST 保留未同步文件直到收到 ACK</li>
+            </ul>
+            <h4>Scenario: 文件命名</h4>
+            <ul>
+                <li><strong>WHEN</strong> 创建新的录音文件</li>
+                <li><strong>THEN</strong> MUST 使用 <code>rec_YYYYMMDD_HHmmss_NNN.m4a</code> 格式命名</li>
+            </ul>
+            <h4>Scenario: 文件清理</h4>
+            <ul>
+                <li><strong>WHEN</strong> 收到 iOS 端的 ACK 确认</li>
+                <li><strong>THEN</strong> MAY 删除已同步的本地文件以释放空间</li>
+            </ul>
+
+            <h4>Requirement: UI 约束</h4>
+            <p>Watch App UI SHALL 遵循以下约束：</p>
+            <ul>
+                <li>录音界面 MUST 显示呼吸光环动画</li>
+                <li>时长显示 MUST 实时更新</li>
+                <li>停止操作 MUST 使用长按手势（防误触）</li>
+                <li>界面 MUST 支持 Always-On Display</li>
+            </ul>
+            <h4>Scenario: 录音界面</h4>
+            <ul>
+                <li><strong>WHEN</strong> 用户进入录音界面</li>
+                <li><strong>THEN</strong> MUST 显示呼吸光环、时长、停止提示</li>
+            </ul>
+            <h4>Scenario: 防误触</h4>
+            <ul>
+                <li><strong>WHEN</strong> 用户想要停止录音</li>
+                <li><strong>THEN</strong> MUST 长按 2 秒以上才能停止</li>
+            </ul>
+
+            <h4>Requirement: 错误恢复约束</h4>
+            <p>Watch App SHALL 具备错误恢复能力：</p>
+            <ul>
+                <li>录音中断 MUST 自动恢复或保存已录制内容</li>
+                <li>传输失败 MUST 自动重试（最多 5 次）</li>
+                <li>崩溃恢复 MUST 能够找回未完成的录音</li>
+            </ul>
+            <h4>Scenario: 录音中断恢复</h4>
+            <ul>
+                <li><strong>WHEN</strong> 录音因系统原因中断</li>
+                <li><strong>THEN</strong> MUST 保存已录制内容，并在可能时自动恢复</li>
+            </ul>
+            <h4>Scenario: 传输重试</h4>
+            <ul>
+                <li><strong>WHEN</strong> 文件传输失败</li>
+                <li><strong>THEN</strong> MUST 自动重试，最多 5 次，使用指数退避</li>
+            </ul>
+
+            <h4>Requirement: Agent 检查清单</h4>
+            <p>Agent 在实现 Watch App 代码前 SHALL 检查：</p>
+            <ul>
+                <li>[ ] 使用 Swift 5.9+ 语法</li>
+                <li>[ ] 内存使用控制在 50MB 以内</li>
+                <li>[ ] 后台任务使用 ExtendedRuntimeSession</li>
+                <li>[ ] 录音 55 分钟自动切分</li>
+                <li>[ ] 文件传输包含 CRC32 校验</li>
+                <li>[ ] 文件命名符合规范</li>
+                <li>[ ] UI 支持 Always-On Display</li>
+                <li>[ ] 具备错误恢复能力</li>
+            </ul>
+            <h4>Scenario: 代码审查</h4>
+            <ul>
+                <li><strong>WHEN</strong> Agent 完成 Watch App 代码实现</li>
+                <li><strong>THEN</strong> MUST 逐项检查清单，确保全部通过</li>
+            </ul>
+        </div>
+
+        <div id="arch-router" class="spec-block">
+            <h3>spec.arch.router</h3>
+            <h4>ADDED Requirements</h4>
+            <h4>Requirement: 技术栈约束</h4>
+            <p>Router SHALL 使用以下技术栈：</p>
+            <ul>
+                <li>语言：Python 3.11+</li>
+                <li>Web 框架：FastAPI 0.100+</li>
+                <li>ASGI 服务器：Uvicorn</li>
+                <li>数据验证：Pydantic 2.x</li>
+                <li>异步运行时：asyncio</li>
+            </ul>
+            <h4>Scenario: Python 版本检查</h4>
+            <ul>
+                <li><strong>WHEN</strong> 编写新的 Router 代码</li>
+                <li><strong>THEN</strong> MUST 使用 Python 3.11+ 语法特性</li>
+            </ul>
+            <h4>Scenario: 异步优先</h4>
+            <ul>
+                <li><strong>WHEN</strong> 定义 API 端点</li>
+                <li><strong>THEN</strong> MUST 使用 async def，MUST NOT 使用同步函数（除非有特殊原因）</li>
+            </ul>
+
+            <h4>Requirement: DDD 子域划分约束</h4>
+            <p>Router SHALL 按 DDD 子域组织代码：</p>
+            <ul>
+                <li><strong>auth</strong>: 认证与会话管理</li>
+                <li><strong>transcription</strong>: 语音转写调度</li>
+                <li><strong>voiceprint</strong>: 声纹匹配服务</li>
+                <li><strong>agent</strong>: AI Agent 服务</li>
+                <li><strong>shared</strong>: 共享基础设施</li>
+            </ul>
+            <p>每个子域 MUST 包含：api.py、models.py、services.py</p>
+            <h4>Scenario: 新增功能归属</h4>
+            <ul>
+                <li><strong>WHEN</strong> 需要新增功能</li>
+                <li><strong>THEN</strong> MUST 先确定归属子域，在对应目录下实现</li>
+            </ul>
+            <h4>Scenario: 子域目录结构</h4>
+            <ul>
+                <li><strong>WHEN</strong> 创建新的子域</li>
+                <li><strong>THEN</strong> MUST 包含 api.py、models.py、services.py 三个文件</li>
+            </ul>
+
+            <h4>Requirement: API 设计约束</h4>
+            <p>Router API SHALL 遵循以下约束：</p>
+            <ul>
+                <li>路径格式：<code>/api/v{version}/{domain}/{resource}</code></li>
+                <li>版本号 MUST 在路径中体现</li>
+                <li>资源名 MUST 使用复数形式（如 <code>/sessions</code>）</li>
+                <li>动作 MUST 使用 HTTP 动词表达，避免动词路径</li>
+            </ul>
+            <h4>Scenario: API 路径设计</h4>
+            <ul>
+                <li><strong>WHEN</strong> 设计新的 API 端点</li>
+                <li><strong>THEN</strong> MUST 遵循 <code>/api/v1/{domain}/{resource}</code> 格式</li>
+            </ul>
+            <h4>Scenario: 资源命名</h4>
+            <ul>
+                <li><strong>WHEN</strong> 定义资源端点</li>
+                <li><strong>THEN</strong> MUST 使用复数名词（如 <code>/sessions</code>，非 <code>/session</code>）</li>
+            </ul>
+
+            <h4>Requirement: 请求响应模型约束</h4>
+            <p>Router SHALL 使用 Pydantic 定义请求响应模型：</p>
+            <ul>
+                <li>请求模型 MUST 继承 BaseModel</li>
+                <li>响应模型 MUST 定义 model_config 启用 from_attributes</li>
+                <li>字段 MUST 使用 snake_case 命名</li>
+                <li>可选字段 MUST 使用 <code>| None</code> 语法</li>
+            </ul>
+            <h4>Scenario: 请求模型定义</h4>
+            <ul>
+                <li><strong>WHEN</strong> 定义 API 请求体</li>
+                <li><strong>THEN</strong> MUST 使用 Pydantic BaseModel，字段使用 snake_case</li>
+            </ul>
+            <h4>Scenario: 响应模型定义</h4>
+            <ul>
+                <li><strong>WHEN</strong> 定义 API 响应体</li>
+                <li><strong>THEN</strong> MUST 启用 from_attributes 以支持 ORM 转换</li>
+            </ul>
+
+            <h4>Requirement: 错误处理约束</h4>
+            <p>Router SHALL 使用统一的错误处理：</p>
+            <ul>
+                <li>业务错误 MUST 定义为自定义 Exception</li>
+                <li>HTTP 错误 MUST 使用 HTTPException</li>
+                <li>错误响应格式：<code>{"code": "ERROR_CODE", "message": "描述", "detail": {}}</code></li>
+                <li>500 错误 MUST NOT 暴露内部堆栈</li>
+            </ul>
+            <h4>Scenario: 业务错误定义</h4>
+            <ul>
+                <li><strong>WHEN</strong> 定义业务错误</li>
+                <li><strong>THEN</strong> MUST 继承自定义 BaseException，包含 code 和 message</li>
+            </ul>
+            <h4>Scenario: 错误响应格式</h4>
+            <ul>
+                <li><strong>WHEN</strong> 返回错误响应</li>
+                <li><strong>THEN</strong> MUST 包含 code、message 字段，可选 detail</li>
+            </ul>
+
+            <h4>Requirement: 中间件约束</h4>
+            <p>Router SHALL 使用以下中间件：</p>
+            <ul>
+                <li>认证中间件：验证 Bearer Token</li>
+                <li>日志中间件：记录请求/响应</li>
+                <li>CORS 中间件：配置允许的来源</li>
+                <li>中间件顺序：CORS → Logging → Auth</li>
+            </ul>
+            <h4>Scenario: 认证中间件</h4>
+            <ul>
+                <li><strong>WHEN</strong> 请求需要认证的端点</li>
+                <li><strong>THEN</strong> MUST 通过认证中间件验证 Token</li>
+            </ul>
+            <h4>Scenario: 中间件顺序</h4>
+            <ul>
+                <li><strong>WHEN</strong> 配置中间件</li>
+                <li><strong>THEN</strong> MUST 按 CORS → Logging → Auth 顺序注册</li>
+            </ul>
+
+            <h4>Requirement: 依赖注入约束</h4>
+            <p>Router SHALL 使用 FastAPI 依赖注入：</p>
+            <ul>
+                <li>Service MUST 通过 Depends() 注入</li>
+                <li>配置 MUST 通过 Settings 单例获取</li>
+                <li>数据库连接 MUST 通过依赖注入管理生命周期</li>
+            </ul>
+            <h4>Scenario: Service 注入</h4>
+            <ul>
+                <li><strong>WHEN</strong> API 端点需要 Service</li>
+                <li><strong>THEN</strong> MUST 使用 Depends() 注入，MUST NOT 直接实例化</li>
+            </ul>
+            <h4>Scenario: 配置获取</h4>
+            <ul>
+                <li><strong>WHEN</strong> 需要读取配置</li>
+                <li><strong>THEN</strong> MUST 通过 get_settings() 依赖获取</li>
+            </ul>
+
+            <h4>Requirement: 外部服务集成约束</h4>
+            <p>Router 集成外部服务 SHALL 遵循：</p>
+            <ul>
+                <li>Azure Blob：通过 shared/providers/azure.py</li>
+                <li>Redis：通过 shared/redis.py</li>
+                <li>Supabase：通过 shared/supabase.py</li>
+                <li>外部调用 MUST 有超时设置和重试机制</li>
+            </ul>
+            <h4>Scenario: Azure Blob 调用</h4>
+            <ul>
+                <li><strong>WHEN</strong> 需要操作 Azure Blob</li>
+                <li><strong>THEN</strong> MUST 通过 azure provider，设置超时和重试</li>
+            </ul>
+            <h4>Scenario: Redis 调用</h4>
+            <ul>
+                <li><strong>WHEN</strong> 需要缓存操作</li>
+                <li><strong>THEN</strong> MUST 通过 shared/redis.py，处理连接异常</li>
+            </ul>
+
+            <h4>Requirement: Agent 检查清单</h4>
+            <p>Agent 在实现 Router 代码前 SHALL 检查：</p>
+            <ul>
+                <li>[ ] 使用 Python 3.11+ 语法</li>
+                <li>[ ] API 端点使用 async def</li>
+                <li>[ ] 代码放在正确的子域目录</li>
+                <li>[ ] 使用 Pydantic 定义模型</li>
+                <li>[ ] 错误使用统一格式</li>
+                <li>[ ] Service 通过 Depends() 注入</li>
+                <li>[ ] 外部调用有超时和重试</li>
+                <li>[ ] API 路径符合规范</li>
+            </ul>
+            <h4>Scenario: 代码审查</h4>
+            <ul>
+                <li><strong>WHEN</strong> Agent 完成 Router 代码实现</li>
+                <li><strong>THEN</strong> MUST 逐项检查清单，确保全部通过</li>
+            </ul>
+        </div>
+
+        <div id="arch-worker" class="spec-block">
+            <h3>spec.arch.worker</h3>
+            <h4>ADDED Requirements</h4>
+            <h4>Requirement: 技术栈约束</h4>
+            <p>Worker SHALL 使用以下技术栈：</p>
+            <ul>
+                <li>语言：Python 3.11+</li>
+                <li>音频处理：FFmpeg (ffmpeg-python)</li>
+                <li>语音识别：Whisper (faster-whisper)</li>
+                <li>声纹识别：WeSpeaker</li>
+                <li>VAD：Silero VAD</li>
+                <li>任务队列：可选 Celery 或内置队列</li>
+            </ul>
+            <h4>Scenario: Python 版本检查</h4>
+            <ul>
+                <li><strong>WHEN</strong> 编写新的 Worker 代码</li>
+                <li><strong>THEN</strong> MUST 使用 Python 3.11+ 语法特性</li>
+            </ul>
+            <h4>Scenario: 模型选择</h4>
+            <ul>
+                <li><strong>WHEN</strong> 需要语音识别</li>
+                <li><strong>THEN</strong> MUST 使用 faster-whisper，MUST NOT 使用原版 whisper（性能原因）</li>
+            </ul>
+
+            <h4>Requirement: 处理流水线约束</h4>
+            <p>Worker 音频处理 SHALL 遵循标准流水线：</p>
+            <pre><code>原始音频 → 格式转换 → 降噪 → VAD切割 → 语音识别 → 声纹识别 → SRT输出</code></pre>
+            <ul>
+                <li>每个阶段 MUST 独立可测试</li>
+                <li>阶段间 MUST 通过标准格式传递数据</li>
+                <li>失败 MUST 能够从断点恢复</li>
+            </ul>
+            <h4>Scenario: 流水线执行</h4>
+            <ul>
+                <li><strong>WHEN</strong> 处理音频文件</li>
+                <li><strong>THEN</strong> MUST 按流水线顺序执行各阶段</li>
+            </ul>
+            <h4>Scenario: 断点恢复</h4>
+            <ul>
+                <li><strong>WHEN</strong> 处理中途失败</li>
+                <li><strong>THEN</strong> MUST 能够从最后成功的阶段恢复</li>
+            </ul>
+
+            <h4>Requirement: 音频格式约束</h4>
+            <p>Worker 音频处理 SHALL 遵循以下格式约束：</p>
+            <ul>
+                <li>输入格式：M4A、WAV、MP3</li>
+                <li>内部处理格式：WAV 16kHz mono</li>
+                <li>输出格式：SRT（带说话人标注）</li>
+                <li>格式转换 MUST 使用 FFmpeg</li>
+            </ul>
+            <h4>Scenario: 格式标准化</h4>
+            <ul>
+                <li><strong>WHEN</strong> 接收到音频文件</li>
+                <li><strong>THEN</strong> MUST 先转换为 16kHz mono WAV 再处理</li>
+            </ul>
+            <h4>Scenario: SRT 输出</h4>
+            <ul>
+                <li><strong>WHEN</strong> 处理完成</li>
+                <li><strong>THEN</strong> MUST 输出标准 SRT 格式，包含时间戳和说话人标注</li>
+            </ul>
+
+            <h4>Requirement: 模型推理约束</h4>
+            <p>Worker 模型推理 SHALL 遵循以下约束：</p>
+            <ul>
+                <li>Whisper 模型：large-v3（默认）或 medium（资源受限时）</li>
+                <li>WeSpeaker 模型：voxceleb_resnet34</li>
+                <li>模型文件 MUST 预加载，避免每次推理重新加载</li>
+                <li>GPU 可用时 MUST 优先使用 GPU</li>
+            </ul>
+            <h4>Scenario: 模型加载</h4>
+            <ul>
+                <li><strong>WHEN</strong> Worker 启动</li>
+                <li><strong>THEN</strong> MUST 预加载所有模型到内存/显存</li>
+            </ul>
+            <h4>Scenario: GPU 使用</h4>
+            <ul>
+                <li><strong>WHEN</strong> 系统有可用 GPU</li>
+                <li><strong>THEN</strong> MUST 使用 GPU 推理，MUST NOT 回退到 CPU</li>
+            </ul>
+
+            <h4>Requirement: 资源管理约束</h4>
+            <p>Worker SHALL 遵循以下资源管理约束：</p>
+            <ul>
+                <li>内存使用 MUST 监控，超过阈值时暂停接收新任务</li>
+                <li>临时文件 MUST 在任务完成后清理</li>
+                <li>长音频 MUST 分片处理，避免内存溢出</li>
+                <li>并发任务数 MUST 可配置</li>
+            </ul>
+            <h4>Scenario: 内存监控</h4>
+            <ul>
+                <li><strong>WHEN</strong> 内存使用超过 80%</li>
+                <li><strong>THEN</strong> MUST 暂停接收新任务，等待现有任务完成</li>
+            </ul>
+            <h4>Scenario: 长音频处理</h4>
+            <ul>
+                <li><strong>WHEN</strong> 音频时长超过 30 分钟</li>
+                <li><strong>THEN</strong> MUST 分片处理，每片不超过 10 分钟</li>
+            </ul>
+
+            <h4>Requirement: 任务管理约束</h4>
+            <p>Worker 任务管理 SHALL 遵循：</p>
+            <ul>
+                <li>任务 MUST 有唯一 ID</li>
+                <li>任务状态：pending → processing → completed | failed</li>
+                <li>失败任务 MUST 支持重试（最多 3 次）</li>
+                <li>任务进度 MUST 可查询</li>
+            </ul>
+            <h4>Scenario: 任务状态流转</h4>
+            <ul>
+                <li><strong>WHEN</strong> 任务开始处理</li>
+                <li><strong>THEN</strong> 状态从 pending 变为 processing</li>
+            </ul>
+            <h4>Scenario: 任务重试</h4>
+            <ul>
+                <li><strong>WHEN</strong> 任务处理失败</li>
+                <li><strong>THEN</strong> MUST 自动重试，最多 3 次，使用指数退避</li>
+            </ul>
+
+            <h4>Requirement: 输出格式约束</h4>
+            <p>Worker SRT 输出 SHALL 遵循以下格式：</p>
+            <pre><code>1
+00:00:00,000 --> 00:00:05,000
+[Speaker_1] 这是第一句话。
+
+2
+00:00:05,500 --> 00:00:10,000
+[Speaker_2] 这是第二句话。</code></pre>
+            <ul>
+                <li>时间戳精度：毫秒</li>
+                <li>说话人标注：<code>[Speaker_N]</code> 或 <code>[已知姓名]</code></li>
+                <li>编码：UTF-8</li>
+            </ul>
+            <h4>Scenario: SRT 格式</h4>
+            <ul>
+                <li><strong>WHEN</strong> 生成 SRT 文件</li>
+                <li><strong>THEN</strong> MUST 遵循标准 SRT 格式，包含说话人标注</li>
+            </ul>
+            <h4>Scenario: 说话人标注</h4>
+            <ul>
+                <li><strong>WHEN</strong> 识别到已注册声纹</li>
+                <li><strong>THEN</strong> MUST 使用声纹档案中的姓名替换 Speaker_N</li>
+            </ul>
+
+            <h4>Requirement: 部署模式约束</h4>
+            <p>Worker SHALL 支持两种部署模式：</p>
+            <ul>
+                <li><strong>私有部署</strong>：Mac mini / Linux，24h 待命，单用户</li>
+                <li><strong>SaaS 模式</strong>：容器化部署，多用户，负载均衡</li>
+            </ul>
+            <p>两种模式 MUST 使用相同的处理代码，仅配置不同。</p>
+            <h4>Scenario: 私有部署</h4>
+            <ul>
+                <li><strong>WHEN</strong> 部署为私有模式</li>
+                <li><strong>THEN</strong> MUST 支持本地文件系统输入输出</li>
+            </ul>
+            <h4>Scenario: SaaS 部署</h4>
+            <ul>
+                <li><strong>WHEN</strong> 部署为 SaaS 模式</li>
+                <li><strong>THEN</strong> MUST 支持从 Azure Blob 读取输入，写入输出</li>
+            </ul>
+
+            <h4>Requirement: Agent 检查清单</h4>
+            <p>Agent 在实现 Worker 代码前 SHALL 检查：</p>
+            <ul>
+                <li>[ ] 使用 Python 3.11+ 语法</li>
+                <li>[ ] 遵循标准处理流水线</li>
+                <li>[ ] 音频转换为 16kHz mono WAV</li>
+                <li>[ ] 使用 faster-whisper 而非原版</li>
+                <li>[ ] 模型预加载</li>
+                <li>[ ] GPU 优先使用</li>
+                <li>[ ] 长音频分片处理</li>
+                <li>[ ] SRT 输出包含说话人标注</li>
+                <li>[ ] 任务支持重试和断点恢复</li>
+            </ul>
+            <h4>Scenario: 代码审查</h4>
+            <ul>
+                <li><strong>WHEN</strong> Agent 完成 Worker 代码实现</li>
+                <li><strong>THEN</strong> MUST 逐项检查清单，确保全部通过</li>
+            </ul>
+        </div>
+    </section>
+
+    <section id="section-local" class="section">
+        <h2>3. Local Specs</h2>
+
+        <div id="local-iosapp" class="spec-block">
+            <h3>iosapp</h3>
+            <div class="spec-block">
+                <h4>spec.local.iosapp.inf.local-first</h4>
+                <p><strong>Local First 存储：目录结构、meta.json、iCloud 同步</strong></p>
+                <h4>Requirements</h4>
+                <h4>Requirement: [TODO]</h4>
+                <h4>Scenario: [TODO]</h4>
+                <ul>
+                    <li><strong>GIVEN</strong> [TODO]</li>
+                    <li><strong>WHEN</strong> [TODO]</li>
+                    <li><strong>THEN</strong> [TODO]</li>
+                </ul>
+            </div>
+
+            <div class="spec-block">
+                <h4>spec.local.iosapp.ui.conversation</h4>
+                <p><strong>会话工作台展示：SRT 解析、说话人映射、时间轴播放</strong></p>
+                <h4>Requirements</h4>
+                <h4>Requirement: [TODO]</h4>
+                <h4>Scenario: [TODO]</h4>
+                <ul>
+                    <li><strong>GIVEN</strong> [TODO]</li>
+                    <li><strong>WHEN</strong> [TODO]</li>
+                    <li><strong>THEN</strong> [TODO]</li>
+                </ul>
+            </div>
+
+            <div class="spec-block">
+                <h4>spec.local.iosapp.int.calendar-link</h4>
+                <p><strong>日历与会话联动：导入外部日历(CalDAV/ICS)、会话关联日程事件</strong></p>
+                <h4>Requirements</h4>
+                <h4>Requirement: [TODO]</h4>
+                <h4>Scenario: [TODO]</h4>
+                <ul>
+                    <li><strong>GIVEN</strong> [TODO]</li>
+                    <li><strong>WHEN</strong> [TODO]</li>
+                    <li><strong>THEN</strong> [TODO]</li>
+                </ul>
+            </div>
+
+            <div class="spec-block">
+                <h4>spec.local.iosapp.app.task-queue</h4>
+                <p><strong>本地任务队列：后台上传/下载恢复、断点续传、失败重试</strong></p>
+                <h4>Requirements</h4>
+                <h4>Requirement: [TODO]</h4>
+                <h4>Scenario: [TODO]</h4>
+                <ul>
+                    <li><strong>GIVEN</strong> [TODO]</li>
+                    <li><strong>WHEN</strong> [TODO]</li>
+                    <li><strong>THEN</strong> [TODO]</li>
+                </ul>
+            </div>
+        </div>
+
+        <div id="local-watchapp" class="spec-block">
+            <h3>watchapp</h3>
+            <div class="spec-block">
+                <h4>spec.local.watchapp.ui.playback</h4>
+                <p><strong>播放功能：进度环、播放控制、分段导航、自动连播</strong></p>
+                <h4>Requirements</h4>
+                <h4>Requirement: [TODO]</h4>
+                <h4>Scenario: [TODO]</h4>
+                <ul>
+                    <li><strong>GIVEN</strong> [TODO]</li>
+                    <li><strong>WHEN</strong> [TODO]</li>
+                    <li><strong>THEN</strong> [TODO]</li>
+                </ul>
+            </div>
+
+            <div class="spec-block">
+                <h4>spec.local.watchapp.app.background-recording</h4>
+                <p><strong>后台录音：ExtendedRuntimeSession、55分钟自动切分、安全监控</strong></p>
+                <h4>Requirements</h4>
+                <h4>Requirement: [TODO]</h4>
+                <h4>Scenario: [TODO]</h4>
+                <ul>
+                    <li><strong>GIVEN</strong> [TODO]</li>
+                    <li><strong>WHEN</strong> [TODO]</li>
+                    <li><strong>THEN</strong> [TODO]</li>
+                </ul>
+            </div>
+
+            <div class="spec-block">
+                <h4>Azure Segment Upload</h4>
+                <p><strong>spec.local.watchapp.inf.azure-segment-upload</strong></p>
+                <h4>Purpose</h4>
+                <p>定义 Azure 分段上传的规范，确保 15 分钟上传机制不影响录音逻辑，并提供可靠的失败重试机制。</p>
+                <h4>Requirements</h4>
+                <h4>Requirement: 15 分钟上传不得影响录音拆分</h4>
+                <p>15 分钟 Azure 上传 MUST 不干扰 55 分钟子录音拆分与主/子文件命名规则。</p>
+                <h4>Scenario: 上传触发不影响子录音生成</h4>
+                <ul>
+                    <li><strong>WHEN</strong> 录音进行中触发 15 分钟上传</li>
+                    <li><strong>THEN</strong> 当前录音继续进行且不会生成新的子录音或重置主/子文件命名</li>
+                </ul>
+                <h4>Requirement: 上传时文件必须可读且存在</h4>
+                <p>上传前系统 MUST 校验待上传文件存在且可读，不满足条件时 MUST 进入失败处理与重试队列，不得产生永久失败的 File not found。</p>
+                <h4>Scenario: 文件不存在时进入重试队列</h4>
+                <ul>
+                    <li><strong>WHEN</strong> 上传触发时发现文件不存在或不可读</li>
+                    <li><strong>THEN</strong> 该上传任务进入离线/重试队列并记录失败原因</li>
+                </ul>
+                <h4>Requirement: 离线缓存队列可重试且幂等</h4>
+                <p>离线或上传失败时，系统 MUST 将任务加入可重试队列，并以 blobName 去重，避免重复任务堆积。</p>
+                <h4>Scenario: 同一文件重复失败只保留一个队列项</h4>
+                <ul>
+                    <li><strong>WHEN</strong> 同一 blobName 连续上传失败</li>
+                    <li><strong>THEN</strong> 队列中仅保留一个对应任务并更新重试计数</li>
+                </ul>
+            </div>
+
+            <div class="spec-block">
+                <h4>spec.local.watchapp.inf.file-management</h4>
+                <p><strong>存储管理：文件命名规范、临时文件恢复、目录结构</strong></p>
+                <h4>Requirements</h4>
+                <h4>Requirement: [TODO]</h4>
+                <h4>Scenario: [TODO]</h4>
+                <ul>
+                    <li><strong>GIVEN</strong> [TODO]</li>
+                    <li><strong>WHEN</strong> [TODO]</li>
+                    <li><strong>THEN</strong> [TODO]</li>
+                </ul>
+            </div>
+
+            <div class="spec-block">
+                <h4>Recording Display Logic</h4>
+                <p><strong>spec.local.watchapp.ui.recording-display-logic</strong></p>
+                <h4>Purpose</h4>
+                <p>定义录音列表与详情页的显示逻辑，包括主录音聚合展示、子录音切换播放等交互规范。</p>
+                <h4>Requirements</h4>
+                <h4>Requirement: 列表仅显示主录音并聚合展示</h4>
+                <p>录音列表 MUST 仅展示主录音条目，并将其对应的子录音时长与数量聚合显示为主录音的总时长与子录音数量。</p>
+                <h4>Scenario: 主录音存在多个子录音时聚合显示</h4>
+                <ul>
+                    <li><strong>WHEN</strong> 系统检测到某主录音关联 3 个子录音</li>
+                    <li><strong>THEN</strong> 列表中仅显示 1 条主录音记录，且总时长为 3 个子录音时长之和、子录音数量显示为 3</li>
+                </ul>
+                <h4>Requirement: 断点恢复录音以子录音方式计入聚合</h4>
+                <p>当录音中断后恢复时，系统 MUST 将恢复部分视为该主录音的新增子录音，并在列表聚合时计入时长与数量。</p>
+                <h4>Scenario: 录音中断后恢复产生新的子录音</h4>
+                <ul>
+                    <li><strong>WHEN</strong> 某主录音已有 2 个子录音且发生中断后恢复</li>
+                    <li><strong>THEN</strong> 列表聚合显示子录音数量为 3，且总时长包含恢复后的子录音时长</li>
+                </ul>
+                <h4>Requirement: 详情页支持子录音切换与播放</h4>
+                <p>录音详情页 MUST 提供上一个/下一个按钮以切换当前子录音，并且播放按钮 MUST 播放当前子录音。</p>
+                <h4>Scenario: 切换到上一个子录音并播放</h4>
+                <ul>
+                    <li><strong>WHEN</strong> 用户在详情页点击"上一个"切换到前一子录音后点击播放</li>
+                    <li><strong>THEN</strong> 系统播放被切换到的子录音文件</li>
+                </ul>
+                <h4>Requirement: 子录音顺序一致且可确定</h4>
+                <p>子录音在列表聚合与详情页切换中 MUST 使用一致且可确定的顺序（例如基于子录音序号或时间顺序）。</p>
+                <h4>Scenario: 列表与详情页使用相同顺序</h4>
+                <ul>
+                    <li><strong>WHEN</strong> 某主录音有 3 个子录音并在详情页依次切换</li>
+                    <li><strong>THEN</strong> 详情页的子录音顺序与列表聚合所依据的顺序一致</li>
+                </ul>
+                <h4>Requirement: 15 分钟上传不得影响子录音拆分</h4>
+                <p>15 分钟 Azure 上传 MUST 不干扰 55 分钟子录音拆分与主/子文件命名规则，上传失败或重试不得改变子录音数量与顺序。</p>
+                <h4>Scenario: 上传触发不影响子录音生成</h4>
+                <ul>
+                    <li><strong>WHEN</strong> 录音进行中触发 15 分钟上传</li>
+                    <li><strong>THEN</strong> 当前录音继续进行且不会生成新的子录音或重置主/子文件命名</li>
+                </ul>
+            </div>
+
+            <div class="spec-block">
+                <h4>spec.local.watchapp.ui.aura</h4>
+                <p><strong>录音界面：呼吸光环、长按停止、时长显示</strong></p>
+                <h4>Requirements</h4>
+                <h4>Requirement: [TODO]</h4>
+                <h4>Scenario: [TODO]</h4>
+                <ul>
+                    <li><strong>GIVEN</strong> [TODO]</li>
+                    <li><strong>WHEN</strong> [TODO]</li>
+                    <li><strong>THEN</strong> [TODO]</li>
+                </ul>
+            </div>
+        </div>
+
+        <div id="local-router" class="spec-block">
+            <h3>router</h3>
+            <div class="spec-block">
+                <h4>spec.local.router.inf.token-management</h4>
+                <p><strong>Token 管理：HMAC-SHA256 签名、24h 滑动过期、白名单开关</strong></p>
+                <h4>Requirements</h4>
+                <h4>Requirement: [TODO]</h4>
+                <h4>Scenario: [TODO]</h4>
+                <ul>
+                    <li><strong>GIVEN</strong> [TODO]</li>
+                    <li><strong>WHEN</strong> [TODO]</li>
+                    <li><strong>THEN</strong> [TODO]</li>
+                </ul>
+            </div>
+            <div class="spec-block">
+                <h4>spec.local.router.inf.sas-generation</h4>
+                <p><strong>SAS 凭证生成：Azure Blob 临时凭证、路径限制、15分钟过期</strong></p>
+                <h4>Requirements</h4>
+                <h4>Requirement: [TODO]</h4>
+                <h4>Scenario: [TODO]</h4>
+                <ul>
+                    <li><strong>GIVEN</strong> [TODO]</li>
+                    <li><strong>WHEN</strong> [TODO]</li>
+                    <li><strong>THEN</strong> [TODO]</li>
+                </ul>
+            </div>
+            <div class="spec-block">
+                <h4>spec.local.router.ops.health</h4>
+                <p><strong>健康检查与可观测：/health 端点、日志、指标</strong></p>
+                <h4>Requirements</h4>
+                <h4>Requirement: [TODO]</h4>
+                <h4>Scenario: [TODO]</h4>
+                <ul>
+                    <li><strong>GIVEN</strong> [TODO]</li>
+                    <li><strong>WHEN</strong> [TODO]</li>
+                    <li><strong>THEN</strong> [TODO]</li>
+                </ul>
+            </div>
+        </div>
+
+        <div id="local-worker" class="spec-block">
+            <h3>worker</h3>
+            <div class="spec-block">
+                <h4>spec.local.worker.dom.transcribe</h4>
+                <p><strong>语音转写：Whisper 推理、SRT 生成、时间戳对齐</strong></p>
+                <h4>Dependencies</h4>
+                <ul>
+                    <li><code>spec.local.worker.dom.preprocess</code></li>
+                </ul>
+                <h4>Requirements</h4>
+                <h4>Requirement: [TODO]</h4>
+                <h4>Scenario: [TODO]</h4>
+                <ul>
+                    <li><strong>GIVEN</strong> [TODO]</li>
+                    <li><strong>WHEN</strong> [TODO]</li>
+                    <li><strong>THEN</strong> [TODO]</li>
+                </ul>
+            </div>
+            <div class="spec-block">
+                <h4>spec.local.worker.dom.preprocess</h4>
+                <p><strong>音频预处理：FFmpeg 转码、降噪、VAD 切割、格式标准化(16kHz/mono)</strong></p>
+                <h4>Requirements</h4>
+                <h4>Requirement: [TODO]</h4>
+                <h4>Scenario: [TODO]</h4>
+                <ul>
+                    <li><strong>GIVEN</strong> [TODO]</li>
+                    <li><strong>WHEN</strong> [TODO]</li>
+                    <li><strong>THEN</strong> [TODO]</li>
+                </ul>
+            </div>
+            <div class="spec-block">
+                <h4>spec.local.worker.app.batch</h4>
+                <p><strong>批处理治理：任务队列、并发控制、失败重试</strong></p>
+                <h4>Requirements</h4>
+                <h4>Requirement: [TODO]</h4>
+                <h4>Scenario: [TODO]</h4>
+                <ul>
+                    <li><strong>GIVEN</strong> [TODO]</li>
+                    <li><strong>WHEN</strong> [TODO]</li>
+                    <li><strong>THEN</strong> [TODO]</li>
+                </ul>
+            </div>
+            <div class="spec-block">
+                <h4>spec.local.worker.dom.voiceprint</h4>
+                <p><strong>声纹处理：WeSpeaker 推理、embedding 提取、说话人分离</strong></p>
+                <h4>Dependencies</h4>
+                <ul>
+                    <li><code>spec.local.worker.dom.preprocess</code></li>
+                </ul>
+                <h4>Requirements</h4>
+                <h4>Requirement: [TODO]</h4>
+                <h4>Scenario: [TODO]</h4>
+                <ul>
+                    <li><strong>GIVEN</strong> [TODO]</li>
+                    <li><strong>WHEN</strong> [TODO]</li>
+                    <li><strong>THEN</strong> [TODO]</li>
+                </ul>
+            </div>
+        </div>
+    </section>
+
+    <section id="section-domain" class="section">
+        <h2>4. Domain Specs</h2>
+
+        <div id="domain-agent" class="spec-block">
+            <h3>agent</h3>
+            <div class="spec-block">
+                <h4>spec.domain.agent.chat</h4>
+                <p><strong>AI Agent 对话</strong></p>
+                <h4>Actors</h4>
+                <table>
+                    <thead><tr><th>端</th><th>职责</th></tr></thead>
+                    <tbody>
+                        <tr><td><strong>iosapp</strong></td><td>发起对话、接收 SSE 流、展示结果</td></tr>
+                        <tr><td><strong>router</strong></td><td>Agent 配置、LLM 调用(OpenRouter)、流式响应</td></tr>
+                    </tbody>
+                </table>
+                <h4>API Contract</h4>
+                <table>
+                    <thead><tr><th>接口</th><th>方法</th></tr></thead>
+                    <tbody>
+                        <tr><td><code>/api/v1/agents</code></td><td>GET</td></tr>
+                        <tr><td><code>/api/v1/agents/{id}</code></td><td>GET</td></tr>
+                        <tr><td><code>/api/v1/agents/{id}/chat</code></td><td>POST</td></tr>
+                        <tr><td><code>/api/v1/agents/{id}/generate_image</code></td><td>POST</td></tr>
+                    </tbody>
+                </table>
+                <h4>Requirements</h4>
+                <h4>Requirement: [TODO]</h4>
+                <h4>Scenario: [TODO]</h4>
+                <ul>
+                    <li><strong>GIVEN</strong> [TODO]</li>
+                    <li><strong>WHEN</strong> [TODO]</li>
+                    <li><strong>THEN</strong> [TODO]</li>
+                </ul>
+            </div>
+
+            <div class="spec-block">
+                <h4>spec.domain.agent.summary</h4>
+                <p><strong>摘要生成</strong></p>
+                <h4>Actors</h4>
+                <table>
+                    <thead><tr><th>端</th><th>职责</th></tr></thead>
+                    <tbody>
+                        <tr><td><strong>iosapp</strong></td><td>提交转写文本、接收摘要</td></tr>
+                        <tr><td><strong>router</strong></td><td>LLM 调用、摘要生成(≤200字)</td></tr>
+                    </tbody>
+                </table>
+                <h4>API Contract</h4>
+                <table>
+                    <thead><tr><th>接口</th><th>方法</th></tr></thead>
+                    <tbody>
+                        <tr><td><code>/api/v1/summary</code></td><td>POST</td></tr>
+                    </tbody>
+                </table>
+                <h4>Requirements</h4>
+                <h4>Requirement: [TODO]</h4>
+                <h4>Scenario: [TODO]</h4>
+                <ul>
+                    <li><strong>GIVEN</strong> [TODO]</li>
+                    <li><strong>WHEN</strong> [TODO]</li>
+                    <li><strong>THEN</strong> [TODO]</li>
+                </ul>
+            </div>
+        </div>
+
+        <div id="domain-auth" class="spec-block">
+            <h3>auth</h3>
+            <div class="spec-block">
+                <h4>spec.domain.auth.identity-session</h4>
+                <p><strong>身份认证</strong></p>
+                <h4>Actors</h4>
+                <table>
+                    <thead><tr><th>端</th><th>职责</th></tr></thead>
+                    <tbody>
+                        <tr><td><strong>iosapp</strong></td><td>Apple ID 登录、Token 存储(Keychain)</td></tr>
+                        <tr><td><strong>router</strong></td><td>白名单验证、Token 签发、滑动过期</td></tr>
+                    </tbody>
+                </table>
+                <h4>API Contract</h4>
+                <table>
+                    <thead><tr><th>接口</th><th>方法</th></tr></thead>
+                    <tbody>
+                        <tr><td><code>/api/v1/auth/apple-login</code></td><td>POST</td></tr>
+                    </tbody>
+                </table>
+                <h4>Requirements</h4>
+                <h4>Requirement: [TODO]</h4>
+                <h4>Scenario: [TODO]</h4>
+                <ul>
+                    <li><strong>GIVEN</strong> [TODO]</li>
+                    <li><strong>WHEN</strong> [TODO]</li>
+                    <li><strong>THEN</strong> [TODO]</li>
+                </ul>
+            </div>
+        </div>
+
+        <div id="domain-sync" class="spec-block">
+            <h3>sync</h3>
+            <div class="spec-block">
+                <h4>spec.domain.sync.watch-phone-transfer</h4>
+                <p><strong>Watch → iPhone 文件传输</strong></p>
+                <h4>Actors</h4>
+                <table>
+                    <thead><tr><th>端</th><th>职责</th></tr></thead>
+                    <tbody>
+                        <tr><td><strong>watchapp</strong></td><td>录音、入队、transferFile、等待 ACK</td></tr>
+                        <tr><td><strong>iosapp</strong></td><td>接收文件、校验 CRC32、发送 ACK、入库</td></tr>
+                    </tbody>
+                </table>
+                <h4>State Machine</h4>
+                <pre><code>pending → queued → transferring → waitingAck → synced
+                        │                │
+                        └── failed ──────┘ (重试 ≤5 次)
+                                         → permanentFailure</code></pre>
+                <h4>Contract</h4>
+                <table>
+                    <thead><tr><th>字段</th><th>类型</th><th>说明</th></tr></thead>
+                    <tbody>
+                        <tr><td>recordingID</td><td>UUID</td><td>主键，幂等依据</td></tr>
+                        <tr><td>fileName</td><td>String</td><td>文件名</td></tr>
+                        <tr><td>fileSize</td><td>Int64</td><td>字节数</td></tr>
+                        <tr><td>crc32</td><td>UInt32</td><td>校验值</td></tr>
+                        <tr><td>createdAt</td><td>Double</td><td>时间戳</td></tr>
+                        <tr><td>duration</td><td>Double</td><td>时长(秒)</td></tr>
+                    </tbody>
+                </table>
+                <h4>Requirements</h4>
+                <h4>Requirement: [TODO]</h4>
+                <h4>Scenario: [TODO]</h4>
+                <ul>
+                    <li><strong>GIVEN</strong> [TODO]</li>
+                    <li><strong>WHEN</strong> [TODO]</li>
+                    <li><strong>THEN</strong> [TODO]</li>
+                </ul>
+            </div>
+        </div>
+
+        <div id="domain-transcription" class="spec-block">
+            <h3>transcription</h3>
+            <div class="spec-block">
+                <h4>spec.domain.transcription.audio-upload-and-transcribe</h4>
+                <p><strong>核心域能力：上传音频并转写</strong></p>
+                <h4>Actors</h4>
+                <table>
+                    <thead><tr><th>端</th><th>职责</th></tr></thead>
+                    <tbody>
+                        <tr><td><strong>iosapp</strong></td><td>发起会话、获取凭证、直传音频、轮询状态、下载结果</td></tr>
+                        <tr><td><strong>router</strong></td><td>会话管理、凭证分发、任务调度、状态查询</td></tr>
+                        <tr><td><strong>worker</strong></td><td>音频处理、语音识别、SRT 生成</td></tr>
+                    </tbody>
+                </table>
+                <h4>State Machine</h4>
+                <pre><code>created → uploading → uploaded → processing → completed | failed
+                                                       → expired (23h)</code></pre>
+                <h4>API Contract</h4>
+                <table>
+                    <thead><tr><th>接口</th><th>方法</th><th>幂等</th></tr></thead>
+                    <tbody>
+                        <tr><td><code>/api/v1/sessions</code></td><td>POST</td><td>否</td></tr>
+                        <tr><td><code>/api/v1/sessions/{id}/upload-token</code></td><td>POST</td><td>是</td></tr>
+                        <tr><td><code>/api/v1/sessions/{id}/upload-complete</code></td><td>POST</td><td>是</td></tr>
+                        <tr><td><code>/api/v1/sessions/{id}/transcribe-status/{segment}</code></td><td>GET</td><td>是</td></tr>
+                        <tr><td><code>/api/v1/sessions/{id}/download-token</code></td><td>POST</td><td>是</td></tr>
+                    </tbody>
+                </table>
+                <h4>Requirements</h4>
+                <h4>Requirement: [TODO]</h4>
+                <h4>Scenario: [TODO]</h4>
+                <ul>
+                    <li><strong>GIVEN</strong> [TODO]</li>
+                    <li><strong>WHEN</strong> [TODO]</li>
+                    <li><strong>THEN</strong> [TODO]</li>
+                </ul>
+            </div>
+        </div>
+
+        <div id="domain-voiceprint" class="spec-block">
+            <h3>voiceprint</h3>
+            <div class="spec-block">
+                <h4>spec.domain.voiceprint.recognition</h4>
+                <p><strong>声纹注册与识别</strong></p>
+                <h4>Actors</h4>
+                <table>
+                    <thead><tr><th>端</th><th>职责</th></tr></thead>
+                    <tbody>
+                        <tr><td><strong>iosapp</strong></td><td>调用注册/检索 API、展示匹配结果</td></tr>
+                        <tr><td><strong>router</strong></td><td>embedding 存储(pgvector)、1:N 检索、阈值判定</td></tr>
+                        <tr><td><strong>worker</strong></td><td>WeSpeaker 推理、embedding 提取</td></tr>
+                    </tbody>
+                </table>
+                <h4>State Machine</h4>
+                <ul>
+                    <li>声纹档案: <code>active | disabled | deleted</code></li>
+                    <li>匹配结果: <code>MATCH | NO_MATCH | UNCERTAIN</code></li>
+                </ul>
+                <h4>API Contract</h4>
+                <table>
+                    <thead><tr><th>接口</th><th>方法</th></tr></thead>
+                    <tbody>
+                        <tr><td><code>/api/v1/voiceprint/voiceprints</code></td><td>POST</td></tr>
+                        <tr><td><code>/api/v1/voiceprint/voiceprints/{id}</code></td><td>GET/PUT/DELETE</td></tr>
+                        <tr><td><code>/api/v1/voiceprint/voiceprints/{id}/enroll_embedding</code></td><td>POST</td></tr>
+                        <tr><td><code>/api/v1/voiceprint/search_embedding</code></td><td>POST</td></tr>
+                    </tbody>
+                </table>
+                <h4>Requirements</h4>
+                <h4>Requirement: [TODO]</h4>
+                <h4>Scenario: [TODO]</h4>
+                <ul>
+                    <li><strong>GIVEN</strong> [TODO]</li>
+                    <li><strong>WHEN</strong> [TODO]</li>
+                    <li><strong>THEN</strong> [TODO]</li>
+                </ul>
+            </div>
+        </div>
+    </section>
+</div>
+</body>
+</html>

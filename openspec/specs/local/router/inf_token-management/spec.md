@@ -82,7 +82,8 @@ Router SHALL 实施 refresh token rotation 机制。
 
 #### Scenario: 使用后失效
 - **WHEN** refresh token 被成功使用一次
-- **THEN** MUST 立即删除旧 token 的 Redis 记录
+- **THEN** MUST 将旧 token 标记为 "已使用"（设置 `used:true` 字段）
+- **THEN** 标记后的记录 MUST 保留 1 小时用于重用检测，之后由 Redis TTL 自动删除
 - **THEN** MUST 签发新的 refresh token
 
 #### Scenario: 重用检测

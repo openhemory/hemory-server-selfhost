@@ -2,7 +2,6 @@
 Agent Domain Models
 """
 from pydantic import BaseModel
-from typing import Optional, List
 
 
 class ChatMessage(BaseModel):
@@ -12,7 +11,7 @@ class ChatMessage(BaseModel):
 
 class ChatRequest(BaseModel):
     conversation_id: str
-    messages: List[ChatMessage]
+    messages: list[ChatMessage]
     stream: bool = True
     language: str = "zh-CN"
 
@@ -20,4 +19,4 @@ class ChatRequest(BaseModel):
 class GenerateImageRequest(BaseModel):
     conversation_id: str
     prompt: str
-    style: Optional[str] = None
+    style: str | None = None

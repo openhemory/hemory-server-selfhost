@@ -87,8 +87,18 @@ actor VoiceprintService {
         }
         
         if httpResponse.statusCode == 401 {
-            _ = try await AuthManager.shared.handleTokenExpired()
-            return try await performRequest(url: url, method: method, body: body)
+            // Token expired, retry with fresh token
+            let newToken = try await AuthManager.shared.ensureValidToken()
+            request.setValue("Bearer \(newToken)", forHTTPHeaderField: "Authorization")
+            let (retryData, retryResponse) = try await URLSession.shared.data(for: request)
+            guard let retryHttpResponse = retryResponse as? HTTPURLResponse,
+                  (200...299).contains(retryHttpResponse.statusCode) else {
+                throw VoiceprintError.authenticationFailed
+            }
+            if T.self == EmptyResponse.self {
+                return EmptyResponse() as! T
+            }
+            return try JSONDecoder().decode(T.self, from: retryData)
         }
         
         guard (200...299).contains(httpResponse.statusCode) else {

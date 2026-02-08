@@ -1,40 +1,44 @@
 """
 Transcription Domain Models
+
+Wire format: camelCase (iOS 兼容)
+Python 内部: snake_case (arch/router/spec 规范)
 """
 from pydantic import BaseModel, Field
-from typing import Optional
+
+from app.auth.models import CamelModel
 
 
-class UploadTokenRequest(BaseModel):
-    segmentType: str = Field(..., description="片段类型: header/footer/full")
+class UploadTokenRequest(CamelModel):
+    segment_type: str = Field(..., description="片段类型: header/footer/full")
     filename: str
-    contentType: str = "audio/m4a"
+    content_type: str = "audio/m4a"
     size: int = Field(..., le=524288000, description="文件大小，最大500MB")
-    conversationHash: str
+    conversation_hash: str
 
 
-class UploadTokenResponse(BaseModel):
-    sessionId: str
+class UploadTokenResponse(CamelModel):
+    session_id: str
     provider: str
-    uploadUrl: str
-    blobPath: str
-    expiresAt: str
+    upload_url: str
+    blob_path: str
+    expires_at: str
 
 
-class UploadCompleteRequest(BaseModel):
-    segmentType: str
-    conversationHash: str
-    blobPath: str
+class UploadCompleteRequest(CamelModel):
+    segment_type: str
+    conversation_hash: str
+    blob_path: str
 
 
-class DownloadTokenRequest(BaseModel):
-    segmentType: str
-    conversationHash: str
+class DownloadTokenRequest(CamelModel):
+    segment_type: str
+    conversation_hash: str
 
 
-class DownloadTokenResponse(BaseModel):
-    sessionId: str
+class DownloadTokenResponse(CamelModel):
+    session_id: str
     provider: str
-    downloadUrl: str
-    blobPath: str
-    expiresAt: str
+    download_url: str
+    blob_path: str
+    expires_at: str

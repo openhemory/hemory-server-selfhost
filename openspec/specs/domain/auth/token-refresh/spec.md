@@ -51,12 +51,13 @@ Router SHALL 在 refresh token 验证通过后签发新的 access token 和 refr
 - **THEN** token MUST 有新的 iat 和 exp
 
 ### Requirement: Refresh Token Rotation
-Router SHALL 实施 refresh token rotation 机制，每次刷新后旧 token 立即失效。
+Router SHALL 实施 refresh token rotation 机制，每次刷新后旧 token 失效。
 
 #### Scenario: 旧 refresh token 失效
 - **WHEN** 签发新 refresh token 成功
-- **THEN** router MUST 立即删除旧 refresh token 的 Redis 记录
-- **THEN** 旧 refresh token MUST NOT 能再次使用
+- **THEN** router MUST 将旧 refresh token 标记为 "已使用"（设置 `used:true` 字段）
+- **THEN** 标记后的旧 token 记录 MUST 保留 1 小时（用于重用检测），之后由 Redis TTL 自动删除
+- **THEN** 旧 refresh token MUST NOT 能再次用于刷新（提交已标记 token 视为重用攻击）
 
 #### Scenario: 新 refresh token 存储
 - **WHEN** 签发新 refresh token

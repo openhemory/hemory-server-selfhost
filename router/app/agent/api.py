@@ -3,7 +3,7 @@ Agent Domain API - AI 智能对话
 """
 from fastapi import APIRouter, HTTPException, Depends
 from fastapi.responses import StreamingResponse
-from typing import Optional, List, Dict, Any
+from typing import Dict, Any
 import json
 
 from app.shared.auth_middleware import verify_token

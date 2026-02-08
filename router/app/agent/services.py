@@ -4,7 +4,7 @@ Agent Service - Agent 配置管理
 import os
 import yaml
 from pathlib import Path
-from typing import List, Dict, Optional, Any
+from typing import List, Dict, Any
 from pydantic import BaseModel
 
 from app.shared.logger import setup_logger
@@ -26,11 +26,18 @@ class AgentConfig(BaseModel):
     enabled: bool = True
     description: str = ""
     default_model: str
-    alternative_models: List[str] = []
-    system_prompt: Optional[str] = None
-    user_prompt_template: Optional[str] = None
-    output_format: Optional[str] = None
-    parameters: AgentParameters = AgentParameters()
+    alternative_models: list[str]
+    system_prompt: str | None = None
+    user_prompt_template: str | None = None
+    output_format: str | None = None
+    parameters: AgentParameters
+
+    def __init__(self, **data):
+        if 'alternative_models' not in data:
+            data['alternative_models'] = []
+        if 'parameters' not in data:
+            data['parameters'] = AgentParameters()
+        super().__init__(**data)
 
 
 class AgentService:
@@ -96,7 +103,7 @@ class AgentService:
             })
         return agents
 
-    def get_agent(self, agent_id: str, language: str = "en") -> Optional[AgentConfig]:
+    def get_agent(self, agent_id: str, language: str = "en") -> AgentConfig | None:
         return self._cache.get(agent_id)
 
     def reload_agents(self):
@@ -104,7 +111,7 @@ class AgentService:
         self._load_all_agents()
 
 
-_agent_service: Optional[AgentService] = None
+_agent_service: AgentService | None = None
 
 
 def get_agent_service() -> AgentService:

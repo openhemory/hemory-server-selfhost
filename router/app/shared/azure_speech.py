@@ -3,7 +3,6 @@ Azure Speech Service - Azure Speech to Text Batch Transcription
 """
 import json
 import requests
-from typing import Optional
 
 from app.shared.config import get_config
 from app.shared.logger import setup_logger
@@ -197,7 +196,7 @@ class AzureSpeechService:
         return f"{output_container}/{output_blob_path}"
 
 
-_azure_speech_service: Optional[AzureSpeechService] = None
+_azure_speech_service: AzureSpeechService | None = None
 
 
 def get_azure_speech_service() -> AzureSpeechService:

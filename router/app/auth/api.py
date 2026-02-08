@@ -2,7 +2,7 @@
 Auth Domain API - Apple ID 登录 + 会话管理
 """
 from fastapi import APIRouter, HTTPException, Depends, status
-from typing import Optional, Dict, Any
+from typing import Dict, Any
 import time
 import asyncio
 
@@ -12,12 +12,17 @@ from app.shared.auth_middleware import verify_token
 from app.shared.config import get_config
 from app.shared.validators import generate_session_id
 from app.shared.logger import setup_logger
+from app.shared.jwt_utils import get_jwks, generate_access_token
 from app.auth.models import (
-    AppleLoginRequest, AppleLoginResponse,
+    AppleLoginRequest, TokenResponse, RefreshTokenRequest, AuthSessionResponse,
     CreateSessionRequest, CreateSessionResponse,
     TranscribeStatusResponse,
 )
-from app.auth.services import generate_token
+from app.auth.services import get_or_create_user
+from app.auth.apple_verifier import get_apple_verifier
+import uuid
+import hashlib
+import secrets
 
 router = APIRouter(tags=["Authentication"])
 redis_service = RedisService()
@@ -25,58 +30,304 @@ config = get_config()
 logger = setup_logger("api.auth")
 
 
-# ── Apple Login ──────────────────────────────────────────────
+# ── JWKS (公钥端点) ──────────────────────────────────────────
 
-@router.post("/auth/apple-login", response_model=AppleLoginResponse)
+@router.get("/auth/.well-known/jwks.json")
+async def jwks():
+    """
+    JWKS 端点：返回 RSA 公钥（JSON Web Key Set 格式）
+    
+    - 公开端点，无需认证
+    - vault/worker 通过此端点获取公钥验证 JWT
+    """
+    try:
+        return get_jwks()
+    except Exception as e:
+        logger.error(f"Failed to generate JWKS: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to generate JWKS"
+        )
+
+
+# ── Apple Login (JWT) ──────────────────────────────────────────
+
+@router.post("/auth/apple-login", response_model=TokenResponse)
 async def apple_login(request: AppleLoginRequest):
     """
-    Apple ID 白名单认证
-
-    - Apple User ID 必须以 '00' 开头
-    - Token 有效期 24 小时，滑动过期
+    Apple ID 登录
+    
+    - 验证 Apple identity token
+    - 签发 JWT access token + opaque refresh token
+    - 创建 auth session
     """
-    logger.info(f"Apple login attempt: {request.appleUserId[:10]}...")
-
-    # 验证 Apple User ID 格式
-    if not request.appleUserId.startswith("00"):
-        logger.warning(f"Invalid Apple User ID format: {request.appleUserId[:10]}...")
+    logger.info("Apple login attempt...")
+    
+    try:
+        # 1. 验证 Apple identity token
+        verifier = get_apple_verifier()
+        apple_payload = await verifier.verify_identity_token(request.identity_token)
+        apple_user_id = apple_payload.get("sub")
+        
+        if not apple_user_id:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail={"error": "INVALID_IDENTITY_TOKEN", "message": "Missing 'sub' in identity token"}
+            )
+        
+        logger.info(f"Identity token verified for Apple User ID: {apple_user_id[:10]}...")
+        
+        # 2. 白名单检查（如果启用）
+        if config.auth_whitelist_enabled:
+            whitelist = redis_service.client.smembers("auth:whitelist")
+            if apple_user_id not in whitelist:
+                logger.warning(f"Apple User ID not in whitelist: {apple_user_id[:10]}...")
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail={"error": "NOT_IN_WHITELIST", "message": "User not authorized"}
+                )
+        
+        # 3. 获取或创建用户
+        user = get_or_create_user(
+            apple_user_id=apple_user_id,
+            email=request.email,
+            display_name=request.display_name
+        )
+        user_id = user["user_id"]
+        
+        # 4. 生成 JWT access token
+        access_token = generate_access_token(user_id)
+        
+        # 5. 生成 opaque refresh token
+        refresh_token = f"hrt_{secrets.token_urlsafe(48)}"
+        refresh_token_hash = hashlib.sha256(refresh_token.encode()).hexdigest()
+        
+        # 6. 创建 auth session
+        session_id = str(uuid.uuid4())
+        redis_service.create_auth_session(
+            session_id=session_id,
+            user_id=user_id,
+            refresh_token_hash=refresh_token_hash
+        )
+        
+        # 7. 存储 refresh token
+        redis_service.store_refresh_token(
+            token_hash=refresh_token_hash,
+            user_id=user_id,
+            session_id=session_id
+        )
+        
+        logger.info(f"Login successful for user: {user_id}")
+        
+        return TokenResponse(
+            access_token=access_token,
+            refresh_token=refresh_token,
+            token_type="Bearer",
+            expires_in=config.access_token_ttl,
+            user_id=user_id
+        )
+        
+    except HTTPException:
+        raise
+    except ValueError as e:
+        # Apple identity token 验证失败 → 401（客户端错误）
+        error_msg = str(e).lower()
+        if "expired" in error_msg:
+            error_code = "IDENTITY_TOKEN_EXPIRED"
+        elif "audience" in error_msg or "aud" in error_msg:
+            error_code = "INVALID_AUDIENCE"
+        elif "issuer" in error_msg:
+            error_code = "INVALID_ISSUER"
+        else:
+            error_code = "INVALID_IDENTITY_TOKEN"
+        
+        logger.warning(f"Apple identity token verification failed: {e}")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid Apple User ID format",
+            detail={"error": error_code, "message": str(e)}
+        )
+    except Exception as e:
+        logger.error(f"Login failed: {type(e).__name__}: {str(e)}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail={"error": "LOGIN_FAILED", "message": "Internal server error"}
         )
 
-    # 检查是否已有 token
-    existing_token = redis_service.get_user_token(request.appleUserId)
-    if existing_token:
-        redis_service.get_user_id_by_token(existing_token, extend_ttl=True)
-        logger.info(f"Extended existing token for user: {request.appleUserId[:10]}...")
-        redis_service.store_user_language(request.appleUserId, request.language)
-        return AppleLoginResponse(
-            token=existing_token,
-            userId=request.appleUserId,
-            expiresAt="2099-12-31T23:59:59Z",
+
+# ── Token Refresh ──────────────────────────────────────────
+
+@router.post("/auth/refresh", response_model=TokenResponse)
+async def refresh_token(request: RefreshTokenRequest):
+    """
+    刷新 Token
+    
+    - 验证 refresh token
+    - 实施 refresh token rotation（旧 token 失效）
+    - 签发新的 access token + refresh token
+    - 检测 token 重用攻击
+    """
+    logger.info("Token refresh attempt...")
+    
+    try:
+        # 1. 计算 refresh token hash
+        token_hash = hashlib.sha256(request.refresh_token.encode()).hexdigest()
+        
+        # 2. 原子性检查并标记 token 使用（防止并发双花）
+        is_reused = redis_service.atomic_check_and_mark_token_used(token_hash)
+        if is_reused:
+            logger.warning(f"Refresh token reuse detected: {token_hash[:10]}...")
+            # 获取 token 信息以撤销该用户所有 token
+            token_data = redis_service.get_refresh_token(token_hash)
+            if token_data:
+                user_id = token_data.get("user_id")
+                if user_id:
+                    redis_service.revoke_all_user_tokens(user_id)
+                    logger.warning(f"Revoked all tokens for user: {user_id}")
+            
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail={"error": "TOKEN_REUSE_DETECTED", "message": "Security violation detected"}
+            )
+        
+        # 3. 验证 refresh token
+        token_data = redis_service.get_refresh_token(token_hash)
+        if not token_data:
+            logger.warning("Refresh token not found or expired")
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail={"error": "INVALID_REFRESH_TOKEN", "message": "Invalid or expired refresh token"}
+            )
+        
+        user_id = token_data.get("user_id")
+        session_id = token_data.get("session_id")
+        
+        # 4. 验证 auth session 是否存在
+        session = redis_service.get_auth_session(session_id)
+        if not session:
+            logger.warning(f"Auth session not found: {session_id}")
+            redis_service.delete_refresh_token(token_hash)
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail={"error": "SESSION_NOT_FOUND", "message": "Session expired"}
+            )
+        
+        # 5. 生成新的 access token
+        new_access_token = generate_access_token(user_id)
+        
+        # 6. 生成新的 refresh token (rotation)
+        new_refresh_token = f"hrt_{secrets.token_urlsafe(48)}"
+        new_token_hash = hashlib.sha256(new_refresh_token.encode()).hexdigest()
+        
+        # 7. 存储新 refresh token
+        redis_service.store_refresh_token(
+            token_hash=new_token_hash,
+            user_id=user_id,
+            session_id=session_id
+        )
+        
+        # 8. 更新 session 活跃时间
+        redis_service.update_session_activity(session_id)
+        
+        logger.info(f"Token refreshed for user: {user_id}")
+        
+        return TokenResponse(
+            access_token=new_access_token,
+            refresh_token=new_refresh_token,
+            token_type="Bearer",
+            expires_in=config.access_token_ttl,
+            user_id=user_id
+        )
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Token refresh failed: {type(e).__name__}: {str(e)}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail={"error": "REFRESH_FAILED", "message": "Internal server error"}
         )
 
-    # 生成新 token
-    token = generate_token(request.appleUserId)
 
-    redis_service.store_token(token, request.appleUserId)
-    redis_service.store_user_token(request.appleUserId, token)
-    redis_service.store_user_language(request.appleUserId, request.language)
+# ── Logout ──────────────────────────────────────────
 
-    if request.deviceInfo:
-        redis_service.log_login(request.appleUserId, request.deviceInfo)
+@router.delete("/auth/logout", status_code=204)
+async def logout(user_id: str = Depends(verify_token)):
+    """
+    登出
+    
+    - 删除 auth session
+    - 删除 refresh token
+    - access token 在过期前仍然有效（无黑名单机制）
+    """
+    logger.info(f"Logout for user: {user_id}")
+    
+    try:
+        # 查找用户的所有 session（简化处理：删除所有）
+        redis_service.delete_all_user_sessions(user_id)
+        
+        # 删除用户的所有 refresh token
+        tokens_key = f"user_refresh_tokens:{user_id}"
+        token_hashes = redis_service.client.smembers(tokens_key)
+        for th in token_hashes:
+            redis_service.delete_refresh_token(th)
+        
+        logger.info(f"User logged out: {user_id}")
+        return None
+        
+    except Exception as e:
+        logger.error(f"Logout failed: {type(e).__name__}: {str(e)}")
+        # 登出失败也返回 204（幂等操作）
+        return None
 
-    logger.info(f"New token generated for user: {request.appleUserId[:10]}...")
 
-    return AppleLoginResponse(
-        token=token,
-        userId=request.appleUserId,
-        expiresAt="2099-12-31T23:59:59Z",
-    )
+# ── Auth Session Query ──────────────────────────────────────────
+
+@router.get("/auth/session", response_model=AuthSessionResponse)
+async def get_auth_session(user_id: str = Depends(verify_token)):
+    """
+    查询当前 auth session
+    
+    - 返回 session 信息
+    """
+    logger.info(f"Get auth session for user: {user_id}")
+    
+    try:
+        # 查找用户的 session（简化：返回第一个）
+        sessions_key = f"user_sessions:{user_id}"
+        session_ids = redis_service.client.smembers(sessions_key)
+        
+        if not session_ids:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail={"error": "SESSION_NOT_FOUND", "message": "No active session"}
+            )
+        
+        session_id = list(session_ids)[0]
+        session = redis_service.get_auth_session(session_id)
+        
+        if not session:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail={"error": "SESSION_NOT_FOUND", "message": "Session expired"}
+            )
+        
+        return AuthSessionResponse(
+            user_id=session["user_id"],
+            created_at=session["created_at"],
+            last_active_at=session["last_active_at"]
+        )
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Get session failed: {type(e).__name__}: {str(e)}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail={"error": "GET_SESSION_FAILED", "message": "Internal server error"}
+        )
 
 
-# ── Sessions ─────────────────────────────────────────────────
+# ── Sessions (Transcription) ─────────────────────────────────────────────────
 
 @router.post("/sessions", response_model=CreateSessionResponse, status_code=201)
 async def create_session(request: CreateSessionRequest, user_id: str = Depends(verify_token)):
@@ -94,7 +345,7 @@ async def create_session(request: CreateSessionRequest, user_id: str = Depends(v
         "sessionId": session_id,
         "userId": user_id,
         "duration": request.duration,
-        "startTime": request.startTime,
+        "startTime": request.start_time,
         "requiresPreview": requires_preview,
         "status": "created",
         "createdAt": int(time.time()),
@@ -111,10 +362,10 @@ async def create_session(request: CreateSessionRequest, user_id: str = Depends(v
     logger.info(f"Session {session_id} created, preview: {requires_preview}")
 
     return CreateSessionResponse(
-        sessionId=session_id,
+        session_id=session_id,
         status="created",
-        requiresPreview=requires_preview,
-        expiresAt=f"{int(time.time()) + 82800}",
+        requires_preview=requires_preview,
+        expires_at=f"{int(time.time()) + 82800}",
     )
 
 
@@ -208,16 +459,16 @@ async def get_transcribe_status(
         progress = {"QUEUED": 0, "IN_PROGRESS": 50, "COMPLETED": 100, "FAILED": 100}.get(status_value, 0)
 
         return TranscribeStatusResponse(
-            sessionId=session_id,
-            segmentType=segment_type,
-            transcribeJobId=transcribe_job_id,
+            session_id=session_id,
+            segment_type=segment_type,
+            transcribe_job_id=transcribe_job_id,
             status=status_value,
             progress=progress,
-            languageCode="zh-CN",
-            completionTime=job.get("CompletionTime"),
-            failureReason=job.get("FailureReason"),
-            transcriptFileUri=job.get("ResultsUrl"),
-            mediaFormat="m4a",
+            language_code="zh-CN",
+            completion_time=job.get("CompletionTime"),
+            failure_reason=job.get("FailureReason"),
+            transcript_file_uri=job.get("ResultsUrl"),
+            media_format="m4a",
         )
 
     except Exception as e:

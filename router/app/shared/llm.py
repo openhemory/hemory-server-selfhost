@@ -2,7 +2,7 @@
 LLM Service - OpenRouter API Integration
 """
 from openai import OpenAI
-from typing import AsyncIterator, Dict, Any, List, Optional
+from typing import AsyncIterator, Dict, Any, List
 
 from app.shared.config import get_config
 from app.shared.logger import setup_logger
@@ -196,7 +196,7 @@ class LLMService:
             raise Exception(f"OpenRouter image generation error: {str(e)}")
 
 
-_llm_service: Optional[LLMService] = None
+_llm_service: LLMService | None = None
 
 
 def get_llm_service() -> LLMService:

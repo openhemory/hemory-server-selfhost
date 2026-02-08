@@ -42,8 +42,12 @@ Router SHALL 提供查询当前 auth session 的接口。
 - **THEN** 响应 MUST 包含 user_id、created_at、last_active_at
 
 #### Scenario: access token 无效时查询
-- **WHEN** 客户端发送 GET /api/v1/auth/session（access token 无效或过期）
+- **WHEN** 客户端发送 GET /api/v1/auth/session（access token 无效）
 - **THEN** router MUST 返回 401，错误码 `INVALID_TOKEN`
+
+#### Scenario: access token 过期时查询
+- **WHEN** 客户端发送 GET /api/v1/auth/session（access token 已过期）
+- **THEN** router MUST 返回 401，错误码 `TOKEN_EXPIRED`
 
 ### Requirement: Auth Session 与 Transcription Session 分离
 系统 SHALL 明确区分 auth session（登录会话）和 transcription session（转录会话）。

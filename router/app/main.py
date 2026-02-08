@@ -10,6 +10,8 @@ from fastapi.exceptions import RequestValidationError
 from app.auth.api import router as auth_router
 from app.transcription.api import router as transcription_router
 from app.agent.api import router as agent_router
+from app.voiceprint.api import router as voiceprint_router
+from app.summary.api import router as summary_router
 from app.health.api import router as health_router
 from app.shared.config import load_config
 from app.shared.logger import setup_logger
@@ -40,6 +42,8 @@ app.add_middleware(
 app.include_router(auth_router, prefix="/api/v1")
 app.include_router(transcription_router, prefix="/api/v1")
 app.include_router(agent_router, prefix="/api/v1")
+app.include_router(voiceprint_router, prefix="/api/v1/voiceprint")
+app.include_router(summary_router, prefix="/api/v1")
 app.include_router(health_router)
 
 
