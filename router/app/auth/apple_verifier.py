@@ -22,6 +22,11 @@ APPLE_JWKS_CACHE_KEY = "auth:apple_jwks"
 APPLE_JWKS_TTL = 86400  # 24 小时
 
 
+class AppleServiceError(Exception):
+    """Apple 服务依赖故障（JWKS 获取失败、网络超时等）"""
+    pass
+
+
 class AppleVerifier:
     """Apple Identity Token 验证器"""
     
@@ -66,7 +71,7 @@ class AppleVerifier:
             
         except Exception as e:
             logger.error(f"Failed to fetch Apple JWKS: {e}")
-            raise ValueError(f"Failed to fetch Apple JWKS: {e}")
+            raise AppleServiceError(f"Failed to fetch Apple JWKS: {e}")
     
     def _get_public_key_from_jwks(self, jwks: Dict[str, Any], kid: str) -> Any:
         """
@@ -180,11 +185,15 @@ class AppleVerifier:
                 logger.info("Identity token verified after key refresh")
                 return payload
                 
-            except Exception as retry_error:
+            except jwt.InvalidTokenError as retry_error:
+                # 重试后仍然是 JWT 错误 → token 确实无效
                 logger.error(f"Identity token validation failed after retry: {retry_error}")
                 raise ValueError(f"Invalid identity token: {retry_error}")
-        except (ValueError, RuntimeError):
-            # ValueError = token 验证失败, RuntimeError = 配置错误 → 直接向上传播
+            except (ValueError, RuntimeError, AppleServiceError):
+                # 配置错误、服务故障 → 向上传播，不包装
+                raise
+        except (ValueError, RuntimeError, AppleServiceError):
+            # ValueError = token 验证失败, RuntimeError = 配置错误, AppleServiceError = 服务故障 → 直接向上传播
             raise
         except Exception as e:
             logger.error(f"Unexpected error verifying identity token: {e}")

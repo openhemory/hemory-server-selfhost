@@ -19,7 +19,7 @@ from app.auth.models import (
     TranscribeStatusResponse, DevLoginRequest,
 )
 from app.auth.services import get_or_create_user
-from app.auth.apple_verifier import get_apple_verifier
+from app.auth.apple_verifier import get_apple_verifier, AppleServiceError
 import uuid
 import hashlib
 import secrets
@@ -134,6 +134,13 @@ async def apple_login(request: AppleLoginRequest):
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail={"error": "SERVER_CONFIGURATION_ERROR", "message": "Server misconfiguration"}
+        )
+    except AppleServiceError as e:
+        # Apple 服务依赖故障 → 503
+        logger.error(f"Apple service unavailable: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={"error": "APPLE_SERVICE_UNAVAILABLE", "message": "Apple authentication service temporarily unavailable"}
         )
     except Exception as e:
         logger.error(f"Login failed (Apple verification): {type(e).__name__}: {str(e)}")

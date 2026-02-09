@@ -7,7 +7,7 @@ import json
 import time
 from unittest.mock import AsyncMock, patch, MagicMock
 
-from app.auth.apple_verifier import AppleVerifier, get_apple_verifier
+from app.auth.apple_verifier import AppleVerifier, get_apple_verifier, AppleServiceError
 
 
 @pytest.fixture
@@ -364,5 +364,111 @@ async def test_verify_identity_token_empty_bundle_id_config(apple_verifier, appl
     jwks = {"keys": [apple_rsa_keys["jwk"]]}
     
     with patch.object(apple_verifier, "get_apple_public_keys", return_value=jwks):
+        with pytest.raises(RuntimeError, match="Server configuration error"):
+            await apple_verifier.verify_identity_token(token)
+
+
+@pytest.mark.asyncio
+async def test_get_apple_public_keys_network_failure(apple_verifier, mock_redis):
+    """Test that JWKS fetch failure raises AppleServiceError, not ValueError"""
+    # Simulate network timeout
+    mock_client_instance = AsyncMock()
+    mock_client_instance.get.side_effect = Exception("Connection timeout")
+    
+    with patch("httpx.AsyncClient") as mock_client:
+        mock_client.return_value.__aenter__.return_value = mock_client_instance
+        
+        with pytest.raises(AppleServiceError, match="Failed to fetch Apple JWKS"):
+            await apple_verifier.get_apple_public_keys(force_refresh=True)
+
+
+@pytest.mark.asyncio
+async def test_verify_identity_token_jwks_fetch_failure(apple_verifier, apple_rsa_keys, monkeypatch):
+    """Test that JWKS fetch failure during verification raises AppleServiceError"""
+    monkeypatch.setattr(apple_verifier.config, "apple_pass_through", False)
+    monkeypatch.setattr(apple_verifier.config, "apple_bundle_id", "com.hemory.test")
+    
+    payload = {
+        "sub": "001234.test.apple.user",
+        "iss": "https://appleid.apple.com",
+        "aud": "com.hemory.test",
+        "exp": int(time.time()) + 3600,
+        "iat": int(time.time())
+    }
+    
+    token = jwt.encode(
+        payload,
+        apple_rsa_keys["private_key"],
+        algorithm="RS256",
+        headers={"kid": "test-apple-key"}
+    )
+    
+    # Mock get_apple_public_keys to raise AppleServiceError
+    with patch.object(apple_verifier, "get_apple_public_keys", side_effect=AppleServiceError("Network timeout")):
+        with pytest.raises(AppleServiceError, match="Network timeout"):
+            await apple_verifier.verify_identity_token(token)
+
+
+@pytest.mark.asyncio
+async def test_verify_identity_token_config_error_in_retry_path(apple_verifier, apple_rsa_keys, monkeypatch):
+    """Test that config error in retry path raises RuntimeError, not wrapped as ValueError"""
+    from cryptography.hazmat.primitives.asymmetric import rsa as rsa_module
+    from cryptography.hazmat.backends import default_backend
+    import base64
+    
+    monkeypatch.setattr(apple_verifier.config, "apple_pass_through", False)
+    monkeypatch.setattr(apple_verifier.config, "apple_bundle_id", "com.hemory.test")
+    
+    payload = {
+        "sub": "001234.test.apple.user",
+        "iss": "https://appleid.apple.com",
+        "aud": "com.hemory.test",
+        "exp": int(time.time()) + 3600,
+        "iat": int(time.time())
+    }
+    
+    token = jwt.encode(
+        payload,
+        apple_rsa_keys["private_key"],
+        algorithm="RS256",
+        headers={"kid": "test-apple-key"}
+    )
+    
+    # Generate stale key to trigger retry
+    stale_private_key = rsa_module.generate_private_key(
+        public_exponent=65537,
+        key_size=2048,
+        backend=default_backend()
+    )
+    stale_public_key = stale_private_key.public_key()
+    stale_numbers = stale_public_key.public_numbers()
+    
+    def int_to_base64url(n: int) -> str:
+        byte_length = (n.bit_length() + 7) // 8
+        n_bytes = n.to_bytes(byte_length, byteorder='big')
+        return base64.urlsafe_b64encode(n_bytes).decode().rstrip('=')
+    
+    stale_jwk = {
+        "kty": "RSA",
+        "kid": "test-apple-key",
+        "use": "sig",
+        "alg": "RS256",
+        "n": int_to_base64url(stale_numbers.n),
+        "e": int_to_base64url(stale_numbers.e)
+    }
+    
+    jwks_stale = {"keys": [stale_jwk]}
+    
+    call_count = 0
+    async def mock_get_keys(force_refresh=False):
+        nonlocal call_count
+        call_count += 1
+        if not force_refresh:
+            return jwks_stale
+        # On retry, simulate config error by setting empty bundle_id
+        monkeypatch.setattr(apple_verifier.config, "apple_bundle_id", "")
+        return jwks_stale  # Return stale again to trigger config read
+    
+    with patch.object(apple_verifier, "get_apple_public_keys", side_effect=mock_get_keys):
         with pytest.raises(RuntimeError, match="Server configuration error"):
             await apple_verifier.verify_identity_token(token)

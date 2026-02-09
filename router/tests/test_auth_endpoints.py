@@ -234,6 +234,26 @@ class TestAppleLoginNewEndpoint:
             
             assert exc_info.value.status_code == 401
             assert exc_info.value.detail["error"] == "INVALID_AUDIENCE"
+    
+    @pytest.mark.asyncio
+    async def test_login_apple_service_unavailable_returns_503(self, mock_redis_service, test_rsa_keys):
+        """Test that Apple service failure (JWKS fetch timeout) returns 503, not 401"""
+        from app.auth.api import apple_login
+        from app.auth.models import AppleLoginRequest
+        from app.auth.apple_verifier import AppleServiceError
+        from fastapi import HTTPException
+        
+        request = AppleLoginRequest(identity_token="fake.token")
+        
+        mock_verifier = AsyncMock()
+        mock_verifier.verify_identity_token.side_effect = AppleServiceError("Failed to fetch Apple JWKS: timeout")
+        
+        with patch("app.auth.api.get_apple_verifier", return_value=mock_verifier):
+            with pytest.raises(HTTPException) as exc_info:
+                await apple_login(request)
+            
+            assert exc_info.value.status_code == 503
+            assert exc_info.value.detail["error"] == "APPLE_SERVICE_UNAVAILABLE"
 
 
 class TestRefreshEndpoint:
