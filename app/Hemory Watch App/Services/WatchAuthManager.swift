@@ -283,14 +283,6 @@ struct WatchTokenResponse: Codable {
     let tokenType: String
     let expiresIn: Int
     let userId: String
-    
-    enum CodingKeys: String, CodingKey {
-        case accessToken = "access_token"
-        case refreshToken = "refresh_token"
-        case tokenType = "token_type"
-        case expiresIn = "expires_in"
-        case userId = "user_id"
-    }
 }
 
 enum WatchAuthError: Error, LocalizedError {
