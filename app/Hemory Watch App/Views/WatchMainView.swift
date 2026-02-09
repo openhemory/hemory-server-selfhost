@@ -10,6 +10,7 @@ import SwiftUI
 
 struct WatchMainView: View {
     @EnvironmentObject var viewModel: RecordingViewModel
+    @EnvironmentObject var authState: WatchAuthState
     @State private var currentPage: PageType = .main
     @State private var showSettings = false
 
@@ -40,9 +41,11 @@ struct WatchMainView: View {
                 // Page 1: Breathing Aura (Main)
                 if currentPage == .main {
                     BreathingAuraView(viewModel: viewModel) {
-                        // onSwipeUp callback
-                        withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) {
-                            currentPage = .fileList
+                        // onSwipeUp callback — Tier 2 认证检查
+                        if authState.requireAppleLogin(prompt: "登录以查看您的录音") {
+                            withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) {
+                                currentPage = .fileList
+                            }
                         }
                     }
                     .transition(.move(edge: .bottom))
@@ -82,6 +85,14 @@ struct WatchMainView: View {
             }
             .sheet(isPresented: $showSettings) {
                 AuraSettingsView()
+            }
+            .onChange(of: authState.isAppleLoggedIn) { _, isLoggedIn in
+                // 登录成功后，如果当前在主页，自动导航到录音列表
+                if isLoggedIn && currentPage == .main {
+                    withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) {
+                        currentPage = .fileList
+                    }
+                }
             }
         }
     }
@@ -127,4 +138,5 @@ struct WatchMainView: View {
 #Preview {
     WatchMainView()
         .environmentObject(RecordingViewModel())
+        .environmentObject(WatchAuthState())
 }
