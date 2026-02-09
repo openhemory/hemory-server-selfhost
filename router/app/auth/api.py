@@ -128,6 +128,13 @@ async def apple_login(request: AppleLoginRequest):
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail={"error": error_code, "message": str(e)}
         )
+    except RuntimeError as e:
+        # 服务端配置错误 → 500
+        logger.error(f"Server configuration error: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail={"error": "SERVER_CONFIGURATION_ERROR", "message": "Server misconfiguration"}
+        )
     except Exception as e:
         logger.error(f"Login failed (Apple verification): {type(e).__name__}: {str(e)}")
         raise HTTPException(

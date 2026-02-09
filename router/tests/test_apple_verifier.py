@@ -342,7 +342,7 @@ async def test_verify_identity_token_multiple_bundle_ids_with_whitespace(apple_v
 
 @pytest.mark.asyncio
 async def test_verify_identity_token_empty_bundle_id_config(apple_verifier, apple_rsa_keys, monkeypatch):
-    """Test identity token verification with empty Bundle ID configuration"""
+    """Test identity token verification with empty Bundle ID configuration raises RuntimeError (not ValueError)"""
     monkeypatch.setattr(apple_verifier.config, "apple_pass_through", False)
     monkeypatch.setattr(apple_verifier.config, "apple_bundle_id", "")
     
@@ -364,5 +364,5 @@ async def test_verify_identity_token_empty_bundle_id_config(apple_verifier, appl
     jwks = {"keys": [apple_rsa_keys["jwk"]]}
     
     with patch.object(apple_verifier, "get_apple_public_keys", return_value=jwks):
-        with pytest.raises(ValueError, match="APPLE_BUNDLE_ID must contain at least one valid Bundle ID"):
+        with pytest.raises(RuntimeError, match="Server configuration error"):
             await apple_verifier.verify_identity_token(token)

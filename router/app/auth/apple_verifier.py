@@ -129,11 +129,11 @@ class AppleVerifier:
             public_key = self._get_public_key_from_jwks(jwks, kid)
             
             # 3. 验证 JWT（支持多个 Bundle ID）
+            # 提前读取并缓存，配置错误在此抛 RuntimeError → 外层映射为 500
             try:
                 allowed_audiences = self.config.apple_bundle_ids
             except ValueError as e:
-                logger.error(f"Invalid APPLE_BUNDLE_ID configuration: {e}")
-                raise ValueError(f"Server configuration error: {e}")
+                raise RuntimeError(f"Server configuration error: {e}")
             
             payload = jwt.decode(
                 identity_token,
@@ -150,7 +150,8 @@ class AppleVerifier:
             logger.warning("Identity token expired")
             raise ValueError("Identity token expired")
         except jwt.InvalidAudienceError:
-            logger.warning(f"Identity token audience mismatch (expected one of: {', '.join(self.config.apple_bundle_ids)})")
+            # 使用 apple_bundle_id 原始字符串，避免再次调用 apple_bundle_ids 属性
+            logger.warning(f"Identity token audience mismatch (allowed: {self.config.apple_bundle_id})")
             raise ValueError("Identity token audience mismatch")
         except jwt.InvalidIssuerError:
             logger.warning("Identity token issuer mismatch")
@@ -162,11 +163,11 @@ class AppleVerifier:
                 jwks = await self.get_apple_public_keys(force_refresh=True)
                 public_key = self._get_public_key_from_jwks(jwks, kid)
                 
+                # allowed_audiences 已在上方缓存，但此处在新 except 块中需重新获取
                 try:
                     allowed_audiences = self.config.apple_bundle_ids
                 except ValueError as e:
-                    logger.error(f"Invalid APPLE_BUNDLE_ID configuration: {e}")
-                    raise ValueError(f"Server configuration error: {e}")
+                    raise RuntimeError(f"Server configuration error: {e}")
                 
                 payload = jwt.decode(
                     identity_token,
@@ -182,6 +183,9 @@ class AppleVerifier:
             except Exception as retry_error:
                 logger.error(f"Identity token validation failed after retry: {retry_error}")
                 raise ValueError(f"Invalid identity token: {retry_error}")
+        except (ValueError, RuntimeError):
+            # ValueError = token 验证失败, RuntimeError = 配置错误 → 直接向上传播
+            raise
         except Exception as e:
             logger.error(f"Unexpected error verifying identity token: {e}")
             raise ValueError(f"Failed to verify identity token: {e}")

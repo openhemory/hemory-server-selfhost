@@ -193,6 +193,47 @@ class TestAppleLoginNewEndpoint:
         
         # Restore
         monkeypatch.setattr(config, "auth_whitelist_enabled", False)
+    
+    @pytest.mark.asyncio
+    async def test_login_config_error_returns_500(self, mock_redis_service, test_rsa_keys):
+        """Test that server configuration error (e.g. empty APPLE_BUNDLE_ID) returns 500, not 401"""
+        from app.auth.api import apple_login
+        from app.auth.models import AppleLoginRequest
+        from fastapi import HTTPException
+        
+        request = AppleLoginRequest(identity_token="fake.token")
+        
+        # Simulate apple_verifier raising RuntimeError for config issue
+        mock_verifier = AsyncMock()
+        mock_verifier.verify_identity_token.side_effect = RuntimeError(
+            "Server configuration error: APPLE_BUNDLE_ID must contain at least one valid Bundle ID"
+        )
+        
+        with patch("app.auth.api.get_apple_verifier", return_value=mock_verifier):
+            with pytest.raises(HTTPException) as exc_info:
+                await apple_login(request)
+            
+            assert exc_info.value.status_code == 500
+            assert exc_info.value.detail["error"] == "SERVER_CONFIGURATION_ERROR"
+    
+    @pytest.mark.asyncio
+    async def test_login_value_error_returns_401_not_500(self, mock_redis_service, test_rsa_keys):
+        """Test that token verification ValueError returns 401, not 500"""
+        from app.auth.api import apple_login
+        from app.auth.models import AppleLoginRequest
+        from fastapi import HTTPException
+        
+        request = AppleLoginRequest(identity_token="fake.token")
+        
+        mock_verifier = AsyncMock()
+        mock_verifier.verify_identity_token.side_effect = ValueError("Identity token audience mismatch")
+        
+        with patch("app.auth.api.get_apple_verifier", return_value=mock_verifier):
+            with pytest.raises(HTTPException) as exc_info:
+                await apple_login(request)
+            
+            assert exc_info.value.status_code == 401
+            assert exc_info.value.detail["error"] == "INVALID_AUDIENCE"
 
 
 class TestRefreshEndpoint:
