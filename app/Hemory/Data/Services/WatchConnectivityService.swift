@@ -135,6 +135,9 @@ class WatchConnectivityService: NSObject, ObservableObject {
     private var session: WCSession?
     private var backgroundTaskId: UIBackgroundTaskIdentifier = .invalid
     
+    // Auth token pending sync (for retry on activation)
+    private var pendingTokenSync: (accessToken: String, refreshToken: String)?
+    
     // MARK: - Published State
     @Published var isReachable = false
     @Published var isPaired = false
@@ -543,6 +546,66 @@ class WatchConnectivityService: NSObject, ObservableObject {
         backgroundTaskId = .invalid
     }
     
+    // MARK: - Auth Token Sync
+    
+    /// 将认证 token 同步到 Watch App
+    /// iPhone 登录成功后调用，Watch 收到后存储到 Keychain
+    /// 包含重试机制：session 未激活时暂存，激活后自动重试
+    func syncTokensToWatch(accessToken: String, refreshToken: String) {
+        guard let session = session else {
+            print("[WatchSync] No session, caching token sync for retry")
+            pendingTokenSync = (accessToken, refreshToken)
+            return
+        }
+        
+        guard session.activationState == .activated else {
+            print("[WatchSync] Session not activated, caching token sync for retry")
+            pendingTokenSync = (accessToken, refreshToken)
+            return
+        }
+        
+        guard session.isPaired && session.isWatchAppInstalled else {
+            print("[WatchSync] Watch not available yet, caching token sync for retry when watch becomes available")
+            // 保留 pendingTokenSync 而非清空，等待 sessionWatchStateDidChange 回调时重试
+            pendingTokenSync = (accessToken, refreshToken)
+            return
+        }
+        
+        // Clear pending since we're about to send
+        pendingTokenSync = nil
+        
+        let message: [String: Any] = [
+            "action": "syncAuthTokens",
+            "accessToken": accessToken,
+            "refreshToken": refreshToken,
+            "timestamp": Date().timeIntervalSince1970
+        ]
+        
+        if session.isReachable {
+            session.sendMessage(message, replyHandler: { response in
+                print("[WatchSync] Token sync response: \(response)")
+            }, errorHandler: { [weak self] error in
+                print("[WatchSync] Token sync via message failed: \(error.localizedDescription)")
+                // Fallback to transferUserInfo for eventual delivery
+                session.transferUserInfo(message)
+                print("[WatchSync] Token sync queued via transferUserInfo")
+            })
+            print("[WatchSync] Token sync sent via sendMessage")
+        } else {
+            // Watch not reachable, queue for later delivery via transferUserInfo
+            // transferUserInfo is guaranteed delivery when Watch becomes reachable
+            session.transferUserInfo(message)
+            print("[WatchSync] Watch not reachable, token sync queued via transferUserInfo")
+        }
+    }
+    
+    /// 重试暂存的 token 同步（session 激活后调用）
+    private func retryPendingTokenSync() {
+        guard let pending = pendingTokenSync else { return }
+        print("[WatchSync] Retrying pending token sync after session activation")
+        syncTokensToWatch(accessToken: pending.accessToken, refreshToken: pending.refreshToken)
+    }
+    
     // MARK: - Public API
     
     func requestFileListFromWatch() {
@@ -642,6 +705,9 @@ extension WatchConnectivityService: WCSessionDelegate {
             isReachable = session.isReachable
             
             print("[WatchSync] Session activated: paired=\(session.isPaired), installed=\(session.isWatchAppInstalled)")
+            
+            // Retry any pending token sync that was queued before session activation
+            retryPendingTokenSync()
         }
     }
     
@@ -671,6 +737,12 @@ extension WatchConnectivityService: WCSessionDelegate {
             isPaired = session.isPaired
             isWatchAppInstalled = session.isWatchAppInstalled
             isReachable = session.isReachable
+            
+            // Watch 配对/安装状态变化后，重试暂存的 token 同步
+            // 覆盖场景：用户登录时 Watch 尚未配对或未安装 App，之后完成配对/安装
+            if session.isPaired && session.isWatchAppInstalled {
+                retryPendingTokenSync()
+            }
         }
     }
     

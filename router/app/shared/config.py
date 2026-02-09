@@ -59,6 +59,7 @@ class Config(BaseSettings):
     apple_bundle_id: str = "com.hemory.app"
     apple_pass_through: bool = False
     auth_whitelist_enabled: bool = False
+    login_mock: bool = False  # 开发模式：跳过 Apple 验证，使用 /auth/dev-login
     
     redis: RedisConfig = RedisConfig()
     azure: AzureConfig = AzureConfig()
@@ -95,6 +96,7 @@ def load_config() -> Config:
             apple_bundle_id=os.getenv("APPLE_BUNDLE_ID", "com.hemory.app"),
             apple_pass_through=os.getenv("APPLE_PASS_THROUGH", "false").lower() == "true",
             auth_whitelist_enabled=os.getenv("AUTH_WHITELIST_ENABLED", "false").lower() == "true",
+            login_mock=os.getenv("LOGIN_MOCK", "false").lower() == "true",
             redis=RedisConfig(
                 host=os.getenv("REDIS_HOST", "localhost"),
                 port=int(os.getenv("REDIS_PORT", "6379")),

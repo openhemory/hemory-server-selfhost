@@ -1,0 +1,99 @@
+//
+//  WatchAuthState.swift
+//  Hemory Watch App
+//
+//  Watch 认证状态管理 — 三层认证模型
+//  Tier 1: 录音无需认证
+//  Tier 2: 查看隐私数据需 Apple 登录 (isAppleLoggedIn)
+//  Tier 3: 云端 API 需 token 验证 (hasValidToken)
+//
+
+import SwiftUI
+import Combine
+
+@MainActor
+class WatchAuthState: ObservableObject {
+    /// Tier 2: 是否已通过 Apple ID 登录（Keychain 中有 user_data）
+    @Published var isAppleLoggedIn: Bool = false
+    
+    /// Tier 3: 是否有有效的 access token
+    @Published var hasValidToken: Bool = false
+    
+    /// 是否需要显示登录 sheet
+    @Published var showAuthSheet: Bool = false
+    
+    /// 登录 sheet 的提示文字
+    @Published var authPromptText: String = "登录以查看您的录音"
+    
+    private var cancellables = Set<AnyCancellable>()
+    
+    init() {
+        Task {
+            await refreshAuthStatus()
+        }
+        
+        // 监听 iPhone 同步 token 的通知
+        NotificationCenter.default.publisher(for: .watchAuthTokensSynced)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] notification in
+                guard let self = self,
+                      let userInfo = notification.userInfo,
+                      let accessToken = userInfo["accessToken"] as? String,
+                      let refreshToken = userInfo["refreshToken"] as? String else { return }
+                Task {
+                    await self.handleTokenSync(accessToken: accessToken, refreshToken: refreshToken)
+                }
+            }
+            .store(in: &cancellables)
+    }
+    
+    /// 刷新认证状态
+    func refreshAuthStatus() async {
+        let appleLoggedIn = await WatchAuthManager.shared.isAppleLoggedIn()
+        let validToken = await WatchAuthManager.shared.hasValidToken()
+        
+        isAppleLoggedIn = appleLoggedIn
+        hasValidToken = validToken
+    }
+    
+    // MARK: - Tier Checks
+    
+    /// Tier 2 检查：查看隐私数据前调用
+    /// 如果未登录，弹出登录 sheet
+    /// - Returns: true 如果已登录，false 如果需要登录
+    func requireAppleLogin(prompt: String = "登录以查看您的录音") -> Bool {
+        if isAppleLoggedIn { return true }
+        authPromptText = prompt
+        showAuthSheet = true
+        return false
+    }
+    
+    /// Tier 3 检查：访问云端 API 前调用
+    /// 如果无有效 token，弹出登录 sheet
+    /// - Returns: true 如果有有效 token，false 如果需要登录
+    func requireValidToken(prompt: String = "登录以访问云端功能") -> Bool {
+        if hasValidToken { return true }
+        authPromptText = prompt
+        showAuthSheet = true
+        return false
+    }
+    
+    /// 登出
+    func signOut() async {
+        await WatchAuthManager.shared.signOut()
+        isAppleLoggedIn = false
+        hasValidToken = false
+    }
+    
+    /// 处理从 iPhone 同步的 token
+    /// 如果当前正在显示登录 sheet，自动关闭
+    func handleTokenSync(accessToken: String, refreshToken: String) async {
+        await WatchAuthManager.shared.handleTokenSync(accessToken: accessToken, refreshToken: refreshToken)
+        await refreshAuthStatus()
+        
+        // 如果正在显示登录页面，自动关闭（iPhone 已完成登录）
+        if showAuthSheet {
+            showAuthSheet = false
+        }
+    }
+}

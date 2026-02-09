@@ -8,6 +8,7 @@ cloud:
 # 认证配置
 auth:
   enable_whitelist: false
+  login_mock: true  # 开发模式：跳过 Apple 验证，使用 /auth/dev-login 返回测试 token
   apple_whitelist:
     - "000815.1845d8566d0641e4b49d14192711b098.0855"
     - "001831.c81102395183410da59b7d42b7b04499.0846"

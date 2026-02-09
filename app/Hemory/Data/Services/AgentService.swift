@@ -49,8 +49,18 @@ actor AgentService {
                     
                     let (bytes, response) = try await URLSession.shared.bytes(for: request)
                     
-                    guard let httpResponse = response as? HTTPURLResponse,
-                          (200...299).contains(httpResponse.statusCode) else {
+                    guard let httpResponse = response as? HTTPURLResponse else {
+                        continuation.finish(throwing: AgentError.requestFailed)
+                        return
+                    }
+                    
+                    if httpResponse.statusCode == 401 {
+                        await AuthManager.shared.handleUnauthorized()
+                        continuation.finish(throwing: AgentError.authenticationFailed)
+                        return
+                    }
+                    
+                    guard (200...299).contains(httpResponse.statusCode) else {
                         continuation.finish(throwing: AgentError.requestFailed)
                         return
                     }
@@ -123,8 +133,16 @@ actor AgentService {
         
         let (data, response) = try await URLSession.shared.data(for: request)
         
-        guard let httpResponse = response as? HTTPURLResponse,
-              (200...299).contains(httpResponse.statusCode) else {
+        guard let httpResponse = response as? HTTPURLResponse else {
+            throw AgentError.requestFailed
+        }
+        
+        if httpResponse.statusCode == 401 {
+            await AuthManager.shared.handleUnauthorized()
+            throw AgentError.authenticationFailed
+        }
+        
+        guard (200...299).contains(httpResponse.statusCode) else {
             throw AgentError.requestFailed
         }
         
@@ -195,4 +213,5 @@ enum AgentError: Error {
     case requestFailed
     case streamingFailed
     case imageGenerationFailed
+    case authenticationFailed
 }

@@ -375,6 +375,24 @@ extension WatchSessionManager: WCSessionDelegate {
         }
         
         switch action {
+        case "syncAuthTokens":
+            if let accessToken = message["accessToken"] as? String,
+               let refreshToken = message["refreshToken"] as? String {
+                Task {
+                    await WatchAuthManager.shared.handleTokenSync(accessToken: accessToken, refreshToken: refreshToken)
+                    // 通知 UI 层 token 已同步（WatchAuthState 监听此通知）
+                    await MainActor.run {
+                        NotificationCenter.default.post(
+                            name: .watchAuthTokensSynced,
+                            object: nil,
+                            userInfo: ["accessToken": accessToken, "refreshToken": refreshToken]
+                        )
+                    }
+                    print("[WatchSessionManager] Auth tokens synced from iPhone")
+                }
+            }
+            replyHandler?(["status": "received"])
+            
         case "syncAck":
             if let ackData = message["ack"] as? [String: Any] {
                 let ack = SyncAckResponse(
@@ -436,4 +454,5 @@ extension WatchSessionManager: WCSessionDelegate {
 
 extension Notification.Name {
     static let startRecordingFromIntent = Notification.Name("startRecordingFromIntent")
+    static let watchAuthTokensSynced = Notification.Name("watchAuthTokensSynced")
 }

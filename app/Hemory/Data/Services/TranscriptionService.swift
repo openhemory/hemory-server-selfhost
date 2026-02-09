@@ -80,8 +80,16 @@ actor TranscriptionService {
         
         let (data, response) = try await URLSession.shared.data(for: request)
         
-        guard let httpResponse = response as? HTTPURLResponse,
-              (200...299).contains(httpResponse.statusCode) else {
+        guard let httpResponse = response as? HTTPURLResponse else {
+            throw TranscriptionError.requestFailed
+        }
+        
+        if httpResponse.statusCode == 401 {
+            await AuthManager.shared.handleUnauthorized()
+            throw TranscriptionError.authenticationFailed
+        }
+        
+        guard (200...299).contains(httpResponse.statusCode) else {
             throw TranscriptionError.requestFailed
         }
         
@@ -159,4 +167,5 @@ enum TranscriptionError: Error {
     case requestFailed
     case uploadFailed
     case transcriptionFailed
+    case authenticationFailed
 }

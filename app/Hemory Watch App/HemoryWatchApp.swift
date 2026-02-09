@@ -20,6 +20,9 @@ struct HemoryWatchApp: App {
     // Notification delegate
     @StateObject private var notificationDelegate = NotificationDelegate()
     
+    // Auth state for three-tier authentication
+    @StateObject private var authState = WatchAuthState()
+    
     init() {
         // Initialize LogManager first
         _ = LogManager.shared
@@ -36,9 +39,14 @@ struct HemoryWatchApp: App {
             WatchMainView(shouldAutoRecord: $shouldAutoRecord)
                 .environmentObject(recordingViewModel)
                 .environmentObject(notificationDelegate)
+                .environmentObject(authState)
                 .preferredColorScheme(.dark) // Force dark mode
                 .onOpenURL { url in
                     handleDeepLink(url)
+                }
+                .sheet(isPresented: $authState.showAuthSheet) {
+                    WatchAuthView(promptText: authState.authPromptText)
+                        .environmentObject(authState)
                 }
                 .onChange(of: scenePhase) { oldPhase, newPhase in
                     recordingViewModel.handleScenePhaseChange(to: newPhase)

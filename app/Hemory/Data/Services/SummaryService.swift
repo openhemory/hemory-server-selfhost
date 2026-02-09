@@ -34,8 +34,16 @@ actor SummaryService {
         
         let (data, response) = try await URLSession.shared.data(for: request)
         
-        guard let httpResponse = response as? HTTPURLResponse,
-              (200...299).contains(httpResponse.statusCode) else {
+        guard let httpResponse = response as? HTTPURLResponse else {
+            throw SummaryError.requestFailed
+        }
+        
+        if httpResponse.statusCode == 401 {
+            await AuthManager.shared.handleUnauthorized()
+            throw SummaryError.authenticationFailed
+        }
+        
+        guard (200...299).contains(httpResponse.statusCode) else {
             throw SummaryError.requestFailed
         }
         
@@ -85,4 +93,5 @@ struct SummaryResponse: Decodable {
 enum SummaryError: Error {
     case requestFailed
     case invalidFormat
+    case authenticationFailed
 }

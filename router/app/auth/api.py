@@ -16,7 +16,7 @@ from app.shared.jwt_utils import get_jwks, generate_access_token
 from app.auth.models import (
     AppleLoginRequest, TokenResponse, RefreshTokenRequest, AuthSessionResponse,
     CreateSessionRequest, CreateSessionResponse,
-    TranscribeStatusResponse,
+    TranscribeStatusResponse, DevLoginRequest,
 )
 from app.auth.services import get_or_create_user
 from app.auth.apple_verifier import get_apple_verifier
@@ -64,10 +64,24 @@ async def apple_login(request: AppleLoginRequest):
     logger.info("Apple login attempt...")
     
     try:
-        # 1. 验证 Apple identity token
-        verifier = get_apple_verifier()
-        apple_payload = await verifier.verify_identity_token(request.identity_token)
-        apple_user_id = apple_payload.get("sub")
+        # 1. 验证 Apple identity token（login_mock 模式下跳过 Apple 验证）
+        if config.login_mock:
+            logger.warning("LOGIN_MOCK enabled — skipping Apple identity token verification")
+            # 直接解码 JWT payload（不验证签名），提取 sub
+            import jwt as pyjwt
+            try:
+                apple_payload = pyjwt.decode(
+                    request.identity_token,
+                    options={"verify_signature": False}
+                )
+            except Exception:
+                # token 格式不合法时，生成一个随机用户
+                apple_payload = {"sub": f"mock.{secrets.token_hex(8)}"}
+            apple_user_id = apple_payload.get("sub") or f"mock.{secrets.token_hex(8)}"
+        else:
+            verifier = get_apple_verifier()
+            apple_payload = await verifier.verify_identity_token(request.identity_token)
+            apple_user_id = apple_payload.get("sub")
         
         if not apple_user_id:
             raise HTTPException(
@@ -151,6 +165,84 @@ async def apple_login(request: AppleLoginRequest):
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail={"error": "LOGIN_FAILED", "message": "Internal server error"}
+        )
+
+
+# ── Dev Login (Mock) ──────────────────────────────────────────
+
+@router.post("/auth/dev-login", response_model=TokenResponse)
+async def dev_login(request: DevLoginRequest):
+    """
+    开发模式登录（跳过 Apple 验证）
+    
+    - 仅在 LOGIN_MOCK=true 时启用
+    - 直接生成测试 token，无需 Apple identity token
+    - 用于本地开发和测试
+    """
+    if not config.login_mock:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"error": "ENDPOINT_DISABLED", "message": "Dev login is disabled"}
+        )
+    
+    logger.warning("Dev login attempt (LOGIN_MOCK enabled)...")
+    
+    try:
+        # 生成或使用提供的测试用户 ID
+        if request.user_id:
+            # 使用提供的 user_id（模拟已有用户）
+            test_apple_user_id = f"dev.{request.user_id}"
+        else:
+            # 生成随机测试用户
+            test_apple_user_id = f"dev.test.{secrets.token_hex(8)}"
+        
+        logger.info(f"Dev login for test Apple User ID: {test_apple_user_id}")
+        
+        # 获取或创建用户
+        user = get_or_create_user(
+            apple_user_id=test_apple_user_id,
+            email=request.email or f"{test_apple_user_id}@test.hemory.local",
+            display_name=request.display_name or "Test User"
+        )
+        user_id = user["user_id"]
+        
+        # 生成 JWT access token
+        access_token = generate_access_token(user_id)
+        
+        # 生成 opaque refresh token
+        refresh_token = f"hrt_{secrets.token_urlsafe(48)}"
+        refresh_token_hash = hashlib.sha256(refresh_token.encode()).hexdigest()
+        
+        # 创建 auth session
+        session_id = str(uuid.uuid4())
+        redis_service.create_auth_session(
+            session_id=session_id,
+            user_id=user_id,
+            refresh_token_hash=refresh_token_hash
+        )
+        
+        # 存储 refresh token
+        redis_service.store_refresh_token(
+            token_hash=refresh_token_hash,
+            user_id=user_id,
+            session_id=session_id
+        )
+        
+        logger.warning(f"Dev login successful for user: {user_id} (LOGIN_MOCK mode)")
+        
+        return TokenResponse(
+            access_token=access_token,
+            refresh_token=refresh_token,
+            token_type="Bearer",
+            expires_in=config.access_token_ttl,
+            user_id=user_id
+        )
+        
+    except Exception as e:
+        logger.error(f"Dev login failed: {type(e).__name__}: {str(e)}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail={"error": "DEV_LOGIN_FAILED", "message": "Internal server error"}
         )
 
 

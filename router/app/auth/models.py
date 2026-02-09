@@ -47,6 +47,13 @@ class RefreshTokenRequest(BaseModel):
     refresh_token: str = Field(..., description="Refresh token")
 
 
+class DevLoginRequest(BaseModel):
+    """开发模式登录请求（跳过 Apple 验证）"""
+    user_id: str | None = Field(None, description="测试用户 ID（可选，不提供则自动生成）")
+    display_name: str | None = Field(None, description="用户显示名")
+    email: str | None = Field(None, description="用户邮箱")
+
+
 class AuthSessionResponse(CamelModel):
     """Auth Session 响应"""
     user_id: str

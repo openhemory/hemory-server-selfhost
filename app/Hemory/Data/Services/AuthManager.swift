@@ -2,7 +2,8 @@
 //  AuthManager.swift
 //  Hemory
 //
-//  认证管理服务 — JWT access_token + refresh_token
+//  认证管理服务 — 每次启动强制 Apple ID 登录，无自动刷新
+//  安全策略：启动清空 token → 强制 Sign in with Apple → 401 立即登出
 //
 
 import Foundation
@@ -17,15 +18,43 @@ actor AuthManager {
     
     private var cachedAccessToken: String?
     private var cachedUser: User?
-    private var refreshTask: Task<String, Error>?
     
     private init() {}
     
+    // MARK: - 401 Handling
+    
+    /// 收到 401 后调用：清空本地认证数据并通知 UI 强制重新登录
+    /// 安全策略：token 失效 → 立即登出 → UI 回到登录页
+    func handleUnauthorized() async {
+        logger.warning("Received 401 Unauthorized — clearing auth and forcing re-login")
+        try? keychain.clearAllAuthData()
+        cachedAccessToken = nil
+        cachedUser = nil
+        
+        // 通知 UI 层（AppState 监听此通知）
+        await MainActor.run {
+            NotificationCenter.default.post(name: .authSessionInvalidated, object: nil)
+        }
+    }
+    
     // MARK: - Public API
     
+    /// 启动时清空所有认证数据，强制用户重新登录
+    /// 安全策略：每次 App 冷启动都要求 Apple ID 验证
+    func clearTokensOnLaunch() {
+        logger.info("Clearing tokens on app launch (security policy)")
+        try? keychain.clearAllAuthData()
+        cachedAccessToken = nil
+        cachedUser = nil
+    }
+    
     func isAuthenticated() async -> Bool {
-        // 有 refresh token 就算已登录（access token 可以刷新）
-        if let _ = try? keychain.getRefreshToken() {
+        // 检查是否有有效的 access token（非空且未过期）
+        if let token = cachedAccessToken, !isTokenExpired(token) {
+            return true
+        }
+        if let token = try? keychain.getAccessToken(), !token.isEmpty, !isTokenExpired(token) {
+            cachedAccessToken = token
             return true
         }
         return false
@@ -41,19 +70,21 @@ actor AuthManager {
     }
     
     func ensureValidToken() async throws -> String {
-        // 1. 尝试使用缓存的 access token
-        if let token = cachedAccessToken, !isTokenExpiringSoon(token) {
+        // 1. 尝试使用缓存的 access token（未过期）
+        if let token = cachedAccessToken, !isTokenExpired(token) {
             return token
         }
         
-        // 2. 尝试从 Keychain 读取
-        if let token = try? keychain.getAccessToken(), !isTokenExpiringSoon(token) {
+        // 2. 尝试从 Keychain 读取（未过期）
+        if let token = try? keychain.getAccessToken(), !isTokenExpired(token) {
             cachedAccessToken = token
             return token
         }
         
-        // 3. 使用 refresh token 刷新
-        return try await refreshTokens()
+        // 3. 无有效 token（或已过期），触发登出流程
+        // 本地 token 过期与 HTTP 401 效果一致：清空认证数据 + 通知 UI
+        await handleUnauthorized()
+        throw AuthError.notAuthenticated
     }
     
     func signInWithApple(credential: ASAuthorizationAppleIDCredential) async throws -> User {
@@ -76,14 +107,21 @@ actor AuthManager {
             email: email
         )
         
-        // 保存 tokens 到 Keychain
+        // 保存 access token 到 Keychain（不再存储 refresh token）
         try keychain.saveAccessToken(response.accessToken)
-        try keychain.saveRefreshToken(response.refreshToken)
         cachedAccessToken = response.accessToken
         
         let user = User(appleUserId: response.userId, name: name.isEmpty ? nil : name, email: email)
         try keychain.saveUserData(user)
         cachedUser = user
+        
+        // 同步 token 到 Watch App
+        await MainActor.run {
+            WatchConnectivityService.shared.syncTokensToWatch(
+                accessToken: response.accessToken,
+                refreshToken: response.refreshToken
+            )
+        }
         
         logger.info("Sign in successful, user: \(response.userId.prefix(10))...")
         return user
@@ -91,14 +129,6 @@ actor AuthManager {
     
     func signOut() async {
         logger.info("Signing out")
-        
-        // Cancel any in-flight refresh to prevent it from writing back tokens
-        if let task = refreshTask {
-            task.cancel()
-            refreshTask = nil
-            // Wait for the task to actually finish (it will throw CancellationError)
-            _ = try? await task.value
-        }
         
         // 调用后端登出 API（best effort）
         if let token = cachedAccessToken ?? (try? keychain.getAccessToken()) {
@@ -108,68 +138,6 @@ actor AuthManager {
         try? keychain.clearAllAuthData()
         cachedAccessToken = nil
         cachedUser = nil
-    }
-    
-    // MARK: - Token Refresh
-    
-    private func refreshTokens() async throws -> String {
-        // If a refresh is already in flight, coalesce — wait for it
-        if let existingTask = refreshTask {
-            return try await existingTask.value
-        }
-        
-        let task = Task<String, Error> {
-            defer { refreshTask = nil }
-            
-            guard let refreshToken = try? keychain.getRefreshToken() else {
-                throw AuthError.notAuthenticated
-            }
-            
-            logger.info("Refreshing access token")
-            
-            let response = try await refreshFromBackend(refreshToken: refreshToken)
-            
-            // Check cancellation before writing back tokens (signOut race guard)
-            try Task.checkCancellation()
-            
-            try keychain.saveAccessToken(response.accessToken)
-            try keychain.saveRefreshToken(response.refreshToken)
-            cachedAccessToken = response.accessToken
-            
-            logger.info("Token refreshed successfully")
-            return response.accessToken
-        }
-        
-        refreshTask = task
-        return try await task.value
-    }
-    
-    /// 检查 JWT 是否即将过期（1 分钟内）
-    private func isTokenExpiringSoon(_ token: String) -> Bool {
-        guard let payload = decodeJWTPayload(token),
-              let exp = payload["exp"] as? TimeInterval else {
-            return true
-        }
-        return Date().timeIntervalSince1970 > (exp - 60)
-    }
-    
-    /// 解码 JWT payload（不验证签名，仅读取过期时间）
-    private func decodeJWTPayload(_ token: String) -> [String: Any]? {
-        let parts = token.split(separator: ".")
-        guard parts.count == 3 else { return nil }
-        
-        // Convert base64url to standard base64
-        var base64 = String(parts[1])
-            .replacingOccurrences(of: "-", with: "+")
-            .replacingOccurrences(of: "_", with: "/")
-        // 补齐 base64 padding
-        while base64.count % 4 != 0 { base64 += "=" }
-        
-        guard let data = Data(base64Encoded: base64),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            return nil
-        }
-        return json
     }
     
     // MARK: - Backend API Calls
@@ -196,35 +164,6 @@ actor AuthManager {
         return try JSONDecoder().decode(TokenResponse.self, from: data)
     }
     
-    private func refreshFromBackend(refreshToken: String) async throws -> TokenResponse {
-        let url = URL(string: "\(EnvironmentConfig.shared.apiEndpoint)/api/v1/auth/refresh")!
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        
-        let body = ["refresh_token": refreshToken]
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
-        
-        let (data, response) = try await URLSession.shared.data(for: request)
-        
-        guard let httpResponse = response as? HTTPURLResponse else {
-            throw AuthError.tokenExpired
-        }
-        
-        if httpResponse.statusCode == 401 {
-            // Refresh token 已失效，需要重新登录
-            try? keychain.clearAllAuthData()
-            cachedAccessToken = nil
-            throw AuthError.notAuthenticated
-        }
-        
-        guard (200...299).contains(httpResponse.statusCode) else {
-            throw AuthError.tokenExpired
-        }
-        
-        return try JSONDecoder().decode(TokenResponse.self, from: data)
-    }
-    
     private func logoutFromBackend(accessToken: String) async throws {
         let url = URL(string: "\(EnvironmentConfig.shared.apiEndpoint)/api/v1/auth/logout")!
         var request = URLRequest(url: url)
@@ -232,6 +171,33 @@ actor AuthManager {
         request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
         
         let _ = try? await URLSession.shared.data(for: request)
+    }
+    
+    // MARK: - JWT Helpers
+    
+    private func isTokenExpired(_ token: String) -> Bool {
+        guard let payload = decodeJWTPayload(token),
+              let exp = payload["exp"] as? TimeInterval else {
+            // 无法解析 exp，视为已过期
+            return true
+        }
+        return Date().timeIntervalSince1970 > exp
+    }
+    
+    private func decodeJWTPayload(_ token: String) -> [String: Any]? {
+        let parts = token.split(separator: ".")
+        guard parts.count == 3 else { return nil }
+        
+        var base64 = String(parts[1])
+            .replacingOccurrences(of: "-", with: "+")
+            .replacingOccurrences(of: "_", with: "/")
+        while base64.count % 4 != 0 { base64 += "=" }
+        
+        guard let data = Data(base64Encoded: base64),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return nil
+        }
+        return json
     }
 }
 
@@ -265,4 +231,10 @@ enum AuthError: Error, LocalizedError {
         case .tokenExpired: return "Token expired"
         }
     }
+}
+
+// MARK: - Notifications
+
+extension Notification.Name {
+    static let authSessionInvalidated = Notification.Name("authSessionInvalidated")
 }
