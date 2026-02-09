@@ -69,7 +69,10 @@ class Config(BaseSettings):
     @property
     def apple_bundle_ids(self) -> list[str]:
         """返回所有允许的 Apple Bundle ID 列表"""
-        return [bid.strip() for bid in self.apple_bundle_id.split(",") if bid.strip()]
+        bundle_ids = [bid.strip() for bid in self.apple_bundle_id.split(",") if bid.strip()]
+        if not bundle_ids:
+            raise ValueError("APPLE_BUNDLE_ID must contain at least one valid Bundle ID")
+        return bundle_ids
     
     redis: RedisConfig = RedisConfig()
     azure: AzureConfig = AzureConfig()

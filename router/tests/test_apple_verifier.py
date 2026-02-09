@@ -276,3 +276,93 @@ async def test_verify_identity_token_key_rotation(apple_verifier, apple_rsa_keys
         
         assert result["sub"] == "001234.test.apple.user"
         assert call_count == 2  # Called twice: initial (stale) + retry with refresh
+
+
+@pytest.mark.asyncio
+async def test_verify_identity_token_multiple_bundle_ids(apple_verifier, apple_rsa_keys, monkeypatch):
+    """Test identity token verification with multiple allowed Bundle IDs"""
+    monkeypatch.setattr(apple_verifier.config, "apple_pass_through", False)
+    monkeypatch.setattr(apple_verifier.config, "apple_bundle_id", "com.hemory.app,com.hemory.app.watch")
+    
+    # Create token with Watch App bundle ID (second in list)
+    payload = {
+        "sub": "001234.test.apple.user",
+        "iss": "https://appleid.apple.com",
+        "aud": "com.hemory.app.watch",
+        "exp": int(time.time()) + 3600,
+        "iat": int(time.time())
+    }
+    
+    token = jwt.encode(
+        payload,
+        apple_rsa_keys["private_key"],
+        algorithm="RS256",
+        headers={"kid": "test-apple-key"}
+    )
+    
+    jwks = {"keys": [apple_rsa_keys["jwk"]]}
+    
+    with patch.object(apple_verifier, "get_apple_public_keys", return_value=jwks):
+        result = await apple_verifier.verify_identity_token(token)
+        
+        assert result["sub"] == "001234.test.apple.user"
+        assert result["aud"] == "com.hemory.app.watch"
+
+
+@pytest.mark.asyncio
+async def test_verify_identity_token_multiple_bundle_ids_with_whitespace(apple_verifier, apple_rsa_keys, monkeypatch):
+    """Test identity token verification with whitespace in Bundle ID list"""
+    monkeypatch.setattr(apple_verifier.config, "apple_pass_through", False)
+    monkeypatch.setattr(apple_verifier.config, "apple_bundle_id", " com.hemory.app , com.hemory.app.watch ")
+    
+    # Create token with iOS bundle ID (first in list, with whitespace)
+    payload = {
+        "sub": "001234.test.apple.user",
+        "iss": "https://appleid.apple.com",
+        "aud": "com.hemory.app",
+        "exp": int(time.time()) + 3600,
+        "iat": int(time.time())
+    }
+    
+    token = jwt.encode(
+        payload,
+        apple_rsa_keys["private_key"],
+        algorithm="RS256",
+        headers={"kid": "test-apple-key"}
+    )
+    
+    jwks = {"keys": [apple_rsa_keys["jwk"]]}
+    
+    with patch.object(apple_verifier, "get_apple_public_keys", return_value=jwks):
+        result = await apple_verifier.verify_identity_token(token)
+        
+        assert result["sub"] == "001234.test.apple.user"
+        assert result["aud"] == "com.hemory.app"
+
+
+@pytest.mark.asyncio
+async def test_verify_identity_token_empty_bundle_id_config(apple_verifier, apple_rsa_keys, monkeypatch):
+    """Test identity token verification with empty Bundle ID configuration"""
+    monkeypatch.setattr(apple_verifier.config, "apple_pass_through", False)
+    monkeypatch.setattr(apple_verifier.config, "apple_bundle_id", "")
+    
+    payload = {
+        "sub": "001234.test.apple.user",
+        "iss": "https://appleid.apple.com",
+        "aud": "com.hemory.app",
+        "exp": int(time.time()) + 3600,
+        "iat": int(time.time())
+    }
+    
+    token = jwt.encode(
+        payload,
+        apple_rsa_keys["private_key"],
+        algorithm="RS256",
+        headers={"kid": "test-apple-key"}
+    )
+    
+    jwks = {"keys": [apple_rsa_keys["jwk"]]}
+    
+    with patch.object(apple_verifier, "get_apple_public_keys", return_value=jwks):
+        with pytest.raises(ValueError, match="APPLE_BUNDLE_ID must contain at least one valid Bundle ID"):
+            await apple_verifier.verify_identity_token(token)

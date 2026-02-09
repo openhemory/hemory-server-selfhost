@@ -129,7 +129,12 @@ class AppleVerifier:
             public_key = self._get_public_key_from_jwks(jwks, kid)
             
             # 3. 验证 JWT（支持多个 Bundle ID）
-            allowed_audiences = self.config.apple_bundle_ids
+            try:
+                allowed_audiences = self.config.apple_bundle_ids
+            except ValueError as e:
+                logger.error(f"Invalid APPLE_BUNDLE_ID configuration: {e}")
+                raise ValueError(f"Server configuration error: {e}")
+            
             payload = jwt.decode(
                 identity_token,
                 public_key,
@@ -157,7 +162,12 @@ class AppleVerifier:
                 jwks = await self.get_apple_public_keys(force_refresh=True)
                 public_key = self._get_public_key_from_jwks(jwks, kid)
                 
-                allowed_audiences = self.config.apple_bundle_ids
+                try:
+                    allowed_audiences = self.config.apple_bundle_ids
+                except ValueError as e:
+                    logger.error(f"Invalid APPLE_BUNDLE_ID configuration: {e}")
+                    raise ValueError(f"Server configuration error: {e}")
+                
                 payload = jwt.decode(
                     identity_token,
                     public_key,
