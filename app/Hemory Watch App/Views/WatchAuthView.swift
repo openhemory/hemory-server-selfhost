@@ -19,6 +19,9 @@ struct WatchAuthView: View {
     /// 提示文字（根据触发场景不同显示不同内容）
     var promptText: String = "登录以查看您的录音"
     
+    /// 是否仅本地验证（不调用后端 API）
+    var localOnly: Bool = false
+    
     var body: some View {
         ScrollView {
             VStack(spacing: 16) {
@@ -70,17 +73,27 @@ struct WatchAuthView: View {
                 return
             }
             
-            isLoading = true
-            errorMessage = nil
-            Task {
-                do {
-                    _ = try await WatchAuthManager.shared.signInWithApple(credential: credential)
+            if localOnly {
+                // Tier 2: 仅本地验证 — Apple 验证通过即可，不调后端
+                Task {
+                    await WatchAuthManager.shared.saveLocalAppleLogin(credential: credential)
                     await authState.refreshAuthStatus()
                     dismiss()
-                } catch {
-                    errorMessage = "登录失败，请重试"
                 }
-                isLoading = false
+            } else {
+                // Tier 3: 完整登录 — 调用后端 API 获取 token
+                isLoading = true
+                errorMessage = nil
+                Task {
+                    do {
+                        _ = try await WatchAuthManager.shared.signInWithApple(credential: credential)
+                        await authState.refreshAuthStatus()
+                        dismiss()
+                    } catch {
+                        errorMessage = "登录失败，请重试"
+                    }
+                    isLoading = false
+                }
             }
             
         case .failure(let error):

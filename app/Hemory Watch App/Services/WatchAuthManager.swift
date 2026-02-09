@@ -91,6 +91,25 @@ actor WatchAuthManager {
     
     // MARK: - Sign In with Apple
     
+    /// 本地 Apple 登录（仅保存用户信息，不调用后端）
+    /// 用于 Tier 2：查看本地录音
+    func saveLocalAppleLogin(credential: ASAuthorizationAppleIDCredential) async {
+        let name = [credential.fullName?.givenName, credential.fullName?.familyName]
+            .compactMap { $0 }.joined(separator: " ")
+        let email = credential.email
+        
+        let user = WatchUser(
+            appleUserId: credential.user,
+            name: name.isEmpty ? nil : name,
+            email: email
+        )
+        
+        try? keychain.saveUserData(user)
+        cachedUser = user
+    }
+    
+    /// 完整 Apple 登录（调用后端获取 token）
+    /// 用于 Tier 3：云端同步
     func signInWithApple(credential: ASAuthorizationAppleIDCredential) async throws -> WatchUser {
         guard let identityTokenData = credential.identityToken,
               let identityToken = String(data: identityTokenData, encoding: .utf8) else {

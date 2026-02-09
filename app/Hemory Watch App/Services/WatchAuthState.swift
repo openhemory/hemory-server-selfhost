@@ -25,6 +25,9 @@ class WatchAuthState: ObservableObject {
     /// 登录 sheet 的提示文字
     @Published var authPromptText: String = "登录以查看您的录音"
     
+    /// 是否仅本地验证（不调用后端 API）
+    @Published var authLocalOnly: Bool = false
+    
     private var cancellables = Set<AnyCancellable>()
     
     init() {
@@ -59,21 +62,23 @@ class WatchAuthState: ObservableObject {
     // MARK: - Tier Checks
     
     /// Tier 2 检查：查看隐私数据前调用
-    /// 如果未登录，弹出登录 sheet
+    /// 如果未登录，弹出登录 sheet（仅本地验证，不调后端）
     /// - Returns: true 如果已登录，false 如果需要登录
     func requireAppleLogin(prompt: String = "登录以查看您的录音") -> Bool {
         if isAppleLoggedIn { return true }
         authPromptText = prompt
+        authLocalOnly = true  // Tier 2: 仅本地验证
         showAuthSheet = true
         return false
     }
     
     /// Tier 3 检查：访问云端 API 前调用
-    /// 如果无有效 token，弹出登录 sheet
+    /// 如果无有效 token，弹出登录 sheet（完整登录，调用后端）
     /// - Returns: true 如果有有效 token，false 如果需要登录
     func requireValidToken(prompt: String = "登录以访问云端功能") -> Bool {
         if hasValidToken { return true }
         authPromptText = prompt
+        authLocalOnly = false  // Tier 3: 完整登录
         showAuthSheet = true
         return false
     }

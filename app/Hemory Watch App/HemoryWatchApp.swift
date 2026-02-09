@@ -45,7 +45,7 @@ struct HemoryWatchApp: App {
                     handleDeepLink(url)
                 }
                 .sheet(isPresented: $authState.showAuthSheet) {
-                    WatchAuthView(promptText: authState.authPromptText)
+                    WatchAuthView(promptText: authState.authPromptText, localOnly: authState.authLocalOnly)
                         .environmentObject(authState)
                 }
                 .onChange(of: scenePhase) { oldPhase, newPhase in
