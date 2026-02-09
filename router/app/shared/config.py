@@ -61,10 +61,15 @@ class Config(BaseSettings):
     refresh_token_ttl: int = 2592000  # 30 天
     
     # Apple 认证配置
-    apple_bundle_id: str = "com.hemory.app"
+    apple_bundle_id: str = "com.hemory.app"  # 支持逗号分隔多个 Bundle ID
     apple_pass_through: bool = False
     auth_whitelist_enabled: bool = False
     login_mock: bool = False  # 开发模式：跳过 Apple 验证，使用 /auth/dev-login
+    
+    @property
+    def apple_bundle_ids(self) -> list[str]:
+        """返回所有允许的 Apple Bundle ID 列表"""
+        return [bid.strip() for bid in self.apple_bundle_id.split(",") if bid.strip()]
     
     redis: RedisConfig = RedisConfig()
     azure: AzureConfig = AzureConfig()

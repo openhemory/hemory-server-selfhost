@@ -128,23 +128,24 @@ class AppleVerifier:
             jwks = await self.get_apple_public_keys()
             public_key = self._get_public_key_from_jwks(jwks, kid)
             
-            # 3. 验证 JWT
+            # 3. 验证 JWT（支持多个 Bundle ID）
+            allowed_audiences = self.config.apple_bundle_ids
             payload = jwt.decode(
                 identity_token,
                 public_key,
                 algorithms=["RS256"],
-                audience=self.config.apple_bundle_id,
+                audience=allowed_audiences,
                 issuer="https://appleid.apple.com"
             )
             
-            logger.info(f"Identity token verified for Apple User ID: {payload.get('sub', '')[:10]}...")
+            logger.info(f"Identity token verified for Apple User ID: {payload.get('sub', '')[:10]}... (aud: {payload.get('aud')})")
             return payload
             
         except jwt.ExpiredSignatureError:
             logger.warning("Identity token expired")
             raise ValueError("Identity token expired")
         except jwt.InvalidAudienceError:
-            logger.warning(f"Identity token audience mismatch (expected: {self.config.apple_bundle_id})")
+            logger.warning(f"Identity token audience mismatch (expected one of: {', '.join(self.config.apple_bundle_ids)})")
             raise ValueError("Identity token audience mismatch")
         except jwt.InvalidIssuerError:
             logger.warning("Identity token issuer mismatch")
@@ -156,11 +157,12 @@ class AppleVerifier:
                 jwks = await self.get_apple_public_keys(force_refresh=True)
                 public_key = self._get_public_key_from_jwks(jwks, kid)
                 
+                allowed_audiences = self.config.apple_bundle_ids
                 payload = jwt.decode(
                     identity_token,
                     public_key,
                     algorithms=["RS256"],
-                    audience=self.config.apple_bundle_id,
+                    audience=allowed_audiences,
                     issuer="https://appleid.apple.com"
                 )
                 
