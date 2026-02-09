@@ -109,6 +109,34 @@ async def apple_login(request: AppleLoginRequest):
         )
         user_id = user["user_id"]
         
+    except HTTPException:
+        raise
+    except ValueError as e:
+        # Apple identity token 验证失败 → 401（客户端错误）
+        error_msg = str(e).lower()
+        if "expired" in error_msg:
+            error_code = "IDENTITY_TOKEN_EXPIRED"
+        elif "audience" in error_msg or "aud" in error_msg:
+            error_code = "INVALID_AUDIENCE"
+        elif "issuer" in error_msg:
+            error_code = "INVALID_ISSUER"
+        else:
+            error_code = "INVALID_IDENTITY_TOKEN"
+        
+        logger.warning(f"Apple identity token verification failed: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail={"error": error_code, "message": str(e)}
+        )
+    except Exception as e:
+        logger.error(f"Login failed (Apple verification): {type(e).__name__}: {str(e)}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail={"error": "LOGIN_FAILED", "message": "Internal server error"}
+        )
+    
+    # 4-7. JWT 签名和 session 创建（Apple 验证成功后）
+    try:
         # 4. 生成 JWT access token
         access_token = generate_access_token(user_id)
         
@@ -140,31 +168,11 @@ async def apple_login(request: AppleLoginRequest):
             expires_in=config.access_token_ttl,
             user_id=user_id
         )
-        
-    except HTTPException:
-        raise
-    except ValueError as e:
-        # Apple identity token 验证失败 → 401（客户端错误）
-        error_msg = str(e).lower()
-        if "expired" in error_msg:
-            error_code = "IDENTITY_TOKEN_EXPIRED"
-        elif "audience" in error_msg or "aud" in error_msg:
-            error_code = "INVALID_AUDIENCE"
-        elif "issuer" in error_msg:
-            error_code = "INVALID_ISSUER"
-        else:
-            error_code = "INVALID_IDENTITY_TOKEN"
-        
-        logger.warning(f"Apple identity token verification failed: {e}")
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail={"error": error_code, "message": str(e)}
-        )
     except Exception as e:
-        logger.error(f"Login failed: {type(e).__name__}: {str(e)}")
+        logger.error(f"Login failed (JWT signing): {type(e).__name__}: {str(e)}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail={"error": "LOGIN_FAILED", "message": "Internal server error"}
+            detail={"error": "JWT_SIGNING_FAILED", "message": "Failed to generate access token"}
         )
 
 
