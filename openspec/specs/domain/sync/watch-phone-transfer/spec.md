@@ -1,39 +1,44 @@
-# spec.domain.sync.watch-phone-transfer
+# spec.domain.sync.watch-phone-transfer (delta)
 
-> Watch → iPhone 文件传输
+> Watch ↔ iPhone 文件传输 — 新增 auth token 同步消息
 
-## Actors
+## ADDED Requirements
 
-| 端 | 职责 |
-|----|------|
-| **watchapp** | 录音、入队、transferFile、等待 ACK |
-| **iosapp** | 接收文件、校验 CRC32、发送 ACK、入库 |
+### Requirement: Auth Token 同步消息协议
+WatchConnectivity SHALL 支持 auth token 从 iPhone 同步到 Watch 的消息协议。
 
-## State Machine
+#### Scenario: syncAuthTokens 消息定义
+- **WHEN** iPhone 需要同步 token 到 Watch
+- **THEN** 消息 MUST 使用 action = `"syncAuthTokens"`
+- **THEN** 消息 MUST 包含以下字段：
 
-```
-pending → queued → transferring → waitingAck → synced
-                        │                │
-                        └── failed ──────┘ (重试 ≤5 次)
-                                         → permanentFailure
-```
+| 字段 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| action | String | 是 | 固定值 `"syncAuthTokens"` |
+| accessToken | String | 是 | JWT access token |
+| refreshToken | String | 是 | Opaque refresh token |
+| timestamp | Double | 是 | Unix 时间戳 |
 
-## Contract
+#### Scenario: 消息优先级
+- **WHEN** iPhone 发送 syncAuthTokens 消息
+- **THEN** MUST 优先使用 `sendMessage`（实时投递）
+- **THEN** 如果 Watch 不可达 MUST fallback 到 `transferUserInfo`（最终一致性投递）
 
-| 字段 | 类型 | 说明 |
-|------|------|------|
-| recordingID | UUID | 主键，幂等依据 |
-| fileName | String | 文件名 |
-| fileSize | Int64 | 字节数 |
-| crc32 | UInt32 | 校验值 |
-| createdAt | Double | 时间戳 |
-| duration | Double | 时长(秒) |
+#### Scenario: 与现有消息协议兼容
+- **WHEN** Watch 收到 WCSession 消息
+- **THEN** `handleIncomingMessage` MUST 根据 `action` 字段路由到对应处理器
+- **THEN** `syncAuthTokens` action MUST 与现有 `syncAck`、`syncComplete`、`requestFileList` 等 action 共存
+- **THEN** 未知 action MUST 返回 `{ "status": "unknown action" }`
 
-## Requirements
+### Requirement: Token 同步触发时机
+iPhone SHALL 在特定时机触发 token 同步到 Watch。
 
-### Requirement: [TODO]
+#### Scenario: 登录成功后同步
+- **WHEN** iOS App 用户通过 Sign in with Apple 登录成功
+- **THEN** iOS App MUST 在获得 token 后立即触发 syncAuthTokens 消息
+- **THEN** 同步 MUST 在 `AuthManager.signInWithApple()` 返回前完成发送（不阻塞等待 Watch 确认）
 
-#### Scenario: [TODO]
-- **GIVEN** [TODO]
-- **WHEN** [TODO]
-- **THEN** [TODO]
+#### Scenario: Watch 未配对时跳过
+- **WHEN** iOS App 登录成功但 `WCSession.isPaired == false` 或 `WCSession.isWatchAppInstalled == false`
+- **THEN** iOS App MUST 静默跳过 token 同步
+- **THEN** MUST NOT 影响 iOS App 的登录流程
