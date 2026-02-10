@@ -540,7 +540,7 @@ actor TaskQueueService {
     /// 用于检测账号切换：reinitialize 时递增，processNext 检查是否过期
     private var generation: Int = 0
     /// 当前正在执行的任务 Task 句柄，用于 cancel
-    private var currentExecutingTask: Task<Void, Never>?
+    private var currentExecutingTask: Task<Void, any Error>?
     private var eventContinuation: AsyncStream<TaskQueueEvent>.Continuation?
 
     var events: AsyncStream<TaskQueueEvent> {

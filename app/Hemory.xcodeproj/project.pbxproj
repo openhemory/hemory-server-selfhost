@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		UDB0000100010001000100A1 /* UserDirectoryBindingService.swift in Sources */ = {isa = PBXBuildFile; fileRef = UDB0000100010001000100A2 /* UserDirectoryBindingService.swift */; };
 		CLKF001001001001001001A1 /* ClockFaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CLKF001001001001001001A2 /* ClockFaceView.swift */; };
 		082C7C37B0B69DCCFFE03755 /* BreathingAuraView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B69BED5C9ED04D988BEBD6D /* BreathingAuraView.swift */; };
 		WAUTH001001001001001001A1 /* WatchAuthManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = WAUTH001001001001001001A2 /* WatchAuthManager.swift */; };
@@ -250,6 +251,7 @@
 		A20000010000000000000072 /* RecordingCardFilesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingCardFilesView.swift; sourceTree = "<group>"; };
 		A20000010000000000000073 /* WatchSyncView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchSyncView.swift; sourceTree = "<group>"; };
 		A20000010000000000000074 /* DevicePriorityService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DevicePriorityService.swift; sourceTree = "<group>"; };
+		UDB0000100010001000100A2 /* UserDirectoryBindingService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UserDirectoryBindingService.swift; sourceTree = "<group>"; };
 		APLY001001001001001001A2 /* AuraAudioPlayer.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AuraAudioPlayer.swift; path = Services/AuraAudioPlayer.swift; sourceTree = "<group>"; };
 		AREC001001001001001001A2 /* AudioRecorder.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AudioRecorder.swift; path = Services/AudioRecorder.swift; sourceTree = "<group>"; };
 		AZUP001001001001001001A2 /* AzureBlobUploader.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AzureBlobUploader.swift; path = Services/AzureBlobUploader.swift; sourceTree = "<group>"; };
@@ -497,6 +499,7 @@
 				A40000010000000000000014 /* TaskQueue */,
 				A20000010000000000000012 /* AuthManager.swift */,
 				A20000010000000000000013 /* KeychainService.swift */,
+				UDB0000100010001000100A2 /* UserDirectoryBindingService.swift */,
 				A20000010000000000000020 /* BluetoothManager.swift */,
 				A20000010000000000000019 /* BluetoothLogManager.swift */,
 				A20000010000000000000017 /* WiFiManager.swift */,
@@ -905,6 +908,7 @@
 				A10000010000000000000011 /* VoiceprintProfile.swift in Sources */,
 				A10000010000000000000012 /* AuthManager.swift in Sources */,
 				A10000010000000000000013 /* KeychainService.swift in Sources */,
+				UDB0000100010001000100A1 /* UserDirectoryBindingService.swift in Sources */,
 				A10000010000000000000014 /* EnvironmentConfig.swift in Sources */,
 				A10000010000000000000020 /* BluetoothManager.swift in Sources */,
 				A10000010000000000000019 /* BluetoothLogManager.swift in Sources */,
