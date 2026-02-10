@@ -128,8 +128,8 @@ struct BreathingAuraView: View {
                             .font(.system(size: screenSize * 0.05, weight: .regular))
                             .foregroundColor(.white.opacity(0.5))
                     }
-                    // Only show hint when actively recording AND (user tapped OR holding to stop)
-                    else if isActive && (showStopHint || viewModel.isPreparingToStop) {
+                    // Recording active: always show elapsed duration
+                    else if isActive {
                         // Show elapsed recording time
                         if viewModel.currentSegmentIndex > 0 {
                             // Multiple segments: show total time and current segment time
@@ -145,14 +145,17 @@ struct BreathingAuraView: View {
                                 .font(.system(size: screenSize * 0.09, weight: .medium, design: .monospaced))
                                 .foregroundColor(.white.opacity(0.9))
                         }
-                        Text("Hold 2s to stop")
-                            .font(.system(size: screenSize * 0.06, weight: .medium))
-                            .foregroundColor(AuraTheme.amber)
+                        // Show "Hold 2s to stop" hint when user tapped or holding to stop
+                        if showStopHint || viewModel.isPreparingToStop {
+                            Text("Hold 2s to stop")
+                                .font(.system(size: screenSize * 0.06, weight: .medium))
+                                .foregroundColor(AuraTheme.amber)
+                        }
                     } else {
                         Text("HEMORY")
                             .font(.system(size: screenSize * 0.07, weight: .light))
                             .tracking(3)
-                            .foregroundColor(.white.opacity(isActive ? 0.4 : 0.2))
+                            .foregroundColor(.white.opacity(0.2))
                     }
                 }
                 .padding(.bottom, screenSize * 0.15)
