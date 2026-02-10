@@ -15,8 +15,12 @@ actor LocalStorageService {
     private let fileManager = FileManager.default
     
     private var baseDirectory: URL {
-        fileManager.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let hemoryRoot = fileManager.urls(for: .documentDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Hemory")
+        let dirName = UserDirectoryBindingService.shared.getCurrentUserDirectory()
+        return hemoryRoot
+            .appendingPathComponent("users")
+            .appendingPathComponent(dirName)
     }
     
     private init() {

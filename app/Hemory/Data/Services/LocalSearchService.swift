@@ -18,12 +18,24 @@ actor LocalSearchService {
     private var db: OpaquePointer?
     
     private var dbPath: URL {
-        fileManager.urls(for: .documentDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Hemory/cache/search_index.db")
+        // 使用用户隔离目录
+        let base = fileManager.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Hemory")
+        let dirName = UserDirectoryBindingService.shared.getCurrentUserDirectory()
+        return base.appendingPathComponent("users/\(dirName)/cache/search_index.db")
     }
     
     private init() {
         Task { await setupDatabase() }
+    }
+    
+    /// 账号切换时重新初始化：关闭旧 DB，打开新用户目录的 DB
+    func reinitialize() {
+        if let db = db {
+            sqlite3_close(db)
+            self.db = nil
+        }
+        setupDatabase()
     }
     
     // MARK: - Database Setup
@@ -182,9 +194,9 @@ actor LocalSearchService {
         
         let metadataService = MetadataService.shared
         
-        // 遍历所有日期目录
-        let baseDir = fileManager.urls(for: .documentDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Hemory/conversations")
+        // 使用 FileSystemService 的 baseDirectory（用户隔离）
+        let baseDir = await FileSystemService.shared.baseDirectory
+            .appendingPathComponent("conversations")
         
         guard let yearDirs = try? fileManager.contentsOfDirectory(at: baseDir, includingPropertiesForKeys: nil, options: .skipsHiddenFiles) else {
             logger.warning("No conversations directory found")

@@ -4,6 +4,7 @@
 //
 //  认证管理服务 — 每次启动强制 Apple ID 登录，无自动刷新
 //  安全策略：启动清空 token → 强制 Sign in with Apple → 401 立即登出
+//  离线降级：router 不可用时通过 Face ID 进入离线模式
 //
 
 import Foundation
@@ -39,11 +40,11 @@ actor AuthManager {
     
     // MARK: - Public API
     
-    /// 启动时清空所有认证数据，强制用户重新登录
+    /// 启动时清空认证 token，保留 Apple User ID 和 user_data（用于离线模式）
     /// 安全策略：每次 App 冷启动都要求 Apple ID 验证
     func clearTokensOnLaunch() {
-        logger.info("Clearing tokens on app launch (security policy)")
-        try? keychain.clearAllAuthData()
+        logger.info("Clearing auth tokens on app launch (security policy)")
+        try? keychain.clearAuthTokens()
         cachedAccessToken = nil
         cachedUser = nil
     }
@@ -100,12 +101,39 @@ actor AuthManager {
             .compactMap { $0 }.joined(separator: " ")
         let email = credential.email
         
-        // 调用后端 API
-        let response = try await loginToBackend(
-            identityToken: identityToken,
-            displayName: name.isEmpty ? nil : name,
-            email: email
-        )
+        // 立即保存 Apple User ID 到 Keychain（用于离线模式和用户数据隔离）
+        let appleUserId = credential.user
+        try? keychain.saveLastAppleUserId(appleUserId)
+        
+        // 绑定用户到目录（第一个用户使用 default，后续用户使用 hash）
+        let directoryName = UserDirectoryBindingService.shared.autoBindUser(appleUserId)
+        logger.info("Saved Apple User ID: \(appleUserId.prefix(10))..., directory: \(directoryName)")
+        
+        // 调用后端 API（可能因 router 不可用而失败）
+        let response: TokenResponse
+        do {
+            response = try await loginToBackend(
+                identityToken: identityToken,
+                displayName: name.isEmpty ? nil : name,
+                email: email
+            )
+        } catch let error as AuthError where error == .identityRejected {
+            // 401/403: 身份被服务端拒绝，清除预存的 Apple User ID，不提供离线模式
+            try? keychain.deleteLastAppleUserId()
+            throw error
+        } catch let error as AuthError where error == .loginFailed {
+            // 400/422/其他业务错误：清除预存的 Apple User ID，不提供离线模式
+            try? keychain.deleteLastAppleUserId()
+            throw error
+        } catch let error as AuthError where error == .routerUnavailable {
+            // 5xx: router 不可用，保留 Apple User ID 供离线模式使用
+            logger.warning("Router unavailable during login (5xx)")
+            throw error
+        } catch {
+            // 网络错误/超时: router 不可用，保留 Apple User ID 供离线模式使用
+            logger.warning("Router unavailable during login: \(error.localizedDescription)")
+            throw AuthError.routerUnavailable
+        }
         
         // 保存 access token 到 Keychain（不再存储 refresh token）
         try keychain.saveAccessToken(response.accessToken)
@@ -114,6 +142,9 @@ actor AuthManager {
         let user = User(appleUserId: response.userId, name: name.isEmpty ? nil : name, email: email)
         try keychain.saveUserData(user)
         cachedUser = user
+        
+        // 确保用户数据目录存在
+        await FileSystemService.shared.setupBaseDirectories()
         
         // 同步 token 到 Watch App
         await MainActor.run {
@@ -125,6 +156,45 @@ actor AuthManager {
         
         logger.info("Sign in successful, user: \(response.userId.prefix(10))...")
         return user
+    }
+    
+    /// 使用 Apple credential 进入离线模式（router 不可用时调用）
+    func enterOfflineModeWithCredential(_ credential: ASAuthorizationAppleIDCredential) -> User {
+        let appleUserId = credential.user
+        let name = [credential.fullName?.givenName, credential.fullName?.familyName]
+            .compactMap { $0 }.joined(separator: " ")
+        let email = credential.email
+        
+        // Apple User ID 已在 signInWithApple 中保存，绑定目录
+        let directoryName = UserDirectoryBindingService.shared.autoBindUser(appleUserId)
+        
+        let user = User(appleUserId: appleUserId, name: name.isEmpty ? nil : name, email: email)
+        try? keychain.saveUserData(user)
+        cachedUser = user
+        
+        logger.info("Entering offline mode with credential, user: \(appleUserId.prefix(10))..., directory: \(directoryName)")
+        return user
+    }
+    
+    /// 使用上次登录的用户进入离线模式（网络完全不可用时调用）
+    func enterOfflineModeWithLastUser() -> User? {
+        // 优先从 Keychain 读取完整 user_data
+        if let user = try? keychain.getUserData() {
+            cachedUser = user
+            logger.info("Entering offline mode with last user data: \(user.appleUserId.prefix(10))...")
+            return user
+        }
+        
+        // 降级：仅有 Apple User ID
+        if let appleUserId = keychain.getLastAppleUserId() {
+            let user = User(appleUserId: appleUserId)
+            cachedUser = user
+            logger.info("Entering offline mode with Apple User ID only: \(appleUserId.prefix(10))...")
+            return user
+        }
+        
+        logger.warning("Cannot enter offline mode: no user identity found")
+        return nil
     }
     
     func signOut() async {
@@ -147,6 +217,7 @@ actor AuthManager {
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.timeoutInterval = 10  // 快速失败，便于提示离线模式
         
         var body: [String: Any] = ["identity_token": identityToken]
         if let name = displayName { body["display_name"] = name }
@@ -155,13 +226,27 @@ actor AuthManager {
         
         let (data, response) = try await URLSession.shared.data(for: request)
         
-        guard let httpResponse = response as? HTTPURLResponse,
-              (200...299).contains(httpResponse.statusCode) else {
-            logger.error("Login failed with HTTP error")
-            throw AuthError.loginFailed
+        guard let httpResponse = response as? HTTPURLResponse else {
+            throw AuthError.routerUnavailable
         }
         
-        return try JSONDecoder().decode(TokenResponse.self, from: data)
+        // 区分身份被拒（401/403）、业务错误（400/422）和 router 不可用（5xx）
+        switch httpResponse.statusCode {
+        case 200...299:
+            return try JSONDecoder().decode(TokenResponse.self, from: data)
+        case 401, 403:
+            logger.error("Login rejected by server: HTTP \(httpResponse.statusCode)")
+            throw AuthError.identityRejected
+        case 400, 422:
+            logger.error("Login request invalid: HTTP \(httpResponse.statusCode)")
+            throw AuthError.loginFailed
+        case 500...599:
+            logger.error("Router server error: HTTP \(httpResponse.statusCode)")
+            throw AuthError.routerUnavailable
+        default:
+            logger.error("Unexpected HTTP status: \(httpResponse.statusCode)")
+            throw AuthError.loginFailed
+        }
     }
     
     private func logoutFromBackend(accessToken: String) async throws {
@@ -211,16 +296,20 @@ struct TokenResponse: Codable {
     let userId: String
 }
 
-enum AuthError: Error, LocalizedError {
+enum AuthError: Error, LocalizedError, Equatable {
     case notAuthenticated
     case loginFailed
     case tokenExpired
+    case routerUnavailable    // router 不可用（网络错误/超时/5xx）
+    case identityRejected     // 身份被服务端拒绝（401/403）
     
     var errorDescription: String? {
         switch self {
         case .notAuthenticated: return "Not authenticated"
         case .loginFailed: return "Login failed"
         case .tokenExpired: return "Token expired"
+        case .routerUnavailable: return "Server temporarily unavailable"
+        case .identityRejected: return "Identity rejected by server"
         }
     }
 }

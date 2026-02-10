@@ -9,6 +9,8 @@ import SwiftUI
 import UIKit
 import os.log
 import Network
+import AuthenticationServices
+import LocalAuthentication
 
 @main
 struct HemoryApp: App {
@@ -18,6 +20,51 @@ struct HemoryApp: App {
     init() {
         // Initialize WatchConnectivity early to establish connection
         _ = WatchConnectivityService.shared
+    }
+    
+    // MARK: - Router Unavailable Handlers
+    
+    /// 用户选择离线模式：Face ID 验证 → 进入离线模式
+    private func handleRouterUnavailableOfflineMode() {
+        guard let credential = appState.pendingAppleCredential else { return }
+        
+        let context = LAContext()
+        context.localizedCancelTitle = "取消"
+        
+        context.evaluatePolicy(
+            .deviceOwnerAuthenticationWithBiometrics,
+            localizedReason: "验证身份以浏览离线数据"
+        ) { success, error in
+            DispatchQueue.main.async {
+                if success {
+                    Task {
+                        let user = await AuthManager.shared.enterOfflineModeWithCredential(credential)
+                        // 先确保用户数据目录存在，再重初始化服务
+                        await FileSystemService.shared.setupBaseDirectories()
+                        appState.enterOfflineMode(user: user)
+                    }
+                }
+                // 验证失败或取消：不做任何操作，用户留在登录页
+            }
+        }
+    }
+    
+    /// 用户选择重试：重新调用 router 登录
+    private func handleRouterUnavailableRetry() {
+        guard let credential = appState.pendingAppleCredential else { return }
+        
+        Task {
+            do {
+                _ = try await AuthManager.shared.signInWithApple(credential: credential)
+                await appState.checkAuthStatus()
+            } catch AuthError.routerUnavailable {
+                // 仍然不可用，再次提示
+                appState.showRouterUnavailablePrompt = true
+            } catch {
+                // 其他错误（身份被拒等），清除 pending credential
+                appState.pendingAppleCredential = nil
+            }
+        }
     }
     
     var body: some Scene {
@@ -51,6 +98,16 @@ struct HemoryApp: App {
             } message: {
                 Text("检测到网络连接已恢复，是否登录以使用完整功能？")
             }
+            .alert("服务器暂时不可用", isPresented: $appState.showRouterUnavailablePrompt) {
+                Button("离线模式") {
+                    handleRouterUnavailableOfflineMode()
+                }
+                Button("重试") {
+                    handleRouterUnavailableRetry()
+                }
+            } message: {
+                Text("是否以离线模式浏览本地数据？")
+            }
         }
     }
 }
@@ -68,6 +125,7 @@ class AppDelegate: NSObject, UIApplicationDelegate {
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
     ) -> Bool {
         // 安全策略：每次启动清空认证 token，强制用户重新通过 Apple ID 验证
+        // 保留 last_apple_user_id 和 user_data 用于离线模式
         // Store task reference so AppState can wait for completion before reading auth status
         tokenClearTask = Task {
             await AuthManager.shared.clearTokensOnLaunch()
@@ -115,6 +173,10 @@ class AppState: ObservableObject {
     @Published var currentUser: User?
     @Published var globalStatus: GlobalStatus = .idle
     @Published var showNetworkRecoveryPrompt = false  // 网络恢复提示标志
+    @Published var showRouterUnavailablePrompt = false // router 不可用时的离线模式提示
+    
+    /// Apple Sign In 成功但 router 失败时，临时保存 credential 供离线模式使用
+    var pendingAppleCredential: ASAuthorizationAppleIDCredential?
     
     private var networkMonitor: NWPathMonitor?
     private var isNetworkAvailable = true
@@ -127,12 +189,18 @@ class AppState: ObservableObject {
         // This is now handled by .task modifier in HemoryApp body
         startNetworkMonitoring()
         
-        // 监听 401 导致的认证失效通知 → 立即回到登录页
+        // 监听 401 导致的认证失效通知 → 关停队列并回到登录页
         authInvalidationObserver = NotificationCenter.default.addObserver(
             forName: .authSessionInvalidated,
             object: nil,
             queue: .main
         ) { [weak self] _ in
+            // 同步捕获当前用户目录，同步删除持久化文件（不动内存状态）
+            // 内存队列的清理交给后续 reinitialize()（新用户登录时调用）
+            let currentDir = UserDirectoryBindingService.shared.getCurrentUserDirectory()
+            TaskQueueService.deletePersistenceFile(userDirectory: currentDir)
+            SyncQueueService.deletePersistenceFile(userDirectory: currentDir)
+            
             self?.isAuthenticated = false
             self?.isOfflineMode = false
             self?.currentUser = nil
@@ -163,10 +231,16 @@ class AppState: ObservableObject {
         isAuthenticated = await AuthManager.shared.isAuthenticated()
         if isAuthenticated {
             currentUser = await AuthManager.shared.getCurrentUser()
+            // 账号切换后重新初始化单例服务
+            await reinitializeServices()
         }
     }
     
     func signOut() async {
+        // 先关停后台队列，防止旧账号任务继续执行（只停止，不恢复）
+        await TaskQueueService.shared.shutdown()
+        await SyncQueueService.shared.shutdown()
+        
         await AuthManager.shared.signOut()
         isAuthenticated = false
         isOfflineMode = false
@@ -174,10 +248,16 @@ class AppState: ObservableObject {
     }
     
     /// 进入离线模式（Face ID/Touch ID 验证通过后调用）
-    func enterOfflineMode() {
+    func enterOfflineMode(user: User? = nil) {
         isAuthenticated = true
         isOfflineMode = true
-        currentUser = nil
+        currentUser = user
+        pendingAppleCredential = nil
+        
+        // 账号切换后重新初始化单例服务
+        Task {
+            await reinitializeServices()
+        }
     }
     
     /// 退出离线模式
@@ -185,6 +265,14 @@ class AppState: ObservableObject {
         isAuthenticated = false
         isOfflineMode = false
         currentUser = nil
+    }
+    
+    /// 重新初始化单例服务（账号切换时调用）
+    private func reinitializeServices() async {
+        await LocalSearchService.shared.reinitialize()
+        CalendarSyncManager.shared.reinitialize()
+        await TaskQueueService.shared.reinitialize()
+        await SyncQueueService.shared.reinitialize()
     }
     
     // MARK: - Network Monitoring (for offline mode recovery prompt)

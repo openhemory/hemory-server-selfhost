@@ -3,6 +3,7 @@
 //  Hemory
 //
 //  登录视图 — Sign in with Apple (JWT) + 离线模式 (Face ID/Touch ID)
+//  支持 router 不可用时的优雅降级
 //
 
 import SwiftUI
@@ -18,6 +19,11 @@ struct AuthView: View {
     @State private var canUseBiometrics: Bool = false
     
     private let networkMonitor = NWPathMonitor()
+    
+    /// 网络不可用时，仅在 Keychain 中存在 last_apple_user_id 时显示离线模式按钮
+    private var hasLastUser: Bool {
+        KeychainService.shared.getLastAppleUserId() != nil
+    }
     
     var body: some View {
         ZStack {
@@ -56,8 +62,8 @@ struct AuthView: View {
                 .cornerRadius(12)
                 .padding(.horizontal, 40)
                 
-                // 离线模式按钮（仅在网络不可用且设备支持生物识别时显示）
-                if !isNetworkAvailable && canUseBiometrics {
+                // 离线模式按钮（仅在网络不可用、设备支持生物识别、且曾经登录过时显示）
+                if !isNetworkAvailable && canUseBiometrics && hasLastUser {
                     Button(action: handleOfflineAuth) {
                         HStack(spacing: 8) {
                             Image(systemName: "faceid")
@@ -79,7 +85,7 @@ struct AuthView: View {
                     .padding(.horizontal, 40)
                 }
                 
-                if !isNetworkAvailable && !canUseBiometrics {
+                if !isNetworkAvailable && (!canUseBiometrics || !hasLastUser) {
                     Text("网络不可用，请连接网络后登录")
                         .font(.caption)
                         .foregroundColor(.gray)
@@ -144,6 +150,13 @@ struct AuthView: View {
                 do {
                     _ = try await AuthManager.shared.signInWithApple(credential: credential)
                     await appState.checkAuthStatus()
+                } catch AuthError.routerUnavailable {
+                    // Router 不可用：保存 credential，提示离线模式
+                    appState.pendingAppleCredential = credential
+                    appState.showRouterUnavailablePrompt = true
+                } catch AuthError.identityRejected {
+                    // 身份被服务端拒绝：不提供离线模式
+                    errorMessage = "登录失败，请重试"
                 } catch {
                     errorMessage = "登录失败，请重试"
                 }
@@ -170,7 +183,13 @@ struct AuthView: View {
         ) { success, error in
             DispatchQueue.main.async {
                 if success {
-                    appState.enterOfflineMode()
+                    // 从 Keychain 读取上次登录的用户信息
+                    Task {
+                        let user = await AuthManager.shared.enterOfflineModeWithLastUser()
+                        // 先确保用户数据目录存在，再重初始化服务
+                        await FileSystemService.shared.setupBaseDirectories()
+                        appState.enterOfflineMode(user: user)
+                    }
                 } else {
                     if let error = error as? LAError, error.code == .userCancel {
                         // 用户取消，不显示错误

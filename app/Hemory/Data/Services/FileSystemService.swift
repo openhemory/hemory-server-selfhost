@@ -2,10 +2,11 @@
 //  FileSystemService.swift
 //  Hemory
 //
-//  Local-First 文件系统服务 - 管理会话目录结构
+//  Local-First 文件系统服务 - 管理会话目录结构（支持多用户数据隔离）
 //
 
 import Foundation
+import CryptoKit
 import os.log
 
 actor FileSystemService {
@@ -14,9 +15,20 @@ actor FileSystemService {
     private let logger = Logger(subsystem: "app.hemory", category: "FileSystem")
     private let fileManager = FileManager.default
     
-    private var baseDirectory: URL {
+    /// Hemory 根目录（不含用户隔离）
+    private var hemoryRoot: URL {
         fileManager.urls(for: .documentDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Hemory")
+    }
+    
+    /// 当前用户的数据根目录（支持多用户隔离）
+    /// 第一个用户 / 未登录时返回 Documents/Hemory/users/default/
+    /// 后续用户返回 Documents/Hemory/users/<hashed_user_id>/
+    var baseDirectory: URL {
+        let dirName = UserDirectoryBindingService.shared.getCurrentUserDirectory()
+        return hemoryRoot
+            .appendingPathComponent("users")
+            .appendingPathComponent(dirName)
     }
     
     private init() {
@@ -25,7 +37,7 @@ actor FileSystemService {
     
     // MARK: - Setup
     
-    private func setupBaseDirectories() {
+    func setupBaseDirectories() {
         let directories = [
             "conversations",
             "voiceprints",
@@ -41,7 +53,7 @@ actor FileSystemService {
                 logger.error("Failed to create directory \(dir): \(error.localizedDescription)")
             }
         }
-        logger.info("Base directories initialized")
+        logger.info("Base directories initialized at: \(self.baseDirectory.path)")
     }
     
     // MARK: - Session Directory Management

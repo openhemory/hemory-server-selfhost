@@ -41,8 +41,10 @@ struct Conversation: Codable, Identifiable {
         timeFormatter.timeZone = TimeZone(identifier: "UTC")
         let sessionDir = "session_\(timeFormatter.string(from: createdAt))_\(id)"
         
-        return FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Hemory/conversations/\(datePath)/\(sessionDir)")
+        let base = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Hemory")
+        let dirName = UserDirectoryBindingService.shared.getCurrentUserDirectory()
+        return base.appendingPathComponent("users/\(dirName)/conversations/\(datePath)/\(sessionDir)")
     }
 }
 

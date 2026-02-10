@@ -2,7 +2,7 @@
 //  KeychainService.swift
 //  Hemory
 //
-//  Keychain 存储服务 — JWT access_token + refresh_token
+//  Keychain 存储服务 — JWT access_token + refresh_token + Apple User ID
 //
 
 import Foundation
@@ -15,6 +15,7 @@ final class KeychainService {
     private let accessTokenKey = "jwt_access_token"
     private let refreshTokenKey = "jwt_refresh_token"
     private let userKey = "user_data"
+    private let lastAppleUserIdKey = "last_apple_user_id"
     
     private init() {}
     
@@ -64,12 +65,37 @@ final class KeychainService {
         try delete(key: userKey)
     }
     
+    // MARK: - Apple User ID (persistent across launches)
+    
+    func saveLastAppleUserId(_ id: String) throws {
+        try save(key: lastAppleUserIdKey, data: id.data(using: .utf8)!)
+    }
+    
+    func getLastAppleUserId() -> String? {
+        guard let data = try? load(key: lastAppleUserIdKey) else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+    
+    func deleteLastAppleUserId() throws {
+        try delete(key: lastAppleUserIdKey)
+    }
+    
+    // MARK: - Clear Auth Tokens (preserves user identity)
+    
+    /// 仅清空认证 token，保留 Apple User ID 和 user_data（用于离线模式）
+    func clearAuthTokens() throws {
+        try deleteAccessToken()
+        try deleteRefreshToken()
+    }
+    
     // MARK: - Clear All Auth Data
     
+    /// 清空所有认证数据，但保留 Apple User ID（用于离线模式用户识别）
     func clearAllAuthData() throws {
         try deleteAccessToken()
         try deleteRefreshToken()
         try deleteUserData()
+        // 注意：不清空 last_apple_user_id，保留用于离线模式下的用户识别
     }
     
     // MARK: - Private

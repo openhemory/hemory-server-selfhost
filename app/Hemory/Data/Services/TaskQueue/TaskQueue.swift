@@ -537,6 +537,10 @@ actor TaskQueueService {
     private var queue: [AnyQueueableTask] = []
     private var isProcessing = false
     private var currentTaskId: UUID?
+    /// 用于检测账号切换：reinitialize 时递增，processNext 检查是否过期
+    private var generation: Int = 0
+    /// 当前正在执行的任务 Task 句柄，用于 cancel
+    private var currentExecutingTask: Task<Void, Never>?
     private var eventContinuation: AsyncStream<TaskQueueEvent>.Continuation?
 
     var events: AsyncStream<TaskQueueEvent> {
@@ -550,12 +554,55 @@ actor TaskQueueService {
     }
 
     private var persistenceURL: URL {
-        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Hemory/task_queue.json")
+        // 使用用户隔离目录
+        let base = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Hemory")
+        let dirName = UserDirectoryBindingService.shared.getCurrentUserDirectory()
+        return base.appendingPathComponent("users/\(dirName)/task_queue.json")
     }
 
     private init() {
         Task { await restore() }
+    }
+    
+    /// 账号切换时重新初始化：使在途任务失效，停止处理，清空队列，从新用户目录恢复
+    func reinitialize() {
+        generation += 1  // 使正在执行的 processNext 失效
+        currentExecutingTask?.cancel()  // 取消在途任务
+        currentExecutingTask = nil
+        isProcessing = false
+        currentTaskId = nil
+        queue.removeAll()
+        restore()
+    }
+    
+    /// 退出登录时关停：使在途任务失效，停止处理，清空队列及持久化文件
+    /// - Parameter userDirectory: 指定要清除的用户目录名（避免竞态时清错目录），nil 时使用当前目录
+    func shutdown(userDirectory: String? = nil) {
+        generation += 1
+        currentExecutingTask?.cancel()  // 取消在途任务
+        currentExecutingTask = nil
+        isProcessing = false
+        currentTaskId = nil
+        queue.removeAll()
+        // 清除持久化文件，防止重登同一账号时恢复旧任务
+        let targetURL: URL
+        if let dir = userDirectory {
+            let base = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+                .appendingPathComponent("Hemory")
+            targetURL = base.appendingPathComponent("users/\(dir)/task_queue.json")
+        } else {
+            targetURL = persistenceURL
+        }
+        try? FileManager.default.removeItem(at: targetURL)
+    }
+    
+    /// 仅清除指定用户目录的持久化文件（不动内存状态，用于 401 异步路径）
+    static func deletePersistenceFile(userDirectory: String) {
+        let base = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Hemory")
+        let targetURL = base.appendingPathComponent("users/\(userDirectory)/task_queue.json")
+        try? FileManager.default.removeItem(at: targetURL)
     }
 
     // MARK: - 公开接口
@@ -613,6 +660,7 @@ actor TaskQueueService {
         }
 
         isProcessing = true
+        let currentGeneration = generation
         currentTaskId = queue[index].id
         queue[index].status = .running
         persist()
@@ -620,16 +668,36 @@ actor TaskQueueService {
 
         let taskId = queue[index].id
 
-        do {
+        // 用可取消的 Task 包装执行，shutdown/reinitialize 时可 cancel
+        let executeTask = Task {
             try await queue[index].execute { [weak self] progress in
                 Task { await self?.updateProgress(taskId: taskId, progress: progress) }
             }
+        }
+        currentExecutingTask = executeTask
+
+        do {
+            try await executeTask.value
+            currentExecutingTask = nil
+            
+            // 账号已切换，丢弃结果
+            guard generation == currentGeneration else { return }
+            
             if let idx = queue.firstIndex(where: { $0.id == taskId }) {
                 queue[idx].status = .completed
                 queue[idx].progress = 1.0
                 eventContinuation?.yield(.taskCompleted(taskId))
             }
+        } catch is CancellationError {
+            // 任务被取消（shutdown/reinitialize），直接返回
+            currentExecutingTask = nil
+            return
         } catch {
+            currentExecutingTask = nil
+            
+            // 账号已切换，丢弃结果
+            guard generation == currentGeneration else { return }
+            
             if let idx = queue.firstIndex(where: { $0.id == taskId }) {
                 queue[idx].retryCount += 1
                 if queue[idx].retryCount < queue[idx].maxRetries {
@@ -642,6 +710,9 @@ actor TaskQueueService {
                 }
             }
         }
+
+        // 账号已切换，不继续处理
+        guard generation == currentGeneration else { return }
 
         persist()
         isProcessing = false

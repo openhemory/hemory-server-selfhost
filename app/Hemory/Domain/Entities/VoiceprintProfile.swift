@@ -26,8 +26,10 @@ struct VoiceprintProfile: Codable, Identifiable {
     var updatedAt: Date
     
     var localDirectory: URL {
-        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Hemory/voiceprints/\(id)_\(name ?? "unknown")")
+        let base = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Hemory")
+        let dirName = UserDirectoryBindingService.shared.getCurrentUserDirectory()
+        return base.appendingPathComponent("users/\(dirName)/voiceprints/\(id)_\(name ?? "unknown")")
     }
 }
 

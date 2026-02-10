@@ -14,7 +14,7 @@ class CalendarSyncManager: ObservableObject {
     static let shared = CalendarSyncManager()
     
     private var db: OpaquePointer?
-    private let dbPath: String
+    private var dbPath: String
     
     @Published var isSyncing = false
     @Published var lastSyncDate: Date?
@@ -24,10 +24,12 @@ class CalendarSyncManager: ObservableObject {
     // MARK: - Initialization
     
     private init() {
-        // 获取数据库路径
+        // 获取数据库路径（使用用户隔离目录）
         let fileManager = FileManager.default
         let documentsPath = fileManager.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        dbPath = documentsPath.appendingPathComponent("calendar_sync.db").path
+        let hemoryBase = documentsPath.appendingPathComponent("Hemory")
+        let dirName = UserDirectoryBindingService.shared.getCurrentUserDirectory()
+        dbPath = hemoryBase.appendingPathComponent("users/\(dirName)/calendar_sync.db").path
         
         // 初始化数据库
         initializeDatabase()
@@ -38,6 +40,21 @@ class CalendarSyncManager: ObservableObject {
     
     deinit {
         closeDatabase()
+    }
+    
+    /// 账号切换时重新初始化：关闭旧 DB，重新计算路径并打开新 DB
+    func reinitialize() {
+        closeDatabase()
+        
+        // 重新计算路径
+        let fileManager = FileManager.default
+        let documentsPath = fileManager.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let hemoryBase = documentsPath.appendingPathComponent("Hemory")
+        let dirName = UserDirectoryBindingService.shared.getCurrentUserDirectory()
+        dbPath = hemoryBase.appendingPathComponent("users/\(dirName)/calendar_sync.db").path
+        
+        initializeDatabase()
+        loadLastSyncDate()
     }
     
     // MARK: - Database Setup

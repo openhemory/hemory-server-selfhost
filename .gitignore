@@ -13,6 +13,7 @@ xcuserdata/
 
 # Build artifacts
 app/build/
+app/.build/
 ui/dist/
 
 # Fastlane reports

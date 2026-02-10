@@ -15,18 +15,62 @@ actor SyncQueueService {
     private let fileManager = FileManager.default
     
     private var queuePath: URL {
-        fileManager.urls(for: .documentDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Hemory/cache/sync_queue.json")
+        let base = fileManager.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Hemory")
+        let dirName = UserDirectoryBindingService.shared.getCurrentUserDirectory()
+        return base.appendingPathComponent("users/\(dirName)/cache/sync_queue.json")
     }
     
     private var pendingOperations: [SyncOperation] = []
     private var isProcessing = false
+    /// 用于检测账号切换：reinitialize 时递增，processQueue 检查是否过期
+    private var generation: Int = 0
+    /// 当前正在执行的处理 Task 句柄，用于 cancel
+    private var currentProcessingTask: Task<Void, Never>?
     
     private init() {
         Task {
             await loadQueue()
             await setupNetworkObserver()
         }
+    }
+    
+    /// 账号切换时重新初始化：停止当前处理，清空队列，从新用户目录恢复
+    func reinitialize() async {
+        generation += 1  // 使正在执行的 processQueue 失效
+        currentProcessingTask?.cancel()
+        currentProcessingTask = nil
+        isProcessing = false
+        pendingOperations.removeAll()
+        await loadQueue()
+    }
+    
+    /// 退出登录时关停：停止当前处理，清空队列及持久化文件
+    /// - Parameter userDirectory: 指定要清除的用户目录名（避免竞态时清错目录），nil 时使用当前目录
+    func shutdown(userDirectory: String? = nil) {
+        generation += 1
+        currentProcessingTask?.cancel()
+        currentProcessingTask = nil
+        isProcessing = false
+        pendingOperations.removeAll()
+        // 清除持久化文件，防止重登同一账号时恢复旧任务
+        let targetURL: URL
+        if let dir = userDirectory {
+            let base = fileManager.urls(for: .documentDirectory, in: .userDomainMask)[0]
+                .appendingPathComponent("Hemory")
+            targetURL = base.appendingPathComponent("users/\(dir)/cache/sync_queue.json")
+        } else {
+            targetURL = queuePath
+        }
+        try? fileManager.removeItem(at: targetURL)
+    }
+    
+    /// 仅清除指定用户目录的持久化文件（不动内存状态，用于 401 异步路径）
+    static func deletePersistenceFile(userDirectory: String) {
+        let base = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Hemory")
+        let targetURL = base.appendingPathComponent("users/\(userDirectory)/cache/sync_queue.json")
+        try? FileManager.default.removeItem(at: targetURL)
     }
     
     // MARK: - Queue Management
@@ -41,7 +85,7 @@ actor SyncQueueService {
         // 如果有网络，立即尝试处理
         let connected = await NetworkMonitor.shared.isConnected
         if connected {
-            await processQueue()
+            startProcessing()
         }
     }
     
@@ -57,18 +101,34 @@ actor SyncQueueService {
     
     // MARK: - Queue Processing
     
+    /// 启动队列处理（通过可取消的 Task 句柄）
+    private func startProcessing() {
+        guard currentProcessingTask == nil, !isProcessing else { return }
+        currentProcessingTask = Task {
+            await processQueue()
+        }
+    }
+    
     /// 处理同步队列
     func processQueue() async {
-        guard !isProcessing else { return }
+        guard !isProcessing else {
+            currentProcessingTask = nil
+            return
+        }
         
         let connected = await NetworkMonitor.shared.isConnected
         guard connected else {
             logger.debug("Network unavailable, deferring sync")
+            currentProcessingTask = nil
             return
         }
         
         isProcessing = true
-        defer { isProcessing = false }
+        let currentGeneration = generation
+        defer {
+            isProcessing = false
+            currentProcessingTask = nil
+        }
         
         // 快照当前队列，防止处理期间新入队的操作被覆盖
         let operationsToProcess = pendingOperations
@@ -79,9 +139,24 @@ actor SyncQueueService {
         var failedOperations: [SyncOperation] = []
         
         for operation in operationsToProcess {
+            // 检查是否被取消（shutdown/reinitialize）
+            if Task.isCancelled {
+                logger.info("Processing task cancelled, discarding remaining operations")
+                return
+            }
+            
+            // 账号已切换，丢弃旧账号的操作
+            guard generation == currentGeneration else {
+                logger.info("Generation changed during processing, discarding remaining operations")
+                return
+            }
+            
             do {
                 try await processOperation(operation)
                 logger.info("Synced: \(operation.type.rawValue) for \(operation.sessionId)")
+            } catch is CancellationError {
+                logger.info("Operation cancelled during processing")
+                return
             } catch {
                 logger.error("Sync failed: \(operation.type.rawValue) - \(error.localizedDescription)")
                 
@@ -96,6 +171,12 @@ actor SyncQueueService {
                     logger.error("Operation exceeded retry limit, discarding: \(operation.id)")
                 }
             }
+        }
+        
+        // 账号已切换，不要把旧账号的失败任务写回
+        guard generation == currentGeneration else {
+            logger.info("Generation changed after processing, discarding failed operations")
+            return
         }
         
         // 合并失败的操作和处理期间新入队的操作
@@ -326,7 +407,7 @@ actor SyncQueueService {
             queue: nil
         ) { [weak self] _ in
             Task {
-                await self?.processQueue()
+                await self?.startProcessing()
             }
         }
     }
