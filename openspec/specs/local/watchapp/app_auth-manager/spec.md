@@ -1,15 +1,8 @@
-# spec.local.watchapp.app_auth-manager
+# spec.local.watchapp.app_auth-manager (delta)
 
-> Watch App 认证管理器：登录、token 刷新、token 验证
+> Watch App 登录/刷新后从响应中获取并缓存 Vault 地址
 
-## Actors
-
-| 端 | 职责 |
-|----|------|
-| **watchapp** | 管理认证状态，调用后端 API 登录/刷新 |
-| **router** | 验证 Apple identity token，签发/刷新 JWT |
-
-## ADDED Requirements
+## MODIFIED Requirements
 
 ### Requirement: Sign in with Apple 登录
 WatchAuthManager SHALL 实现 Apple ID 登录流程，调用后端 API 获取 token。
@@ -21,16 +14,9 @@ WatchAuthManager SHALL 实现 Apple ID 登录流程，调用后端 API 获取 to
 - **THEN** 请求体 MUST 包含 `identity_token`、可选的 `display_name` 和 `email`
 - **THEN** 成功后 MUST 将 access_token 和 refresh_token 存储到 WatchKeychainService
 - **THEN** MUST 将 User 对象存储到 WatchKeychainService
+- **THEN** MUST 从响应中读取 `vault_endpoint` 并存储到 WatchKeychainService
+- **THEN** 如果响应中无 `vault_endpoint`（旧版 Router），MUST 使用编译时默认值 `https://hemory.net`
 - **THEN** MUST 返回 User 对象
-
-#### Scenario: 登录失败
-- **WHEN** 后端返回非 2xx 响应
-- **THEN** Manager MUST 抛出 `AuthError.loginFailed`
-- **THEN** Manager MUST NOT 存储任何 token
-
-#### Scenario: identity token 缺失
-- **WHEN** `ASAuthorizationAppleIDCredential.identityToken` 为 nil
-- **THEN** Manager MUST 抛出 `AuthError.loginFailed`
 
 ### Requirement: Token 自动刷新
 WatchAuthManager SHALL 在 access token 过期时自动使用 refresh token 获取新 token。
@@ -41,43 +27,25 @@ WatchAuthManager SHALL 在 access token 过期时自动使用 refresh token 获�
 - **THEN** Manager MUST 发送 POST 请求到 `https://hemory.net/api/v1/auth/refresh`
 - **THEN** 请求体 MUST 包含 `refresh_token`
 - **THEN** 成功后 MUST 更新 Keychain 中的 access_token 和 refresh_token
+- **THEN** MUST 从响应中读取 `vault_endpoint` 并更新 WatchKeychainService 中的缓存
 - **THEN** MUST 返回新的 access_token
 
 #### Scenario: refresh token 也失效
 - **WHEN** 刷新请求返回 HTTP 401
-- **THEN** Manager MUST 清空 Keychain 中所有认证数据
+- **THEN** Manager MUST 清空 Keychain 中所有认证数据（含 vault_endpoint）
 - **THEN** Manager MUST 抛出 `AuthError.notAuthenticated`
 - **THEN** Watch App MUST 跳转到登录页
 
-#### Scenario: 并发刷新合并
-- **WHEN** 多个 API 调用同时触发 token 刷新
-- **THEN** Manager MUST 仅发起一次刷新请求
-- **THEN** 所有等待方 MUST 共享同一个刷新结果
+## ADDED Requirements
 
-### Requirement: 认证状态查询
-WatchAuthManager SHALL 提供认证状态查询接口。
+### Requirement: Vault Endpoint 管理
+WatchAuthManager SHALL 管理 Vault 地址的缓存和查询。
 
-#### Scenario: 已认证
-- **WHEN** 调用 `isAuthenticated()`
-- **THEN** 如果 Keychain 中存在 refresh_token MUST 返回 `true`
+#### Scenario: 获取 Vault 地址
+- **WHEN** 调用 `getVaultEndpoint()`
+- **THEN** Manager MUST 从 WatchKeychainService 读取缓存的 vault_endpoint
+- **THEN** 如果缓存为空，MUST 返回编译时默认值 `https://hemory.net`
 
-#### Scenario: 未认证
-- **WHEN** 调用 `isAuthenticated()`
-- **THEN** 如果 Keychain 中无 refresh_token MUST 返回 `false`
-
-### Requirement: 登出
-WatchAuthManager SHALL 提供登出功能。
-
-#### Scenario: 正常登出
+#### Scenario: 登出时清空
 - **WHEN** 调用 `signOut()`
-- **THEN** Manager MUST 尝试调用 `DELETE /api/v1/auth/logout`（best effort）
-- **THEN** Manager MUST 清空 Keychain 中所有认证数据
-- **THEN** Manager MUST 清空内存中的缓存 token 和用户信息
-
-### Requirement: API 调用 401 处理
-WatchAuthManager SHALL 在 API 返回 401 且 refresh 也失败时触发登出。
-
-#### Scenario: 401 后 refresh 失败
-- **WHEN** API 调用返回 401 且 refresh token 刷新也返回 401
-- **THEN** Manager MUST 调用 `signOut()` 清空所有认证数据
-- **THEN** Watch App MUST 跳转到登录页
+- **THEN** Manager MUST 清空 WatchKeychainService 中的 vault_endpoint

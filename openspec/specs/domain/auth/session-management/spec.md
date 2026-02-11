@@ -1,6 +1,6 @@
 # spec.domain.auth.session-management (delta)
 
-> Auth Session 管理 — 扩展支持 Watch App 设备
+> Session 记录中新增 `vault_endpoint` 字段，支持按用户路由到不同 Vault 实例
 
 ## MODIFIED Requirements
 
@@ -11,8 +11,9 @@ Router SHALL 在用户登录成功时创建 auth session，代表一次登录状
 - **WHEN** 用户通过 Apple ID 登录成功
 - **THEN** router MUST 创建 auth session，生成唯一 session_id（UUID v4）
 - **THEN** session MUST 存储在 Redis：`auth_session:{session_id}`
-- **THEN** session MUST 包含 user_id、device_info、created_at、last_active_at
+- **THEN** session MUST 包含 user_id、device_info、created_at、last_active_at、vault_endpoint
 - **THEN** session TTL MUST 为 30 天（与 refresh token 生命周期一致）
+- **THEN** `vault_endpoint` MUST 为 Router 配置的 default_vault_url
 
 #### Scenario: session 与 refresh token 绑定
 - **WHEN** 创建 auth session
@@ -24,25 +25,4 @@ Router SHALL 在用户登录成功时创建 auth session，代表一次登录状
 - **THEN** router MUST 创建独立的 auth session
 - **THEN** session 的 device_info MUST 标识为 watchOS 设备
 - **THEN** session MUST 与 iOS App 的 session 独立（不同 session_id）
-
-## ADDED Requirements
-
-### Requirement: 多设备 Session 管理
-Router SHALL 支持同一用户在多个设备上同时拥有 auth session。
-
-#### Scenario: 同一用户多设备 session
-- **WHEN** 同一用户在 iOS App 和 Watch App 分别登录
-- **THEN** router MUST 为每个设备创建独立的 auth session
-- **THEN** 每个 session MUST 有独立的 refresh token
-- **THEN** `user_sessions:{user_id}` 集合 MUST 包含所有设备的 session_id
-
-#### Scenario: 单设备登出不影响其他设备
-- **WHEN** 用户在 iOS App 登出
-- **THEN** router MUST 仅删除 iOS App 对应的 auth session
-- **THEN** Watch App 的 auth session MUST 保持有效
-- **THEN** Watch App 的 refresh token MUST 保持有效
-
-#### Scenario: 查询 session 返回当前设备
-- **WHEN** 客户端发送 GET /api/v1/auth/session
-- **THEN** router MUST 返回与当前 access token 关联的 session 信息
-- **THEN** 如果用户有多个 session，MUST 返回当前 token 对应的那个
+- **THEN** session 的 vault_endpoint MUST 与 iOS App session 相同（同一用户）
