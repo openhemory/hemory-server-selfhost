@@ -32,7 +32,9 @@ actor WatchAuthManager {
     
     // MARK: - Auth State Queries
     
-    /// Tier 2 检查：是否已通过 Apple ID 登录（Keychain 中有 user_data）
+    /// Tier 2 检查：是否已建立用户身份（Keychain 中有 user_data）
+    /// 身份来源可以是：Watch 本地 Apple Sign-In 或 iPhone 同步 token 时补写的 user_data
+    /// 两者均视为合法——Watch 与 iPhone 物理配对，iPhone 登录即代表设备持有者已验证身份
     func isAppleLoggedIn() -> Bool {
         if cachedUser != nil { return true }
         if let user = try? keychain.getUserData() {
@@ -73,7 +75,12 @@ actor WatchAuthManager {
     
     // MARK: - Token Management
     
-    func ensureValidToken() async throws -> String {
+    func ensureValidToken(forceRefresh: Bool = false) async throws -> String {
+        // 如果强制刷新，直接跳过缓存
+        if forceRefresh {
+            return try await refreshTokens()
+        }
+        
         // 1. 尝试使用缓存的 access token
         if let token = cachedAccessToken, !isTokenExpiringSoon(token) {
             return token
@@ -132,6 +139,11 @@ actor WatchAuthManager {
         try keychain.saveRefreshToken(response.refreshToken)
         cachedAccessToken = response.accessToken
         
+        // 缓存 vault endpoint（动态 Vault 地址发现）
+        if let vaultEndpoint = response.vaultEndpoint {
+            try? keychain.saveVaultEndpoint(vaultEndpoint)
+        }
+        
         let user = WatchUser(appleUserId: response.userId, name: name.isEmpty ? nil : name, email: email)
         try keychain.saveUserData(user)
         cachedUser = user
@@ -155,16 +167,51 @@ actor WatchAuthManager {
         }
         
         try? keychain.clearAllAuthData()
+        try? keychain.deleteVaultEndpoint()
         cachedAccessToken = nil
         cachedUser = nil
     }
     
+    // MARK: - Vault Endpoint
+    
+    /// 获取 Vault API 地址（从 Keychain 缓存读取，为空时返回默认值）
+    func getVaultEndpoint() -> String {
+        if let endpoint = try? keychain.getVaultEndpoint(), !endpoint.isEmpty {
+            return endpoint
+        }
+        return "https://hemory.net"
+    }
+    
     // MARK: - Token Sync (from iPhone)
     
-    func handleTokenSync(accessToken: String, refreshToken: String) {
+    func handleTokenSync(
+        accessToken: String,
+        refreshToken: String,
+        userId: String? = nil,
+        vaultEndpoint: String? = nil
+    ) {
         try? keychain.saveAccessToken(accessToken)
         try? keychain.saveRefreshToken(refreshToken)
         cachedAccessToken = accessToken
+        
+        if let vaultEndpoint, !vaultEndpoint.isEmpty {
+            try? keychain.saveVaultEndpoint(vaultEndpoint)
+        }
+        
+        // iPhone 同步 token 时，补齐 user_data，确保上传时可获取 user_id
+        // 副作用：这也会让 isAppleLoggedIn() 返回 true（Tier 2 通过）
+        // 这是预期行为——iPhone 已验证身份，Watch 无需重复登录
+        let resolvedUserId = userId ?? (decodeJWTPayload(accessToken)?["sub"] as? String)
+        if let resolvedUserId {
+            let existingUser = cachedUser ?? (try? keychain.getUserData())
+            let mergedUser = WatchUser(
+                appleUserId: resolvedUserId,
+                name: existingUser?.name,
+                email: existingUser?.email
+            )
+            try? keychain.saveUserData(mergedUser)
+            cachedUser = mergedUser
+        }
     }
     
     // MARK: - Token Refresh
@@ -189,6 +236,11 @@ actor WatchAuthManager {
             try keychain.saveAccessToken(response.accessToken)
             try keychain.saveRefreshToken(response.refreshToken)
             cachedAccessToken = response.accessToken
+            
+            // 更新 vault endpoint（可能已变更）
+            if let vaultEndpoint = response.vaultEndpoint {
+                try? keychain.saveVaultEndpoint(vaultEndpoint)
+            }
             
             return response.accessToken
         }
@@ -302,6 +354,7 @@ struct WatchTokenResponse: Codable {
     let tokenType: String
     let expiresIn: Int
     let userId: String
+    let vaultEndpoint: String?
 }
 
 enum WatchAuthError: Error, LocalizedError {

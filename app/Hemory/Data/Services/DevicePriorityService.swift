@@ -26,11 +26,9 @@ class DevicePriorityService: ObservableObject {
     
     private let userDefaultsKey = "devicePriorityOrder"
     
-    // 默认设备列表
+    // 默认设备列表（仅包含已实现交互的设备）
     private let defaultDevices: [DeviceItem] = [
         DeviceItem(id: "card", name: "录音卡", icon: "mic.fill"),
-        DeviceItem(id: "phone", name: "手机", icon: "iphone"),
-        DeviceItem(id: "watch", name: "手表", icon: "applewatch")
     ]
     
     @Published var devices: [DeviceItem] = []

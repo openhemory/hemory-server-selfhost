@@ -13,7 +13,8 @@ import Combine
 
 @MainActor
 class WatchAuthState: ObservableObject {
-    /// Tier 2: 是否已通过 Apple ID 登录（Keychain 中有 user_data）
+    /// Tier 2: 是否已建立用户身份（Keychain 中有 user_data）
+    /// 包括 Watch 本地 Apple Sign-In 或 iPhone 同步的身份数据
     @Published var isAppleLoggedIn: Bool = false
     
     /// Tier 3: 是否有有效的 access token
@@ -43,8 +44,15 @@ class WatchAuthState: ObservableObject {
                       let userInfo = notification.userInfo,
                       let accessToken = userInfo["accessToken"] as? String,
                       let refreshToken = userInfo["refreshToken"] as? String else { return }
+                let userId = userInfo["userId"] as? String
+                let vaultEndpoint = userInfo["vaultEndpoint"] as? String
                 Task {
-                    await self.handleTokenSync(accessToken: accessToken, refreshToken: refreshToken)
+                    await self.handleTokenSync(
+                        accessToken: accessToken,
+                        refreshToken: refreshToken,
+                        userId: userId,
+                        vaultEndpoint: vaultEndpoint
+                    )
                 }
             }
             .store(in: &cancellables)
@@ -62,8 +70,9 @@ class WatchAuthState: ObservableObject {
     // MARK: - Tier Checks
     
     /// Tier 2 检查：查看隐私数据前调用
-    /// 如果未登录，弹出登录 sheet（仅本地验证，不调后端）
-    /// - Returns: true 如果已登录，false 如果需要登录
+    /// 如果未建立用户身份，弹出登录 sheet（仅本地验证，不调后端）
+    /// 注：iPhone 同步 token 时会自动补写身份数据，无需 Watch 单独登录
+    /// - Returns: true 如果已建立身份，false 如果需要登录
     func requireAppleLogin(prompt: String = "登录以查看您的录音") -> Bool {
         if isAppleLoggedIn { return true }
         authPromptText = prompt
@@ -92,8 +101,18 @@ class WatchAuthState: ObservableObject {
     
     /// 处理从 iPhone 同步的 token
     /// 如果当前正在显示登录 sheet，自动关闭
-    func handleTokenSync(accessToken: String, refreshToken: String) async {
-        await WatchAuthManager.shared.handleTokenSync(accessToken: accessToken, refreshToken: refreshToken)
+    func handleTokenSync(
+        accessToken: String,
+        refreshToken: String,
+        userId: String? = nil,
+        vaultEndpoint: String? = nil
+    ) async {
+        await WatchAuthManager.shared.handleTokenSync(
+            accessToken: accessToken,
+            refreshToken: refreshToken,
+            userId: userId,
+            vaultEndpoint: vaultEndpoint
+        )
         await refreshAuthStatus()
         
         // 如果正在显示登录页面，自动关闭（iPhone 已完成登录）
