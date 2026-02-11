@@ -68,22 +68,26 @@ class VaultUploader: ObservableObject {
     }()
     private var isProcessingQueue = false
     
-    // MARK: - 网络监控
+    // MARK: - 网络监控（按需启停，无待上传时不运行）
     
-    private let networkMonitor = NWPathMonitor()
+    private var networkMonitor: NWPathMonitor?
     private let networkQueue = DispatchQueue(label: "app.hemory.vault.network")
     @Published private(set) var isNetworkAvailable: Bool = false
+    private var isMonitoringNetwork = false
     
     // MARK: - Init
     
     private init() {
         loadPendingUploads()
-        startNetworkMonitoring()
+        // 仅在有待上传时启动网络监控
+        if !pendingUploads.isEmpty {
+            startNetworkMonitoring()
+        }
         observeAuthTokenRefresh()
     }
     
     deinit {
-        networkMonitor.cancel()
+        stopNetworkMonitoring()
     }
     
     // MARK: - Auth Token 刷新监听
@@ -141,6 +145,9 @@ class VaultUploader: ObservableObject {
         pendingSegments = pendingUploads.count
         savePendingUploads()
         
+        // 确保网络监控已启动
+        startNetworkMonitoring()
+        
         // 立即尝试处理
         processQueue()
     }
@@ -148,7 +155,11 @@ class VaultUploader: ObservableObject {
     // MARK: - 网络监控
     
     private func startNetworkMonitoring() {
-        networkMonitor.pathUpdateHandler = { [weak self] path in
+        guard !isMonitoringNetwork else { return }
+        isMonitoringNetwork = true
+        
+        let monitor = NWPathMonitor()
+        monitor.pathUpdateHandler = { [weak self] path in
             DispatchQueue.main.async {
                 let wasAvailable = self?.isNetworkAvailable ?? false
                 let nowAvailable = path.status == .satisfied
@@ -162,7 +173,18 @@ class VaultUploader: ObservableObject {
                 }
             }
         }
-        networkMonitor.start(queue: networkQueue)
+        monitor.start(queue: networkQueue)
+        networkMonitor = monitor
+        LogManager.shared.info(.network, "VaultUploader: network monitoring started")
+    }
+    
+    private func stopNetworkMonitoring() {
+        guard isMonitoringNetwork else { return }
+        networkMonitor?.cancel()
+        networkMonitor = nil
+        isMonitoringNetwork = false
+        isNetworkAvailable = false
+        LogManager.shared.info(.network, "VaultUploader: network monitoring stopped (queue empty)")
     }
     
     // MARK: - 队列处理
@@ -182,7 +204,11 @@ class VaultUploader: ObservableObject {
     private func processNextItem() {
         guard let upload = pendingUploads.first else {
             isProcessingQueue = false
-            DispatchQueue.main.async { self.status = .idle }
+            DispatchQueue.main.async {
+                self.status = .idle
+                // 队列清空，停止网络监控以省电
+                self.stopNetworkMonitoring()
+            }
             return
         }
         

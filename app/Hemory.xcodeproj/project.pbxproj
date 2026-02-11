@@ -27,7 +27,7 @@
 		78ED70B382BA16675D6D25B8 /* Hemory Watch Widget.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = DE92D8425D3C2E587487F7C7 /* Hemory Watch Widget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		87D81A0739250029DF6152E6 /* CalendarIntegrationExample.swift in Sources */ = {isa = PBXBuildFile; fileRef = D111C356ABDA9821E0E025A4 /* CalendarIntegrationExample.swift */; };
 		99524DF971E7DB4240B82ABA /* Recording.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A1FCFB95B5EC9FF4809FD4F /* Recording.swift */; };
-		99524DF971E7DB4240B82ABC /* SyncQueue.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A1FCFB95B5EC9FF4809FD51 /* SyncQueue.swift */; };
+
 		9AF6C0022909D2A140179C7C /* RecordingViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4444FC33CAD57D7476EC8D79 /* RecordingViewModel.swift */; };
 		A10000010000000000000001 /* HemoryApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000001 /* HemoryApp.swift */; };
 		A10000010000000000000002 /* MainView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000002 /* MainView.swift */; };
@@ -80,12 +80,11 @@
 		A10000010000000000000070 /* RecordingCardSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000070 /* RecordingCardSettingsView.swift */; };
 		A10000010000000000000071 /* RecordingCardSettingsViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000071 /* RecordingCardSettingsViewModel.swift */; };
 		A10000010000000000000072 /* RecordingCardFilesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000072 /* RecordingCardFilesView.swift */; };
-		A10000010000000000000073 /* WatchSyncView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000073 /* WatchSyncView.swift */; };
+
 		A10000010000000000000074 /* DevicePriorityService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000074 /* DevicePriorityService.swift */; };
 		AA72CF2DA6D224373CC86831 /* SwiftUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 0B6BE3CC2EDC0C924694D4CF /* SwiftUI.framework */; };
 		APLY001001001001001001A1 /* AuraAudioPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = APLY001001001001001001A2 /* AuraAudioPlayer.swift */; };
-		AREC001001001001001001A1 /* AudioRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = AREC001001001001001001A2 /* AudioRecorder.swift */; };
-		AZUP001001001001001001A1 /* AzureBlobUploader.swift in Sources */ = {isa = PBXBuildFile; fileRef = AZUP001001001001001001A2 /* AzureBlobUploader.swift */; };
+		AZUP001001001001001001A1 /* VaultUploader.swift in Sources */ = {isa = PBXBuildFile; fileRef = AZUP001001001001001001A2 /* VaultUploader.swift */; };
 		B10000010000000000000001 /* HemoryWatchApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = B20000010000000000000001 /* HemoryWatchApp.swift */; };
 		B10000010000000000000003 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B20000010000000000000003 /* Assets.xcassets */; };
 		B789418C3EF2EEB84225897C /* StartRecordingIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = BCA25EFE785D9DEFA2C29A31 /* StartRecordingIntent.swift */; };
@@ -104,7 +103,7 @@
 		LOGV001001001001001001A1 /* LogViewerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = LOGV001001001001001001A2 /* LogViewerView.swift */; };
 		M4AR001001001001001001A1 /* M4ARepairService.swift in Sources */ = {isa = PBXBuildFile; fileRef = M4AR001001001001001001A2 /* M4ARepairService.swift */; };
 		SHA2001001001001001001A1 /* SHA256.swift in Sources */ = {isa = PBXBuildFile; fileRef = SHA2001001001001001001A2 /* SHA256.swift */; };
-		SLOG001001001001001001A1 /* SyncLogger.swift in Sources */ = {isa = PBXBuildFile; fileRef = SLOG001001001001001001A2 /* SyncLogger.swift */; };
+
 		STRG001001001001001001A1 /* StorageManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = STRG001001001001001001A2 /* StorageManager.swift */; };
 		LF01000100010001000100A1 /* FileSystemService.swift in Sources */ = {isa = PBXBuildFile; fileRef = LF01000100010001000100A2 /* FileSystemService.swift */; };
 		LF02000100010001000100A1 /* MetadataService.swift in Sources */ = {isa = PBXBuildFile; fileRef = LF02000100010001000100A2 /* MetadataService.swift */; };
@@ -173,7 +172,7 @@
 /* Begin PBXFileReference section */
 		0435F502591A2BAE6AB0FAF9 /* CalendarManager.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CalendarManager.swift; sourceTree = "<group>"; };
 		0A1FCFB95B5EC9FF4809FD4F /* Recording.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Recording.swift; path = Models/Recording.swift; sourceTree = "<group>"; };
-		0A1FCFB95B5EC9FF4809FD51 /* SyncQueue.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SyncQueue.swift; path = Models/SyncQueue.swift; sourceTree = "<group>"; };
+
 		0B6BE3CC2EDC0C924694D4CF /* SwiftUI.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; path = SwiftUI.framework; sourceTree = "<group>"; };
 		1B2CB96D0FA828F744764E70 /* Assets.xcassets */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		248866B40A7CFD6EBFABBA35 /* MemoriesListView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MemoriesListView.swift; path = Views/MemoriesListView.swift; sourceTree = "<group>"; };
@@ -249,12 +248,11 @@
 		A20000010000000000000070 /* RecordingCardSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingCardSettingsView.swift; sourceTree = "<group>"; };
 		A20000010000000000000071 /* RecordingCardSettingsViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingCardSettingsViewModel.swift; sourceTree = "<group>"; };
 		A20000010000000000000072 /* RecordingCardFilesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingCardFilesView.swift; sourceTree = "<group>"; };
-		A20000010000000000000073 /* WatchSyncView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchSyncView.swift; sourceTree = "<group>"; };
+
 		A20000010000000000000074 /* DevicePriorityService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DevicePriorityService.swift; sourceTree = "<group>"; };
 		UDB0000100010001000100A2 /* UserDirectoryBindingService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UserDirectoryBindingService.swift; sourceTree = "<group>"; };
 		APLY001001001001001001A2 /* AuraAudioPlayer.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AuraAudioPlayer.swift; path = Services/AuraAudioPlayer.swift; sourceTree = "<group>"; };
-		AREC001001001001001001A2 /* AudioRecorder.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AudioRecorder.swift; path = Services/AudioRecorder.swift; sourceTree = "<group>"; };
-		AZUP001001001001001001A2 /* AzureBlobUploader.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AzureBlobUploader.swift; path = Services/AzureBlobUploader.swift; sourceTree = "<group>"; };
+		AZUP001001001001001001A2 /* VaultUploader.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = VaultUploader.swift; path = Services/VaultUploader.swift; sourceTree = "<group>"; };
 		WAUTH001001001001001001A2 /* WatchAuthManager.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = WatchAuthManager.swift; path = Services/WatchAuthManager.swift; sourceTree = "<group>"; };
 		WAUTH002001001001001001A2 /* WatchAuthState.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = WatchAuthState.swift; path = Services/WatchAuthState.swift; sourceTree = "<group>"; };
 		WAUTH003001001001001001A2 /* WatchKeychainService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = WatchKeychainService.swift; path = Services/WatchKeychainService.swift; sourceTree = "<group>"; };
@@ -278,7 +276,7 @@
 		LOGV001001001001001001A2 /* LogViewerView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = LogViewerView.swift; path = Views/LogViewerView.swift; sourceTree = "<group>"; };
 		M4AR001001001001001001A2 /* M4ARepairService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = M4ARepairService.swift; path = Services/M4ARepairService.swift; sourceTree = "<group>"; };
 		SHA2001001001001001001A2 /* SHA256.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SHA256.swift; sourceTree = "<group>"; };
-		SLOG001001001001001001A2 /* SyncLogger.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SyncLogger.swift; path = Services/SyncLogger.swift; sourceTree = "<group>"; };
+
 		STRG001001001001001001A2 /* StorageManager.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = StorageManager.swift; path = Services/StorageManager.swift; sourceTree = "<group>"; };
 		LF01000100010001000100A2 /* FileSystemService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileSystemService.swift; sourceTree = "<group>"; };
 		LF02000100010001000100A2 /* MetadataService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetadataService.swift; sourceTree = "<group>"; };
@@ -395,7 +393,6 @@
 			isa = PBXGroup;
 			children = (
 				0A1FCFB95B5EC9FF4809FD4F /* Recording.swift */,
-				0A1FCFB95B5EC9FF4809FD51 /* SyncQueue.swift */,
 			);
 			name = Models;
 			sourceTree = "<group>";
@@ -558,7 +555,6 @@
 				A20000010000000000000054 /* SettingsView.swift */,
 				A20000010000000000000070 /* RecordingCardSettingsView.swift */,
 				A20000010000000000000072 /* RecordingCardFilesView.swift */,
-				A20000010000000000000073 /* WatchSyncView.swift */,
 				A20000010000000000000063 /* TaskQueueDebugView.swift */,
 				7585FE0CC0C6D8A0171A1ECF /* TopicDetailView.swift */,
 				44EE3093FB586088788D1DBE /* CalendarView.swift */,
@@ -673,9 +669,7 @@
 				93BEBE7EE32EF16C11AC5BB0 /* WatchSessionManager.swift */,
 				EXTRT001001001001001001A2 /* ExtendedRuntimeManager.swift */,
 				STRG001001001001001001A2 /* StorageManager.swift */,
-				AZUP001001001001001001A2 /* AzureBlobUploader.swift */,
-				AREC001001001001001001A2 /* AudioRecorder.swift */,
-				SLOG001001001001001001A2 /* SyncLogger.swift */,
+				AZUP001001001001001001A2 /* VaultUploader.swift */,
 				LOGM001001001001001001A2 /* LogManager.swift */,
 				APLY001001001001001001A2 /* AuraAudioPlayer.swift */,
 				M4AR001001001001001001A2 /* M4ARepairService.swift */,
@@ -899,7 +893,6 @@
 				A10000010000000000000054 /* SettingsView.swift in Sources */,
 				A10000010000000000000070 /* RecordingCardSettingsView.swift in Sources */,
 				A10000010000000000000072 /* RecordingCardFilesView.swift in Sources */,
-				A10000010000000000000073 /* WatchSyncView.swift in Sources */,
 				A10000010000000000000074 /* DevicePriorityService.swift in Sources */,
 				A10000010000000000000071 /* RecordingCardSettingsViewModel.swift in Sources */,
 				A10000010000000000000055 /* GlobalStatusBar.swift in Sources */,
@@ -963,13 +956,10 @@
 			files = (
 				B10000010000000000000001 /* HemoryWatchApp.swift in Sources */,
 				99524DF971E7DB4240B82ABA /* Recording.swift in Sources */,
-				99524DF971E7DB4240B82ABC /* SyncQueue.swift in Sources */,
 				B7C3218BB7FE71157902B002 /* WatchSessionManager.swift in Sources */,
 				EXTRT001001001001001001A1 /* ExtendedRuntimeManager.swift in Sources */,
 				STRG001001001001001001A1 /* StorageManager.swift in Sources */,
-				AZUP001001001001001001A1 /* AzureBlobUploader.swift in Sources */,
-				AREC001001001001001001A1 /* AudioRecorder.swift in Sources */,
-				SLOG001001001001001001A1 /* SyncLogger.swift in Sources */,
+				AZUP001001001001001001A1 /* VaultUploader.swift in Sources */,
 				LOGM001001001001001001A1 /* LogManager.swift in Sources */,
 				LOGV001001001001001001A1 /* LogViewerView.swift in Sources */,
 				CRC3001001001001001001A1 /* CRC32.swift in Sources */,

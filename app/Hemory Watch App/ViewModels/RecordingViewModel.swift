@@ -15,8 +15,6 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
     @Published var isPaused = false
     @Published var elapsedSeconds = 0
     @Published var currentRecordingID: UUID?
-    @Published var syncingRecordingID: UUID?
-    @Published var syncProgress: Double = 0
     @Published var showLowBatteryWarning = false
     @Published var showInterruptionWarning = false
     @Published var interruptionMessage = ""
@@ -57,9 +55,9 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
     private let micIdleRequiredSeconds: TimeInterval = 5.0  // 需要持续空闲的秒数
     private var wasInterrupted = false  // 标记是否因中断而尝试恢复
     private var isSplittingSegment = false  // 标记是否正在切分 segment（避免 delegate 干扰）
+    private var splitCompletionHandler: (() -> Void)?  // delegate 回调后执行的后续操作
     
     private let recordingManager = RecordingManager.shared
-    private let syncManager = WatchSessionManager.shared
     private let storage = StorageManager.shared
     private let extendedRuntimeManager = ExtendedRuntimeManager.shared
     
@@ -79,14 +77,13 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
     private let lowBatteryThreshold: Float = 0.15
     private let criticalBatteryThreshold: Float = 0.01
     private let minimumRecordingDuration: Int = 10
-    private let maxRecordingDurationSeconds: Int = 55 * 60  // 55分钟自动切分
+    private let maxRecordingDurationSeconds: Int = 30 * 60  // 30分钟自动切分
     
     // 会话相关：基础文件名（不含扩展名），分段索引，累计时长
     private var sessionBaseFileName: String?  // e.g., "20260129_143000"
     private var sessionSegmentIndex: Int = 0  // 0=主文件, 1+=分段 _01, _02...
     private var previousSegmentsDuration: Int = 0
     private var sessionStartTime: Date?  // 录音会话开始时间
-    private var uploadSegmentIndex: Int = 0
     private var cancellables = Set<AnyCancellable>()
     private var isAudioSessionWarmedUp = false  // 音频会话预热标志
     
@@ -107,11 +104,9 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
     override init() {
         super.init()
         setupAudioSession()
-        setupSyncObservers()
         setupSafetyMonitoring()
         setupExtendedRuntimeCallbacks()
         setupRecordingManagerObserver()
-        setupAzureUploadCallback()
         
         // 延迟执行后台任务，避免阻塞启动
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
@@ -143,18 +138,11 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         )
     }
     
-    private func setupSyncObservers() {
-        syncManager.$currentTransferID
-            .receive(on: DispatchQueue.main)
-            .assign(to: &$syncingRecordingID)
-        
-        syncManager.$transferProgress
-            .receive(on: DispatchQueue.main)
-            .assign(to: &$syncProgress)
-    }
+
     
     private func setupSafetyMonitoring() {
-        WKInterfaceDevice.current().isBatteryMonitoringEnabled = true
+        // 电量监控仅在录音时开启，不录音时关闭以省电
+        // 在 startRecording() 中开启，stopRecording() 中关闭
     }
     
     private func setupExtendedRuntimeCallbacks() {
@@ -183,42 +171,6 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
             .store(in: &cancellables)
     }
     
-    private func setupAzureUploadCallback() {
-        // 设置 segment 切分回调
-        AzureBlobUploader.shared.onSegmentRotate = { [weak self] in
-            guard let self = self, self.isRecording else { return }
-            print("☁️ [RecordingVM] Azure triggered segment rotation at \(self.elapsedSeconds)s")
-            self.splitAndUploadSegment()
-        }
-    }
-    
-    /// 切分当前录音并上传 segment（由 AzureBlobUploader 定时触发）
-    private func splitAndUploadSegment() {
-        guard isRecording, let currentFileName = pendingFileName else { return }
-        
-        let tempURL = storage.tempRecordingURL(for: currentFileName)
-        guard FileManager.default.fileExists(atPath: tempURL.path) else {
-            LogManager.shared.warning(.recording, "Temp file not found for snapshot upload: \(tempURL.path)")
-            return
-        }
-        
-        uploadSegmentIndex += 1
-        let baseName = sessionBaseFileName ?? currentFileName.replacingOccurrences(of: ".m4a", with: "")
-        let snapshotName = "\(baseName)_u\(String(format: "%02d", uploadSegmentIndex)).m4a"
-        let snapshotURL = storage.uploadSnapshotsDirectory.appendingPathComponent(snapshotName)
-        
-        do {
-            if FileManager.default.fileExists(atPath: snapshotURL.path) {
-                try FileManager.default.removeItem(at: snapshotURL)
-            }
-            try FileManager.default.copyItem(at: tempURL, to: snapshotURL)
-            LogManager.shared.info(.recording, "Uploading snapshot segment \(uploadSegmentIndex): \(snapshotName)")
-            AzureBlobUploader.shared.uploadSegmentFile(fileURL: snapshotURL, segmentIndex: uploadSegmentIndex)
-        } catch {
-            LogManager.shared.error(.recording, "Failed to create snapshot segment: \(error)")
-        }
-    }
-    
     func startRecording(retryCount: Int = 0) {
         guard !isRecording && !isPreparing else { return }
         
@@ -243,7 +195,6 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
             sessionSegmentIndex = 0
             sessionStartTime = startTime
             previousSegmentsDuration = 0
-            uploadSegmentIndex = 0
             // 主文件不带后缀
             fileName = "\(sessionBaseFileName!).m4a"
         } else {
@@ -290,8 +241,6 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
                 isPreparing = false  // 准备完成
                 wasInterrupted = false  // 成功开始录音，重置中断标志
                 
-                // 开始流式上传到 Azure
-                AzureBlobUploader.shared.startStreamingUpload(baseFileName: fileName)
                 elapsedSeconds = 0
                 pausedDuration = 0
                 
@@ -366,19 +315,13 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         stopTimer()
         stopSafetyTimer()
         
-        // 停止流式上传到 Azure
-        AzureBlobUploader.shared.stopStreamingUpload()
-        
         // 停止 ExtendedRuntimeSession
         extendedRuntimeManager.stopSession()
         audioRecorder?.stop()
-        // 用户手动停止时重置会话
-        sessionBaseFileName = nil
-        sessionSegmentIndex = 0
-        sessionStartTime = nil
-        previousSegmentsDuration = 0
-        uploadSegmentIndex = 0
-        wasInterrupted = false  // 用户手动停止，清除中断标志
+        // 注意：不在这里重置 sessionBaseFileName / sessionSegmentIndex
+        // 因为 audioRecorder.stop() 会触发 delegate 回调 → finalizeRecording()
+        // finalizeRecording() 需要这些字段来生成正确的 conv_id 和 segment_index
+        // 会话状态在 resetRecordingState() 中统一重置
         WKInterfaceDevice.current().play(.stop)
     }
     
@@ -391,8 +334,14 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         // 保存当前会话状态
         previousSegmentsDuration += elapsedSeconds
         
-        // 停止流式上传到 Azure（中断时也上传最后一个segment）
-        AzureBlobUploader.shared.stopStreamingUpload()
+        // 保存当前文件名用于上传
+        let currentFileName = pendingFileName
+        
+        // 标记正在切分，避免 delegate 干扰
+        isSplittingSegment = true
+        
+        // 先清除 handler，再 stop()——因为 stop() 可能同步触发 delegate
+        splitCompletionHandler = nil
         
         isRecording = false
         isPaused = false
@@ -400,6 +349,12 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         stopSafetyTimer()
         extendedRuntimeManager.stopSession()
         audioRecorder?.stop()
+        
+        // 将中断时的录音加入 Vault 上传队列
+        if let fileName = currentFileName {
+            enqueueCompletedSegment(fileName: fileName)
+        }
+        
         // 不重置 sessionBaseFileName, sessionSegmentIndex, sessionStartTime
         // 这样恢复时会继续作为子录音
         WKInterfaceDevice.current().play(.stop)
@@ -417,6 +372,11 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         // 如果是 segment 切分触发的，不执行 finalizeRecording
         guard !isSplittingSegment else {
             LogManager.shared.debug(.recording, "Skipping finalizeRecording (segment splitting in progress)")
+            // 事件驱动：在 delegate 真正回调时才释放标志
+            isSplittingSegment = false
+            let handler = splitCompletionHandler
+            splitCompletionHandler = nil
+            DispatchQueue.main.async { handler?() }
             return
         }
         
@@ -467,9 +427,17 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
             return
         }
         
-        // 上传最后一个 segment 到 Azure
-        LogManager.shared.info(.recording, "Uploading final segment: \(fileName) (\(fileSize) bytes)")
-        AzureBlobUploader.shared.uploadSegmentFile(fileURL: finalURL, segmentIndex: sessionSegmentIndex)
+        // 上传到 Vault
+        let baseName = sessionBaseFileName ?? fileName.replacingOccurrences(of: ".m4a", with: "")
+        let convId = "conv_\(baseName)"
+        VaultUploader.shared.enqueueUpload(
+            convId: convId,
+            segmentIndex: sessionSegmentIndex,
+            fileName: fileName,
+            recordedAt: recordingStartTime ?? Date(),
+            durationMs: elapsedSeconds * 1000
+        )
+        LogManager.shared.info(.recording, "Enqueued final segment for Vault upload: \(fileName) (\(fileSize) bytes)")
         
         let recording = Recording(
             id: recordingID,
@@ -485,7 +453,6 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         )
         
         recordingManager.add(recording)
-        syncManager.autoSyncNewRecording(recording)
         LogManager.shared.info(.recording, "Recording finalized: \(fileName), duration: \(elapsedSeconds)s")
         resetRecordingState()
     }
@@ -498,11 +465,63 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         pendingRecordingID = nil
         pendingFileName = nil
         currentRecordingID = nil
-        isPreparing = false  // 重置准备状态
-        // 不在这里重置 sessionBaseFileName - stopRecording() 负责处理用户停止
-        // autoSplitRecording() 会保留会话状态
+        isPreparing = false
         audioRecorder = nil
+        // 重置会话状态（分段录音相关）
+        sessionBaseFileName = nil
+        sessionSegmentIndex = 0
+        sessionStartTime = nil
+        previousSegmentsDuration = 0
+        wasInterrupted = false
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+    
+    /// 将已完成的录音文件加入 Vault 上传队列，并注册到本地录音列表
+    private func enqueueCompletedSegment(fileName: String) {
+        // 先 finalize 临时文件
+        do {
+            try storage.finalizeRecording(fileName: fileName)
+        } catch {
+            LogManager.shared.error(.recording, "Failed to finalize segment for upload: \(error)")
+            return
+        }
+        
+        let finalURL = storage.recordingURL(for: fileName)
+        
+        guard let fileSize = storage.fileSize(for: fileName) else {
+            LogManager.shared.error(.recording, "Failed to get file size for segment: \(fileName)")
+            return
+        }
+        
+        let crc32 = CRC32.calculate(at: finalURL) ?? 0
+        
+        // 注册到本地录音列表
+        let recording = Recording(
+            id: pendingRecordingID ?? UUID(),
+            fileName: fileName,
+            createdAt: recordingStartTime ?? Date(),
+            duration: TimeInterval(elapsedSeconds),
+            sampleRate: Int(sampleRate),
+            bitRate: bitRate,
+            codec: "aac-lc",
+            channels: channels,
+            fileSize: fileSize,
+            crc32: crc32
+        )
+        recordingManager.add(recording)
+        
+        // 加入 Vault 上传队列
+        let baseName = sessionBaseFileName ?? fileName.replacingOccurrences(of: ".m4a", with: "")
+        let convId = "conv_\(baseName)"
+        
+        VaultUploader.shared.enqueueUpload(
+            convId: convId,
+            segmentIndex: sessionSegmentIndex,
+            fileName: fileName,
+            recordedAt: sessionStartTime ?? Date(),
+            durationMs: elapsedSeconds * 1000
+        )
+        LogManager.shared.info(.recording, "Enqueued segment for Vault upload: \(fileName)")
     }
     
     private func autoSplitRecording() {
@@ -513,6 +532,15 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         // 保存当前会话状态（不重置 sessionBaseFileName）
         let savedBase = sessionBaseFileName
         let savedStartTime = sessionStartTime
+        let savedFileName = pendingFileName
+        
+        // 标记正在切分，避免 delegate 干扰
+        isSplittingSegment = true
+        
+        // 先设置 completion handler，再 stop()——因为 stop() 可能同步触发 delegate
+        splitCompletionHandler = { [weak self] in
+            self?.startRecording()
+        }
         
         // 停止当前录音但不重置会话
         isRecording = false
@@ -520,16 +548,15 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         stopTimer()
         stopSafetyTimer()
         audioRecorder?.stop()
-        // 不调用 stopRecording() 因为那会重置会话状态
+        
+        // 将已完成的文件加入 Vault 上传队列
+        if let fileName = savedFileName {
+            enqueueCompletedSegment(fileName: fileName)
+        }
         
         // 恢复会话状态
         sessionBaseFileName = savedBase
         sessionStartTime = savedStartTime
-        
-        // 延迟开始下一段
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
-            self?.startRecording()
-        }
     }
     
     private func startTimer() {
@@ -549,7 +576,9 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
     }
     
     private func startSafetyTimer() {
-        safetyTimer = Timer.scheduledTimer(withTimeInterval: 5.0, repeats: true) { [weak self] _ in
+        // 每 30 秒检查一次电量（原 5 秒过于频繁）
+        WKInterfaceDevice.current().isBatteryMonitoringEnabled = true
+        safetyTimer = Timer.scheduledTimer(withTimeInterval: 30.0, repeats: true) { [weak self] _ in
             self?.checkSafetyConditions()
         }
     }
@@ -557,6 +586,7 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
     private func stopSafetyTimer() {
         safetyTimer?.invalidate()
         safetyTimer = nil
+        WKInterfaceDevice.current().isBatteryMonitoringEnabled = false
     }
     
     private func checkSafetyConditions() {
@@ -564,10 +594,8 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         let batteryLevel = device.batteryLevel
         let isCharging = device.batteryState == .charging || device.batteryState == .full
         
-        print("🔋 [RecordingVM] Battery check: level=\(Int(batteryLevel * 100))%, charging=\(isCharging)")
-        
         if !isCharging && batteryLevel >= 0 && batteryLevel <= criticalBatteryThreshold {
-            print("⚠️ [RecordingVM] Critical battery (\(Int(batteryLevel * 100))%), stopping recording")
+            LogManager.shared.warning(.recording, "Critical battery (\(Int(batteryLevel * 100))%), stopping recording")
             interruptionType = .lowBattery
             showInterruptionWarning = true
             interruptionMessage = "Critical battery - recording saved"
@@ -906,36 +934,8 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         }
     }
     
-    func syncRecordingGroup(_ group: RecordingGroup) {
-        if !group.mainRecording.syncStatus.canSync {
-            for segment in group.segments where segment.syncStatus.canSync {
-                syncRecording(segment)
-                return
-            }
-        } else {
-            syncRecording(group.mainRecording)
-        }
-    }
-    
-    func isGroupSyncing(_ group: RecordingGroup) -> Bool {
-        if syncingRecordingID == group.mainRecording.id { return true }
-        return group.segments.contains { syncingRecordingID == $0.id }
-    }
-    
     func deleteRecording(_ recording: Recording) {
         recordingManager.delete(recordingID: recording.id)
-    }
-    
-    func syncRecording(_ recording: Recording) {
-        syncManager.enqueueRecording(recording)
-    }
-    
-    func retrySync(_ recording: Recording) {
-        syncManager.retrySync(recordingID: recording.id)
-    }
-    
-    func isSyncing(_ recording: Recording) -> Bool {
-        return syncingRecordingID == recording.id
     }
     
     func getRecordingURL(for recording: Recording) -> URL {
@@ -963,6 +963,7 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
     // MARK: - Startup Optimization
     
     /// 预热音频会话 - 在视图出现时调用，减少首次录音延迟
+    /// 预热后立即释放音频会话，避免持续占用音频硬件耗电
     func warmUpAudioSession() {
         guard !isAudioSessionWarmedUp else { return }
         
@@ -975,7 +976,6 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
                 // 1. 设置并激活音频会话
                 try audioSession.setCategory(.playAndRecord, mode: .default, options: [])
                 try audioSession.setActive(true, options: [])
-                print("🔥 [RecordingVM] Audio session activated for warm-up")
                 
                 // 2. 预热 AAC 编码器 - 创建临时 recorder
                 let tempURL = FileManager.default.temporaryDirectory
@@ -992,27 +992,27 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
                 if let recorder = try? AVAudioRecorder(url: tempURL, settings: settings) {
                     recorder.prepareToRecord()
                     recorder.stop()
-                    print("🔥 [RecordingVM] AAC encoder pre-warmed")
                 }
                 try? FileManager.default.removeItem(at: tempURL)
                 
-                // 3. 请求麦克风权限
+                // 3. 释放音频会话，避免持续占用音频硬件
+                try audioSession.setActive(false, options: .notifyOthersOnDeactivation)
+                
+                // 4. 请求麦克风权限（不需要激活的音频会话）
                 if #available(watchOS 10.0, *) {
-                    AVAudioApplication.requestRecordPermission { granted in
-                        print(granted ? "🎤 [RecordingVM] Mic permission granted" : "⚠️ [RecordingVM] Mic permission denied")
-                    }
+                    AVAudioApplication.requestRecordPermission { _ in }
                 } else {
-                    audioSession.requestRecordPermission { granted in
-                        print(granted ? "🎤 [RecordingVM] Mic permission granted" : "⚠️ [RecordingVM] Mic permission denied")
-                    }
+                    audioSession.requestRecordPermission { _ in }
                 }
                 
                 DispatchQueue.main.async {
                     self.isAudioSessionWarmedUp = true
-                    print("✅ [RecordingVM] Audio session warm-up complete")
+                    print("✅ [RecordingVM] Audio session warm-up complete (session deactivated)")
                 }
                 
             } catch {
+                // 预热失败也要尝试释放会话
+                try? audioSession.setActive(false, options: .notifyOthersOnDeactivation)
                 print("⚠️ [RecordingVM] Audio session warm-up failed: \(error)")
             }
         }
@@ -1286,10 +1286,6 @@ struct RecordingGroup: Identifiable {
     
     var totalCount: Int {
         1 + segments.count
-    }
-    
-    var allSynced: Bool {
-        mainRecording.syncStatus == .synced && segments.allSatisfy { $0.syncStatus == .synced }
     }
     
     var allRecordings: [Recording] {

@@ -5,8 +5,30 @@
 //  时钟表盘视图 - 始终显示
 //  设计风格与 BreathingAuraView 的月球主题一致
 //
+//  性能优化：
+//  - 静态表盘（背景、刻度、外圈）用 drawingGroup() 光栅化缓存，不随秒针重绘
+//  - DateFormatter 使用静态实例，避免每秒创建
+//  - 日期/星期仅在分钟变化时更新
+//
 
 import SwiftUI
+
+// MARK: - Cached DateFormatters
+private enum ClockFormatters {
+    static let weekday: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "zh_CN")
+        f.dateFormat = "EEEE"
+        return f
+    }()
+    
+    static let date: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "zh_CN")
+        f.dateFormat = "M月d日"
+        return f
+    }()
+}
 
 // MARK: - Clock Face View
 struct ClockFaceView: View {
@@ -19,44 +41,13 @@ struct ClockFaceView: View {
     }
 }
 
-// MARK: - Clock Face Content
-struct ClockFaceContent: View {
-    let screenSize: CGFloat
-    let currentTime: Date
-    
-    private var calendar: Calendar { Calendar.current }
-    
-    private var hour: Int {
-        calendar.component(.hour, from: currentTime)
-    }
-    
-    private var minute: Int {
-        calendar.component(.minute, from: currentTime)
-    }
-    
-    private var second: Int {
-        calendar.component(.second, from: currentTime)
-    }
-    
-    private var weekday: String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "zh_CN")
-        formatter.dateFormat = "EEEE"
-        return formatter.string(from: currentTime)
-    }
-    
-    private var dateString: String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "zh_CN")
-        formatter.dateFormat = "M月d日"
-        return formatter.string(from: currentTime)
-    }
+// MARK: - Static Dial (光栅化缓存，不随时间重绘)
+private struct ClockDialView: View {
+    let clockSize: CGFloat
     
     var body: some View {
-        let clockSize = screenSize * 0.85
-        
         ZStack {
-            // 表盘背景 - 与月球核心风格一致
+            // 表盘背景
             Circle()
                 .fill(
                     RadialGradient(
@@ -90,26 +81,43 @@ struct ClockFaceContent: View {
                 .frame(width: clockSize, height: clockSize)
             
             // 小时刻度
-            ForEach(0..<12) { index in
-                ClockTickMark(
-                    index: index,
-                    clockSize: clockSize,
-                    isHour: true
-                )
+            ForEach(0..<12, id: \.self) { index in
+                ClockTickMark(index: index, clockSize: clockSize, isHour: true)
             }
             
             // 分钟刻度
-            ForEach(0..<60) { index in
+            ForEach(0..<60, id: \.self) { index in
                 if index % 5 != 0 {
-                    ClockTickMark(
-                        index: index,
-                        clockSize: clockSize,
-                        isHour: false
-                    )
+                    ClockTickMark(index: index, clockSize: clockSize, isHour: false)
                 }
             }
+        }
+        .drawingGroup() // 光栅化为位图，避免每秒重绘 72 个图形元素
+    }
+}
+
+// MARK: - Clock Face Content
+struct ClockFaceContent: View {
+    let screenSize: CGFloat
+    let currentTime: Date
+    
+    private var calendar: Calendar { Calendar.current }
+    
+    private var hour: Int { calendar.component(.hour, from: currentTime) }
+    private var minute: Int { calendar.component(.minute, from: currentTime) }
+    private var second: Int { calendar.component(.second, from: currentTime) }
+    
+    private var weekday: String { ClockFormatters.weekday.string(from: currentTime) }
+    private var dateString: String { ClockFormatters.date.string(from: currentTime) }
+    
+    var body: some View {
+        let clockSize = screenSize * 0.85
+        
+        ZStack {
+            // 静态表盘（光栅化缓存）
+            ClockDialView(clockSize: clockSize)
             
-            // 数字时间显示
+            // 数字时间显示（每秒更新秒数和冒号闪烁）
             VStack(spacing: 2) {
                 // 日期
                 Text(dateString)

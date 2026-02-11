@@ -7,6 +7,7 @@
 //
 
 import Foundation
+import WatchKit
 
 // MARK: - 日志级别
 
@@ -31,7 +32,6 @@ enum LogLevel: String, CaseIterable {
 enum LogModule: String, CaseIterable {
     case app = "App"
     case recording = "Recording"
-    case azure = "Azure"
     case sync = "Sync"
     case storage = "Storage"
     case runtime = "Runtime"
@@ -50,6 +50,11 @@ class LogManager {
     private let timestampFormatter: DateFormatter
     private let maxLogDays = 7
     private let iCloudContainerID = "iCloud.app.hemory"
+    
+    // iCloud 批量同步控制
+    private var pendingSyncFiles = Set<URL>()
+    private var syncTimer: Timer?
+    private let syncInterval: TimeInterval = 300 // 5 分钟批量同步一次
     
     // 本地日志目录
     private var localLogsDirectory: URL {
@@ -95,10 +100,19 @@ class LogManager {
             print("   - iCloudLogsDirectory exists: \(fileManager.fileExists(atPath: iCloudDir.path))")
         }
         
-        // 启动时同步本地日志到 iCloud
-        syncLocalLogsToICloud()
+        // 启动批量同步定时器（每 5 分钟同步一次，替代每条日志实时同步）
+        startBatchSyncTimer()
         
-        info(.app, "LogManager initialized, iCloud: \(isICloudAvailable ? "available" : "unavailable")")
+        // 监听 app 进入后台时触发同步
+        NotificationCenter.default.addObserver(
+            forName: WKApplication.willResignActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.flushPendingSyncs()
+        }
+        
+        info(.app, "LogManager initialized, iCloud: \(isICloudAvailable ? "available" : "unavailable"), sync: batch(\(Int(syncInterval))s)")
     }
     
     // MARK: - 目录管理
@@ -147,6 +161,33 @@ class LogManager {
             }
         } catch {
             // Ignore errors during cleanup
+        }
+    }
+    
+    // MARK: - 批量 iCloud 同步
+    
+    /// 启动批量同步定时器
+    private func startBatchSyncTimer() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            self.syncTimer = Timer.scheduledTimer(withTimeInterval: self.syncInterval, repeats: true) { [weak self] _ in
+                self?.flushPendingSyncs()
+            }
+        }
+    }
+    
+    /// 将所有待同步文件批量同步到 iCloud
+    func flushPendingSyncs() {
+        queue.async { [weak self] in
+            guard let self = self else { return }
+            guard !self.pendingSyncFiles.isEmpty else { return }
+            
+            let filesToSync = self.pendingSyncFiles
+            self.pendingSyncFiles.removeAll()
+            
+            for fileURL in filesToSync {
+                self.syncFileToICloud(fileURL)
+            }
         }
     }
     
@@ -251,8 +292,8 @@ class LogManager {
                     try logLine.write(to: localFileURL, atomically: true, encoding: .utf8)
                 }
                 
-                // 同步到 iCloud
-                self.syncFileToICloud(localFileURL)
+                // 标记为待同步（不立即同步，等批量定时器或 app 进入后台时统一同步）
+                self.pendingSyncFiles.insert(localFileURL)
                 
             } catch {
                 print("❌ [LogManager] Failed to write log: \(error)")
@@ -324,41 +365,9 @@ class LogManager {
     
     // MARK: - 手动同步
     
-    /// 通过 WatchConnectivity 将日志发送到 iPhone（iPhone 会上传到 iCloud）
+    /// 强制同步日志到 iCloud
     func forceSync() {
-        syncLogsToPhone()
-    }
-    
-    /// 发送今天的日志到 iPhone
-    func syncLogsToPhone() {
-        guard let content = getLogContent(for: Date()), !content.isEmpty else {
-            print("[LogManager] No logs to sync")
-            return
-        }
-        
-        WatchSessionManager.shared.sendLogsToPhone(logContent: content, date: Date()) { success in
-            if success {
-                print("[LogManager] Logs sent to iPhone successfully")
-            } else {
-                print("[LogManager] Failed to send logs to iPhone")
-            }
-        }
-    }
-    
-    /// 发送指定日期的日志到 iPhone
-    func syncLogsToPhone(for date: Date) {
-        guard let content = getLogContent(for: date), !content.isEmpty else {
-            print("[LogManager] No logs to sync for \(date)")
-            return
-        }
-        
-        WatchSessionManager.shared.sendLogsToPhone(logContent: content, date: date) { success in
-            if success {
-                print("[LogManager] Logs for \(date) sent to iPhone successfully")
-            } else {
-                print("[LogManager] Failed to send logs for \(date) to iPhone")
-            }
-        }
+        flushPendingSyncs()
     }
 }
 

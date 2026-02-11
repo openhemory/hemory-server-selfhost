@@ -148,6 +148,19 @@ actor WatchAuthManager {
         try keychain.saveUserData(user)
         cachedUser = user
         
+        // 通知 VaultUploader 等监听者：token 已更新，可恢复上传队列
+        await MainActor.run {
+            NotificationCenter.default.post(
+                name: .watchAuthTokensSynced,
+                object: nil,
+                userInfo: [
+                    "accessToken": response.accessToken,
+                    "refreshToken": response.refreshToken,
+                    "userId": response.userId
+                ]
+            )
+        }
+        
         return user
     }
     
@@ -240,6 +253,19 @@ actor WatchAuthManager {
             // 更新 vault endpoint（可能已变更）
             if let vaultEndpoint = response.vaultEndpoint {
                 try? keychain.saveVaultEndpoint(vaultEndpoint)
+            }
+            
+            // 通知 VaultUploader 等监听者：token 已刷新，可恢复上传队列
+            await MainActor.run {
+                NotificationCenter.default.post(
+                    name: .watchAuthTokensSynced,
+                    object: nil,
+                    userInfo: [
+                        "accessToken": response.accessToken,
+                        "refreshToken": response.refreshToken,
+                        "userId": response.userId
+                    ]
+                )
             }
             
             return response.accessToken
