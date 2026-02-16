@@ -187,7 +187,8 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         // 新会话：主文件不带后缀 (yyyyMMdd_HHmmss.m4a)
         // 分段：后续文件加 _01, _02 后缀 (yyyyMMdd_HHmmss_01.m4a)
         let fileName: String
-        if sessionBaseFileName == nil {
+        let isNewSession = sessionBaseFileName == nil
+        if isNewSession {
             // 新录音会话 - 生成基础文件名（不含扩展名）
             let formatter = DateFormatter()
             formatter.dateFormat = "yyyyMMdd_HHmmss"
@@ -250,6 +251,9 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
                 extendedRuntimeManager.startSession()
                 WKInterfaceDevice.current().play(.start)
                 LogManager.shared.info(.recording, "Recording started successfully: \(fileName)")
+                
+                // 写入元数据文件
+                writeRecordingMetadata()
             } else {
                 LogManager.shared.error(.recording, "prepareToRecord or record() returned false")
                 throw NSError(domain: "RecordingError", code: -1)
@@ -263,7 +267,20 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
             if nsError.code == 560557684 && retryCount < maxRetries {
                 LogManager.shared.warning(.recording, "Session activation failed, will retry in 1s (attempt \(retryCount + 1)/\(maxRetries))")
                 isPreparing = false
-                // 保留会话状态，重试时继续作为子录音
+                // 回滚会话状态，避免索引跳跃
+                if isNewSession {
+                    // 新会话首次失败：完全回滚，让重试重新走新会话分支
+                    sessionBaseFileName = nil
+                    sessionSegmentIndex = 0
+                    sessionStartTime = nil
+                    previousSegmentsDuration = 0
+                    LogManager.shared.debug(.recording, "Rolled back new session state for retry")
+                } else {
+                    // 分段失败：回滚索引
+                    sessionSegmentIndex -= 1
+                    LogManager.shared.debug(.recording, "Rolled back segment index to \(sessionSegmentIndex) for retry")
+                }
+                // 重试
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
                     self?.startRecording(retryCount: retryCount + 1)
                 }
@@ -353,6 +370,8 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         // 将中断时的录音加入 Vault 上传队列
         if let fileName = currentFileName {
             enqueueCompletedSegment(fileName: fileName)
+            // 更新元数据：标记为中断状态（覆盖 enqueueCompletedSegment 中的 completed）
+            updateMetadataSegmentInterrupted()
         }
         
         // 不重置 sessionBaseFileName, sessionSegmentIndex, sessionStartTime
@@ -405,6 +424,8 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         
         if elapsedSeconds < minimumRecordingDuration {
             try? FileManager.default.removeItem(at: tempURL)
+            // 回滚已写入的会话元数据，避免脏数据残留
+            rollbackMetadataForCurrentSegment()
             showTooShortWarning()
             resetRecordingState()
             return
@@ -454,6 +475,10 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         
         recordingManager.add(recording)
         LogManager.shared.info(.recording, "Recording finalized: \(fileName), duration: \(elapsedSeconds)s")
+        
+        // 更新元数据：标记 segment 完成
+        updateMetadataSegmentCompleted(duration: elapsedSeconds, fileSize: fileSize)
+        
         resetRecordingState()
     }
     
@@ -509,6 +534,9 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
             crc32: crc32
         )
         recordingManager.add(recording)
+        
+        // 更新元数据：标记 segment 完成
+        updateMetadataSegmentCompleted(duration: elapsedSeconds, fileSize: fileSize)
         
         // 加入 Vault 上传队列
         let baseName = sessionBaseFileName ?? fileName.replacingOccurrences(of: ".m4a", with: "")
@@ -1133,6 +1161,111 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
             
         } catch {
             print("❌ [RecordingVM] Failed to finalize orphaned: \(error)")
+        }
+    }
+    
+    // MARK: - Session Metadata
+    
+    /// 写入或更新录音会话元数据（新会话创建文件，分段追加 segment）
+    private func writeRecordingMetadata() {
+        guard let baseName = sessionBaseFileName,
+              let fileName = pendingFileName else { return }
+        
+        let now = Date()
+        
+        if sessionSegmentIndex == 0 {
+            // 新会话：创建元数据文件
+            let segment = SegmentMetadata(
+                segmentIndex: 0,
+                fileName: fileName,
+                createdAt: now,
+                status: .recording
+            )
+            let metadata = RecordingSessionMetadata(
+                sessionId: baseName,
+                sessionStartTime: sessionStartTime ?? now,
+                segments: [segment]
+            )
+            storage.writeMetadata(metadata)
+            LogManager.shared.info(.recording, "Created session metadata: \(baseName).json")
+        } else {
+            // 分段：追加 segment 到已有元数据
+            guard var metadata = storage.readMetadata(for: baseName) else {
+                LogManager.shared.warning(.recording, "Metadata not found for \(baseName), creating new")
+                let segment = SegmentMetadata(
+                    segmentIndex: sessionSegmentIndex,
+                    fileName: fileName,
+                    createdAt: now,
+                    status: .recording
+                )
+                let metadata = RecordingSessionMetadata(
+                    sessionId: baseName,
+                    sessionStartTime: sessionStartTime ?? now,
+                    segments: [segment]
+                )
+                storage.writeMetadata(metadata)
+                return
+            }
+            let segment = SegmentMetadata(
+                segmentIndex: sessionSegmentIndex,
+                fileName: fileName,
+                createdAt: now,
+                status: .recording
+            )
+            metadata.segments.append(segment)
+            storage.writeMetadata(metadata)
+            LogManager.shared.info(.recording, "Appended segment \(sessionSegmentIndex) to metadata: \(baseName).json")
+        }
+    }
+    
+    /// 更新元数据中指定 segment 的完成信息
+    private func updateMetadataSegmentCompleted(duration: Int, fileSize: Int64) {
+        guard let baseName = sessionBaseFileName,
+              var metadata = storage.readMetadata(for: baseName) else { return }
+        
+        if let index = metadata.segments.firstIndex(where: { $0.segmentIndex == sessionSegmentIndex }) {
+            metadata.segments[index].duration = duration
+            metadata.segments[index].fileSize = fileSize
+            metadata.segments[index].status = .completed
+            storage.writeMetadata(metadata)
+            LogManager.shared.info(.recording, "Updated segment \(sessionSegmentIndex) status=completed in \(baseName).json")
+        }
+    }
+    
+    /// 回滚当前 segment 的元数据（录音太短被丢弃时调用）
+    /// - segment 0 且无其他 segment：删除整个元数据文件
+    /// - segment N：从 segments 数组中移除该条目
+    private func rollbackMetadataForCurrentSegment() {
+        guard let baseName = sessionBaseFileName else { return }
+        
+        guard var metadata = storage.readMetadata(for: baseName) else {
+            // 元数据文件不存在，无需回滚
+            return
+        }
+        
+        // 移除当前 segment
+        metadata.segments.removeAll { $0.segmentIndex == sessionSegmentIndex }
+        
+        if metadata.segments.isEmpty {
+            // 没有任何有效 segment，删除整个元数据文件
+            storage.deleteMetadata(for: baseName)
+            LogManager.shared.info(.recording, "Rolled back metadata: deleted \(baseName).json (no segments left)")
+        } else {
+            // 还有其他 segment，保存更新后的元数据
+            storage.writeMetadata(metadata)
+            LogManager.shared.info(.recording, "Rolled back segment \(sessionSegmentIndex) from \(baseName).json")
+        }
+    }
+    
+    /// 更新元数据中指定 segment 的中断状态
+    private func updateMetadataSegmentInterrupted() {
+        guard let baseName = sessionBaseFileName,
+              var metadata = storage.readMetadata(for: baseName) else { return }
+        
+        if let index = metadata.segments.firstIndex(where: { $0.segmentIndex == sessionSegmentIndex }) {
+            metadata.segments[index].status = .interrupted
+            storage.writeMetadata(metadata)
+            LogManager.shared.info(.recording, "Updated segment \(sessionSegmentIndex) status=interrupted in \(baseName).json")
         }
     }
 }
