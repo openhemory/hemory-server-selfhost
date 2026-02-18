@@ -281,9 +281,10 @@ class TestVerifyJWTTokenMiddleware:
         authorization = f"Bearer {token}"
         
         with patch("hemory_vault.shared.auth_middleware.get_jwt_verifier", return_value=jwt_verifier):
-            user_id = await verify_jwt_token(authorization=authorization)
+            result = await verify_jwt_token(authorization=authorization)
             
-            assert user_id == "user_abc123"
+            assert result.user_id == "user_abc123"
+            assert result.session_id is None
     
     @pytest.mark.asyncio
     async def test_missing_authorization_header(self):

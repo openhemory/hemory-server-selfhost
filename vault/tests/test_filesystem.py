@@ -8,17 +8,23 @@ from pathlib import Path
 
 from hemory_vault.shared.storage.local import LocalStorageBackend
 from hemory_vault.core_data.filesystem import (
+    audio_dir_path,
+    audio_file_path,
+    audio_metadata_path,
     conv_dir_path,
     create_conversation_dir,
     init_user_space,
+    parse_audio_base_name,
     parse_conv_id,
     parse_speakers_from_srt,
+    read_audio_metadata,
     read_voiceprint_registry,
     register_voiceprint,
     update_speaker,
     update_voiceprint_name,
     verify_user_space,
     write_agent_result,
+    write_audio_metadata,
     write_meta,
     write_session_context,
     write_speakers,
@@ -68,6 +74,7 @@ class TestInitUserSpace:
 
         assert backend.exists(f"{USER_ID}/hemory.md")
         assert backend.exists(f"{USER_ID}/conversations")
+        assert backend.exists(f"{USER_ID}/audio")
         assert backend.exists(f"{USER_ID}/voiceprints")
         assert backend.exists(f"{USER_ID}/voiceprints/registry.json")
 
@@ -224,3 +231,79 @@ class TestVoiceprintRegistry:
         init_user_space(backend, USER_ID)
         result = update_voiceprint_name(backend, USER_ID, "vp_999", "Nobody")
         assert result is False
+
+
+AUDIO_BASE_NAME = "20260211_100000"
+
+
+class TestParseAudioBaseName:
+    def test_basic(self) -> None:
+        result = parse_audio_base_name("20260211_100000")
+        assert result == {"date": "20260211", "time": "100000", "month": "202602"}
+
+    def test_invalid(self) -> None:
+        assert parse_audio_base_name("invalid") is None
+        assert parse_audio_base_name("2026_100000") is None
+        assert parse_audio_base_name("") is None
+        assert parse_audio_base_name("20260211_100000_01") is None  # segment suffix not part of baseName
+
+
+class TestAudioDirPath:
+    def test_basic(self) -> None:
+        path = audio_dir_path(USER_ID, AUDIO_BASE_NAME)
+        assert path == f"{USER_ID}/audio/202602"
+
+    def test_invalid_raises(self) -> None:
+        with pytest.raises(ValueError):
+            audio_dir_path(USER_ID, "bad_name")
+
+
+class TestAudioFilePath:
+    def test_main_file(self) -> None:
+        path = audio_file_path(USER_ID, AUDIO_BASE_NAME, 0)
+        assert path == f"{USER_ID}/audio/202602/20260211_100000.m4a"
+
+    def test_segment_file(self) -> None:
+        path = audio_file_path(USER_ID, AUDIO_BASE_NAME, 1)
+        assert path == f"{USER_ID}/audio/202602/20260211_100000_01.m4a"
+
+        path2 = audio_file_path(USER_ID, AUDIO_BASE_NAME, 12)
+        assert path2 == f"{USER_ID}/audio/202602/20260211_100000_12.m4a"
+
+
+class TestAudioMetadataPath:
+    def test_basic(self) -> None:
+        path = audio_metadata_path(USER_ID, AUDIO_BASE_NAME)
+        assert path == f"{USER_ID}/audio/202602/20260211_100000.json"
+
+
+class TestAudioMetadata:
+    def test_write_and_read(self, backend: LocalStorageBackend) -> None:
+        init_user_space(backend, USER_ID)
+        metadata = {
+            "schemaVersion": 1,
+            "sessionId": AUDIO_BASE_NAME,
+            "sessionStartTime": "2026-02-11T10:00:00Z",
+            "segments": [
+                {
+                    "segmentIndex": 0,
+                    "fileName": "20260211_100000.m4a",
+                    "createdAt": "2026-02-11T10:00:00Z",
+                    "duration": 1800,
+                    "fileSize": 1024,
+                    "status": "completed",
+                }
+            ],
+        }
+        path = write_audio_metadata(backend, USER_ID, AUDIO_BASE_NAME, metadata)
+        assert "audio/202602/20260211_100000.json" in path
+
+        result = read_audio_metadata(backend, USER_ID, AUDIO_BASE_NAME)
+        assert result is not None
+        assert result["sessionId"] == AUDIO_BASE_NAME
+        assert len(result["segments"]) == 1
+
+    def test_read_nonexistent(self, backend: LocalStorageBackend) -> None:
+        init_user_space(backend, USER_ID)
+        result = read_audio_metadata(backend, USER_ID, "20260101_000000")
+        assert result is None

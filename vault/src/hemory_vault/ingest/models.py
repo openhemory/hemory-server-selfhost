@@ -39,6 +39,63 @@ class IngestTranscriptionResponse(BaseModel):
     message: str
 
 
+class IngestAudioResponse(BaseModel):
+    """POST /ingest/audio response body."""
+
+    base_name: str
+    segment_index: int
+    path: str
+    status: str
+    message: str
+
+
+class InitChunkedUploadRequest(BaseModel):
+    """POST /ingest/audio/init request body."""
+
+    user_id: str
+    base_name: str
+    segment_index: int
+    recorded_at: str
+    duration_ms: int
+    source: str
+    total_size: int
+    file_crc32: str  # hex string
+
+
+class InitChunkedUploadResponse(BaseModel):
+    """POST /ingest/audio/init response body."""
+
+    upload_id: str
+    chunk_size: int
+    message: str
+
+
+class UploadChunkResponse(BaseModel):
+    """PUT /ingest/audio/chunk response body."""
+
+    upload_id: str
+    chunk_index: int
+    status: str
+    message: str
+
+
+class CompleteChunkedUploadRequest(BaseModel):
+    """POST /ingest/audio/complete request body."""
+
+    upload_id: str
+    file_crc32: str  # hex string
+
+
+class CompleteChunkedUploadResponse(BaseModel):
+    """POST /ingest/audio/complete response body."""
+
+    base_name: str
+    segment_index: int
+    path: str
+    status: str
+    message: str
+
+
 class AgentResultRequest(BaseModel):
     """POST /ingest/agent-result request body."""
 
@@ -80,6 +137,22 @@ class IngestStatusResponse(BaseModel):
     conv_id: str
     overall_status: str
     steps: list[ProcessingStepStatus]
+
+
+class AudioSegmentInfo(BaseModel):
+    """Info about a single uploaded audio segment."""
+
+    base_name: str
+    segment_index: int
+    file_name: str
+    file_size: int
+
+
+class ListAudioSegmentsResponse(BaseModel):
+    """GET /ingest/audio/segments response body."""
+
+    segments: list[AudioSegmentInfo]
+    total: int
 
 
 class HealthResponse(BaseModel):

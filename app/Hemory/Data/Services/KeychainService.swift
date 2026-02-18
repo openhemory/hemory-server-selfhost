@@ -16,6 +16,7 @@ final class KeychainService {
     private let refreshTokenKey = "jwt_refresh_token"
     private let userKey = "user_data"
     private let lastAppleUserIdKey = "last_apple_user_id"
+    private let vaultEndpointKey = "vault_endpoint"
     
     private init() {}
     
@@ -80,6 +81,21 @@ final class KeychainService {
         try delete(key: lastAppleUserIdKey)
     }
     
+    // MARK: - Vault Endpoint
+    
+    func saveVaultEndpoint(_ endpoint: String) throws {
+        try save(key: vaultEndpointKey, data: endpoint.data(using: .utf8)!)
+    }
+    
+    func getVaultEndpoint() throws -> String? {
+        guard let data = try load(key: vaultEndpointKey) else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+    
+    func deleteVaultEndpoint() throws {
+        try delete(key: vaultEndpointKey)
+    }
+    
     // MARK: - Clear Auth Tokens (preserves user identity)
     
     /// 仅清空认证 token，保留 Apple User ID 和 user_data（用于离线模式）
@@ -95,6 +111,7 @@ final class KeychainService {
         try deleteAccessToken()
         try deleteRefreshToken()
         try deleteUserData()
+        try deleteVaultEndpoint()
         // 注意：不清空 last_apple_user_id，保留用于离线模式下的用户识别
     }
     

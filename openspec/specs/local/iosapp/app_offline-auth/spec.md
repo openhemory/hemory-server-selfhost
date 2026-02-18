@@ -1,6 +1,6 @@
 # spec.local.iosapp.app_offline-auth
 
-> iOS App 离线认证：网络不可用时使用 Face ID/Touch ID 本地验证，允许浏览离线数据
+> iOS App 离线认证：网络不可用或 router 不可用时使用 Face ID/Touch ID 本地验证，允许浏览离线数据
 
 ## Actors
 
@@ -8,15 +8,22 @@
 |----|------|
 | **iosapp** | 检测网络状态，触发生物识别验证，管理离线模式 |
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: 网络状态检测
 iOS App SHALL 在登录页检测网络可用性，决定是否显示离线模式入口。
 
 #### Scenario: 网络不可用时显示离线入口
 - **WHEN** `AuthView` 显示时且 `NWPathMonitor` 检测到网络不可用（`path.status != .satisfied`）
+- **WHEN** Keychain 中存在 `last_apple_user_id`（用户曾经成功登录过）
 - **THEN** App MUST 在 Sign in with Apple 按钮下方显示 "离线模式" 按钮
 - **THEN** "离线模式" 按钮 MUST 包含说明文字："使用 Face ID 浏览离线数据"
+
+#### Scenario: 网络不可用且从未登录过
+- **WHEN** `AuthView` 显示时且 `NWPathMonitor` 检测到网络不可用
+- **WHEN** Keychain 中不存在 `last_apple_user_id`
+- **THEN** App MUST NOT 显示 "离线模式" 按钮
+- **THEN** App MUST 显示提示文字："网络不可用，请连接网络后登录"
 
 #### Scenario: 网络可用时隐藏离线入口
 - **WHEN** `AuthView` 显示时且 `NWPathMonitor` 检测到网络可用（`path.status == .satisfied`）
@@ -31,11 +38,25 @@ iOS App SHALL 在登录页检测网络可用性，决定是否显示离线模式
 ### Requirement: 生物识别验证
 iOS App SHALL 使用 LocalAuthentication 框架进行离线身份验证。
 
-#### Scenario: Face ID/Touch ID 验证成功
-- **WHEN** 用户点击 "离线模式" 按钮
+#### Scenario: Face ID/Touch ID 验证成功（网络不可用场景）
+- **WHEN** 用户在网络不可用时点击 "离线模式" 按钮
 - **THEN** App MUST 调用 `LAContext.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: "验证身份以浏览离线数据")`
-- **THEN** 验证成功后 `AppState.isAuthenticated` MUST 设为 `true`
+- **THEN** 验证成功后 MUST 从 Keychain 读取 `last_apple_user_id` 确定用户身份
+- **THEN** `AppState.isAuthenticated` MUST 设为 `true`
 - **THEN** `AppState.isOfflineMode` MUST 设为 `true`
+- **THEN** `AppState.currentUser` MUST 设为基于 `last_apple_user_id` 构建的 User 对象
+- **THEN** App MUST 加载该用户的本地数据目录
+- **THEN** App MUST 跳转到主界面
+
+#### Scenario: Face ID/Touch ID 验证成功（router 不可用场景）
+- **WHEN** 用户完成 Apple Sign In 但 router 调用失败，选择离线模式后触发 Face ID 验证
+- **THEN** App MUST 调用 `LAContext.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: "验证身份以浏览离线数据")`
+- **THEN** 验证成功后 MUST 使用刚获取的 `credential.user` 作为 Apple User ID
+- **THEN** MUST 将 `credential.user` 保存到 Keychain `last_apple_user_id`
+- **THEN** `AppState.isAuthenticated` MUST 设为 `true`
+- **THEN** `AppState.isOfflineMode` MUST 设为 `true`
+- **THEN** `AppState.currentUser` MUST 设为基于 credential 构建的 User 对象
+- **THEN** App MUST 加载该用户的本地数据目录
 - **THEN** App MUST 跳转到主界面
 
 #### Scenario: Face ID/Touch ID 验证失败
@@ -46,7 +67,7 @@ iOS App SHALL 使用 LocalAuthentication 框架进行离线身份验证。
 
 #### Scenario: 设备不支持生物识别
 - **WHEN** 设备不支持 Face ID/Touch ID（`LAContext.canEvaluatePolicy` 返回 `false`）
-- **THEN** App MUST NOT 显示 "离线模式" 按钮
+- **THEN** App MUST NOT 显示 "离线模式" 按钮（无论网络状态）
 - **THEN** 用户 MUST 等待网络恢复后通过 Apple ID 登录
 
 ### Requirement: 离线模式功能限制

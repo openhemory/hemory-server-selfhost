@@ -1,9 +1,9 @@
-"""Vault Authentication Middleware — JWT 验证，提取 user_id."""
+"""Vault Authentication Middleware — JWT 验证，提取 user_id 和 session_id."""
 
 from __future__ import annotations
 
 import logging
-from typing import Optional
+from typing import NamedTuple, Optional
 
 import jwt as pyjwt
 from fastapi import HTTPException, Header, status
@@ -17,13 +17,20 @@ from hemory_vault.shared.jwt_verifier import (
 logger = logging.getLogger("hemory_vault.auth")
 
 
+class AuthInfo(NamedTuple):
+    """认证信息：user_id + 可选的 session_id"""
+    user_id: str
+    session_id: Optional[str] = None
+
+
 async def verify_jwt_token(
     authorization: Optional[str] = Header(None),
-) -> str:
-    """FastAPI 依赖：验证 Bearer JWT token 并返回 user_id。
+) -> AuthInfo:
+    """FastAPI 依赖：验证 Bearer JWT token 并返回 AuthInfo(user_id, session_id)。
 
     - 使用 RSA 公钥本地验证，不依赖 Redis
     - 验证 iss、aud、exp、签名
+    - 从 sid claim 提取 session_id（可选，旧 token 无此字段）
     """
     if not authorization:
         raise HTTPException(
@@ -53,8 +60,10 @@ async def verify_jwt_token(
                 detail={"error": "INVALID_TOKEN", "message": "Token missing user identity"},
             )
 
+        session_id = payload.get("sid")  # 必填，旧 token 无此字段将被 session_validator 拒绝
+
         logger.debug("Token verified for user: %s...", user_id[:10])
-        return user_id
+        return AuthInfo(user_id=user_id, session_id=session_id)
 
     except pyjwt.ExpiredSignatureError:
         raise HTTPException(

@@ -16,6 +16,7 @@ final class WatchKeychainService {
     private let accessTokenKey = "jwt_access_token"
     private let refreshTokenKey = "jwt_refresh_token"
     private let userKey = "user_data"
+    private let vaultEndpointKey = "vault_endpoint"
     
     private init() {}
     
@@ -65,12 +66,28 @@ final class WatchKeychainService {
         try delete(key: userKey)
     }
     
+    // MARK: - Vault Endpoint
+    
+    func saveVaultEndpoint(_ endpoint: String) throws {
+        try save(key: vaultEndpointKey, data: endpoint.data(using: .utf8)!)
+    }
+    
+    func getVaultEndpoint() throws -> String? {
+        guard let data = try load(key: vaultEndpointKey) else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+    
+    func deleteVaultEndpoint() throws {
+        try delete(key: vaultEndpointKey)
+    }
+    
     // MARK: - Clear All Auth Data
     
     func clearAllAuthData() throws {
         try deleteAccessToken()
         try deleteRefreshToken()
         try deleteUserData()
+        try deleteVaultEndpoint()
     }
     
     // MARK: - Private

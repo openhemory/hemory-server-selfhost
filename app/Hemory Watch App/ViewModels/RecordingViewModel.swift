@@ -451,13 +451,18 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         // 上传到 Vault
         let baseName = sessionBaseFileName ?? fileName.replacingOccurrences(of: ".m4a", with: "")
         let convId = "conv_\(baseName)"
-        VaultUploader.shared.enqueueUpload(
-            convId: convId,
-            segmentIndex: sessionSegmentIndex,
-            fileName: fileName,
-            recordedAt: recordingStartTime ?? Date(),
-            durationMs: elapsedSeconds * 1000
-        )
+        let uploadRecordedAt = recordingStartTime ?? Date()
+        let uploadDurationMs = elapsedSeconds * 1000
+        let uploadSegmentIndex = sessionSegmentIndex
+        Task {
+            await VaultUploader.shared.enqueueUpload(
+                convId: convId,
+                segmentIndex: uploadSegmentIndex,
+                fileName: fileName,
+                recordedAt: uploadRecordedAt,
+                durationMs: uploadDurationMs
+            )
+        }
         LogManager.shared.info(.recording, "Enqueued final segment for Vault upload: \(fileName) (\(fileSize) bytes)")
         
         let recording = Recording(
@@ -541,14 +546,18 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         // 加入 Vault 上传队列
         let baseName = sessionBaseFileName ?? fileName.replacingOccurrences(of: ".m4a", with: "")
         let convId = "conv_\(baseName)"
-        
-        VaultUploader.shared.enqueueUpload(
-            convId: convId,
-            segmentIndex: sessionSegmentIndex,
-            fileName: fileName,
-            recordedAt: sessionStartTime ?? Date(),
-            durationMs: elapsedSeconds * 1000
-        )
+        let uploadRecordedAt = sessionStartTime ?? Date()
+        let uploadDurationMs = elapsedSeconds * 1000
+        let uploadSegmentIndex = sessionSegmentIndex
+        Task {
+            await VaultUploader.shared.enqueueUpload(
+                convId: convId,
+                segmentIndex: uploadSegmentIndex,
+                fileName: fileName,
+                recordedAt: uploadRecordedAt,
+                durationMs: uploadDurationMs
+            )
+        }
         LogManager.shared.info(.recording, "Enqueued segment for Vault upload: \(fileName)")
     }
     
@@ -970,6 +979,41 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         return storage.recordingURL(for: recording.fileName)
     }
     
+    // MARK: - Upload Status
+    
+    /// 与服务端同步上传状态（下拉刷新 / 登录后自动调用）
+    @Published var isSyncingUploadStatus = false
+    
+    func syncUploadStatus() async {
+        await MainActor.run { isSyncingUploadStatus = true }
+        await VaultUploader.shared.syncUploadStatus()
+        await MainActor.run { isSyncingUploadStatus = false }
+    }
+    
+    /// 查询录音上传状态
+    func uploadStatus(for recording: Recording) -> UploadStatus {
+        recording.uploadStatus
+    }
+    
+    /// 查询录音是否已上传
+    func isRecordingUploaded(_ recording: Recording) -> Bool {
+        recording.uploadStatus == .uploaded
+    }
+    
+    /// 手动重新触发录音上传（重置状态为 pending 并重新入队）
+    func retryUpload(for recording: Recording) {
+        RecordingManager.shared.updateUploadStatus(fileName: recording.fileName, status: .pending)
+        VaultUploader.shared.retryUpload(fileName: recording.fileName)
+    }
+    
+    /// 手动重新触发整个录音组的上传（所有未上传的子录音）
+    func retryUploadGroup(_ group: RecordingGroup) {
+        for recording in group.allRecordings where recording.uploadStatus != .uploaded {
+            RecordingManager.shared.updateUploadStatus(fileName: recording.fileName, status: .pending)
+            VaultUploader.shared.retryUpload(fileName: recording.fileName)
+        }
+    }
+    
     // MARK: - Scene Phase Handling
     
     func handleScenePhaseChange(to newPhase: ScenePhase) {
@@ -1151,13 +1195,29 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
                 codec: "aac-lc",
                 channels: self.channels,
                 fileSize: fileSize,
-                crc32: crc32
+                crc32: crc32,
+                uploadStatus: .pending
             )
             
             DispatchQueue.main.async {
                 self.recordingManager.add(recording)
             }
             print("✅ [RecordingVM] Recovered orphaned recording: \(fileName)")
+            
+            // 加入 Vault 上传队列
+            let baseName = recording.baseName
+            let convId = "conv_\(baseName)"
+            let durationMs = Int(max(duration, 1)) * 1000
+            Task {
+                await VaultUploader.shared.enqueueUpload(
+                    convId: convId,
+                    segmentIndex: recording.segmentIndex,
+                    fileName: fileName,
+                    recordedAt: createdAt,
+                    durationMs: durationMs
+                )
+            }
+            print("📤 [RecordingVM] Enqueued orphaned recording for Vault upload: \(fileName)")
             
         } catch {
             print("❌ [RecordingVM] Failed to finalize orphaned: \(error)")

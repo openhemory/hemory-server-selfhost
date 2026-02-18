@@ -1,30 +1,60 @@
-# Azure Segment Upload
+# Azure Segment Upload (Deprecated → Vault Upload)
 
 > spec.local.watchapp.inf.azure-segment-upload
 
-## Purpose
+## Status
 
-定义 Azure 分段上传的规范，确保 15 分钟上传机制不影响录音逻辑，并提供可靠的失败重试机制。
+此 spec 已被重构。Azure Blob 上传已移除，录音文件改为上传到 Vault `/ingest/audio`。
 
-## Requirements
+## REMOVED Requirements
 
 ### Requirement: 15 分钟上传不得影响录音拆分
-15 分钟 Azure 上传 MUST 不干扰 55 分钟子录音拆分与主/子文件命名规则。
-
-#### Scenario: 上传触发不影响子录音生成
-- **WHEN** 录音进行中触发 15 分钟上传
-- **THEN** 当前录音继续进行且不会生成新的子录音或重置主/子文件命名
+**Reason**: 统一为 30 分钟分段机制，不再有独立的 15 分钟上传定时器
+**Migration**: 移除 `AzureBlobUploader.segmentDurationSeconds` 和 `onSegmentRotate` 回调，录音切分时直接触发上传
 
 ### Requirement: 上传时文件必须可读且存在
-上传前系统 MUST 校验待上传文件存在且可读，不满足条件时 MUST 进入失败处理与重试队列，不得产生永久失败的 File not found。
-
-#### Scenario: 文件不存在时进入重试队列
-- **WHEN** 上传触发时发现文件不存在或不可读
-- **THEN** 该上传任务进入离线/重试队列并记录失败原因
+**Reason**: 迁移到新的 `vault-audio-upload` spec
+**Migration**: 参见 `spec.local.watchapp.inf.vault-audio-upload` 的 "上传前文件校验" 要求
 
 ### Requirement: 离线缓存队列可重试且幂等
-离线或上传失败时，系统 MUST 将任务加入可重试队列，并以 blobName 去重，避免重复任务堆积。
+**Reason**: 迁移到新的 `vault-audio-upload` spec
+**Migration**: 参见 `spec.local.watchapp.inf.vault-audio-upload` 的 "离线缓存队列" 和 "幂等性保证" 要求
 
-#### Scenario: 同一文件重复失败只保留一个队列项
-- **WHEN** 同一 blobName 连续上传失败
-- **THEN** 队列中仅保留一个对应任务并更新重试计数
+## Replacement
+
+### Requirement: 30 分钟分段上传到 Vault
+录音每 30 分钟自动切分时，已完成的子录音文件 MUST 立即加入 Vault 上传队列。
+
+#### Scenario: 30 分钟到达时触发上传
+- **WHEN** 录音进行到 30 分钟
+- **THEN** 当前录音 MUST 停止并保存文件
+- **THEN** 该文件 MUST 立即加入 VaultUploader 的上传队列
+- **THEN** 系统 MUST 新建下一个子录音继续录制
+
+#### Scenario: 用户停止时上传最后一段
+- **WHEN** 用户手动停止录音（不足 30 分钟）
+- **THEN** 当前录音 MUST 保存文件
+- **THEN** 该文件 MUST 加入 VaultUploader 的上传队列
+
+#### Scenario: 异常中断时上传当前段
+- **WHEN** 录音因异常中断（音频中断、低电量等）
+- **THEN** 当前录音 MUST 立即保存文件
+- **THEN** 该文件 MUST 加入 VaultUploader 的上传队列
+- **THEN** 恢复时新建下一个子录音
+
+### Requirement: 上传目标为 Vault 服务器
+所有录音文件 MUST 上传到 Vault 的 `/ingest/audio` 端点，不再上传到 Azure Blob Storage。
+
+#### Scenario: 使用 VaultUploader 上传
+- **WHEN** 录音文件需要上传
+- **THEN** MUST 调用 VaultUploader.uploadRecording() 方法
+- **THEN** MUST NOT 调用 AzureBlobUploader 的任何方法
+
+#### Scenario: 移除 Azure 相关代码
+- **WHEN** 重构完成
+- **THEN** MUST 删除 `AzureBlobUploader.swift` 文件
+- **THEN** MUST 从 RecordingViewModel 移除所有 Azure 相关引用
+
+## See Also
+
+- `spec.local.watchapp.inf.vault-audio-upload` — 完整的 Vault 上传规范

@@ -24,7 +24,7 @@ def mock_redis_service(mock_redis, monkeypatch):
 @pytest.fixture
 def auth_headers(test_rsa_keys):
     """Generate valid auth headers for testing"""
-    token = generate_access_token("user_abc123")
+    token = generate_access_token("user_abc123", "session_001")
     return {"Authorization": f"Bearer {token}"}
 
 

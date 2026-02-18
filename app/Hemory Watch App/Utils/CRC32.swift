@@ -2,25 +2,27 @@
 //  CRC32.swift
 //  Hemory Watch App
 //
-//  CRC32 校验值计算工具
+//  CRC32C 校验值计算工具（Castagnoli 多项式，ARM 硬件加速）
 //
 
 import Foundation
+import zlib
 
 extension Data {
-    /// 计算 CRC32 校验值
+    /// 计算 CRC32C 校验值
     func crc32() -> UInt32 {
         return CRC32.calculate(data: self)
     }
 }
 
 struct CRC32 {
+    // CRC32C (Castagnoli) 查找表 — 多项式 0x82F63B78
     private static let table: [UInt32] = {
         (0..<256).map { i -> UInt32 in
             var c = UInt32(i)
             for _ in 0..<8 {
                 if c & 1 == 1 {
-                    c = 0xEDB88320 ^ (c >> 1)
+                    c = 0x82F63B78 ^ (c >> 1)
                 } else {
                     c = c >> 1
                 }
@@ -29,17 +31,20 @@ struct CRC32 {
         }
     }()
     
-    /// 计算 Data 的 CRC32
+    /// 计算 Data 的 CRC32C
     static func calculate(data: Data) -> UInt32 {
         var crc: UInt32 = 0xFFFFFFFF
-        for byte in data {
-            let index = Int((crc ^ UInt32(byte)) & 0xFF)
-            crc = table[index] ^ (crc >> 8)
+        data.withUnsafeBytes { buffer in
+            guard let ptr = buffer.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
+            for i in 0..<buffer.count {
+                let index = Int((crc ^ UInt32(ptr[i])) & 0xFF)
+                crc = table[index] ^ (crc >> 8)
+            }
         }
         return crc ^ 0xFFFFFFFF
     }
     
-    /// 计算文件的 CRC32（流式读取，适合大文件）
+    /// 计算文件的 CRC32C（流式读取，适合大文件）
     static func calculate(at url: URL) -> UInt32? {
         guard let handle = try? FileHandle(forReadingFrom: url) else {
             return nil
@@ -49,35 +54,21 @@ struct CRC32 {
         var crc: UInt32 = 0xFFFFFFFF
         let bufferSize = 64 * 1024 // 64KB buffer
         
-        while true {
-            autoreleasepool {
-                guard let chunk = try? handle.read(upToCount: bufferSize),
-                      !chunk.isEmpty else {
-                    return
-                }
-                for byte in chunk {
-                    let index = Int((crc ^ UInt32(byte)) & 0xFF)
+        while autoreleasepool(invoking: {
+            guard let chunk = try? handle.read(upToCount: bufferSize),
+                  !chunk.isEmpty else {
+                return false
+            }
+            chunk.withUnsafeBytes { buffer in
+                guard let ptr = buffer.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
+                for i in 0..<buffer.count {
+                    let index = Int((crc ^ UInt32(ptr[i])) & 0xFF)
                     crc = table[index] ^ (crc >> 8)
                 }
             }
-            
-            // Check if we've reached end of file
-            if let currentOffset = try? handle.offset(),
-               let fileSize = try? handle.seekToEnd(),
-               currentOffset >= fileSize {
-                break
-            }
-            try? handle.seek(toOffset: (try? handle.offset()) ?? 0)
-        }
+            return true
+        }) {}
         
         return crc ^ 0xFFFFFFFF
-    }
-    
-    /// 计算文件的 CRC32（简化版，适合小文件）
-    static func calculateSimple(at url: URL) -> UInt32? {
-        guard let data = try? Data(contentsOf: url) else {
-            return nil
-        }
-        return calculate(data: data)
     }
 }

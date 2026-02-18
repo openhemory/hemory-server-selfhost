@@ -2,11 +2,7 @@
 
 > 用户核心数据领域模型，基于 v3.0 信息架构管理会话、Utterance、说话人、摘要、上下文等数据
 
-## Purpose
-
-管理 vault 的核心数据实体（Conversation、Utterance、Speaker）及其查询、搜索、上下文合并、数据保留等业务逻辑。
-
-## Requirements
+## ADDED Requirements
 
 ### Requirement: Conversation（会话）管理
 Core Data SHALL 以 Conversation 为核心实体，每个 Conversation 对应一个会话目录。

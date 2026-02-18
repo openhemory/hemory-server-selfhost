@@ -28,7 +28,7 @@ struct HemoryWatchApp: App {
         _ = LogManager.shared
         LogManager.shared.info(.app, "Hemory Watch App starting...")
         
-        // Initialize WatchSessionManager early to establish connection with iPhone
+        // Initialize WatchSessionManager early for auth token receiving from iPhone
         _ = WatchSessionManager.shared
         // Initialize ExtendedRuntimeManager early for background recording
         _ = ExtendedRuntimeManager.shared

@@ -4,11 +4,7 @@
 >
 > **注意**：本 spec 只定义声纹管理的接口和行为。声纹向量的底层存储方案（向量数据库选型等）将在独立 change 中规划。
 
-## Purpose
-
-管理用户声纹档案库，提供声纹注册、匹配、命名等功能，支持跨会话的说话人识别。
-
-## Requirements
+## ADDED Requirements
 
 ### Requirement: 声纹档案库管理
 vault SHALL 维护全局声纹档案库（`voiceprints/` 功能域目录），管理所有已注册的声纹。

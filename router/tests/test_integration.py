@@ -185,7 +185,7 @@ class TestFullAuthLifecycle:
         from jwt.algorithms import RSAAlgorithm
         
         # 1. Router issues a token
-        access_token = generate_access_token("user_abc123")
+        access_token = generate_access_token("user_abc123", "session_int_001")
         
         # 2. Router exposes JWKS
         jwks = get_jwks()
@@ -249,7 +249,7 @@ class TestTokenSecurityProperties:
     
     def test_access_token_is_rs256(self, test_rsa_keys):
         """Test that access tokens use RS256 algorithm"""
-        token = generate_access_token("user_abc123")
+        token = generate_access_token("user_abc123", "session_sec_001")
         header = jwt.get_unverified_header(token)
         
         assert header["alg"] == "RS256"

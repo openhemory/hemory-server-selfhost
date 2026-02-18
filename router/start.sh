@@ -15,5 +15,14 @@ source venv/bin/activate
 pip install -r requirements.txt -q
 
 # 启动服务
+echo "=========================================="
 echo "Starting Hemory Router on port 8033..."
+echo "Endpoints:"
+echo "  - Auth:         /api/v1/auth/*"
+echo "  - Vault Reg:    /api/v1/vault/register"
+echo "  - Health:       /health"
+echo ""
+echo "Note: Vault proxy handled by nginx"
+echo "      /vault/{vaultId}/* → localhost:8034"
+echo "=========================================="
 uvicorn app.main:app --host 0.0.0.0 --port 8033 --reload

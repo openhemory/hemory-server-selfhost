@@ -23,47 +23,42 @@ struct WatchAuthView: View {
     var localOnly: Bool = false
     
     var body: some View {
-        ScrollView {
-            VStack(spacing: 16) {
-                // Logo
-                Image(systemName: "waveform.circle.fill")
-                    .font(.system(size: 40))
-                    .foregroundStyle(
-                        LinearGradient(colors: [.purple, .blue], startPoint: .topLeading, endPoint: .bottomTrailing)
-                    )
-                
-                Text("Hemory")
-                    .font(.headline)
-                    .foregroundColor(.white)
-                
-                Text(promptText)
-                    .font(.caption2)
-                    .foregroundColor(.gray)
-                    .multilineTextAlignment(.center)
-                
-                // Sign in with Apple
-                SignInWithAppleButton(.signIn) { request in
-                    request.requestedScopes = [.fullName, .email]
-                } onCompletion: { result in
-                    handleSignIn(result)
-                }
-                .frame(height: 45)
-                .cornerRadius(10)
-                
-                if let error = errorMessage {
-                    Text(error)
-                        .font(.caption2)
-                        .foregroundColor(.red)
-                }
-                
-                if isLoading {
-                    ProgressView()
-                        .tint(.white)
-                }
+        VStack(spacing: 10) {
+            // Logo + 提示
+            Image(systemName: "waveform.circle.fill")
+                .font(.system(size: 30))
+                .foregroundStyle(
+                    LinearGradient(colors: [.purple, .blue], startPoint: .topLeading, endPoint: .bottomTrailing)
+                )
+            
+            Text(promptText)
+                .font(.caption2)
+                .foregroundColor(.gray)
+                .multilineTextAlignment(.center)
+                .lineLimit(2)
+            
+            // Sign in with Apple
+            SignInWithAppleButton(.signIn) { request in
+                request.requestedScopes = [.fullName, .email]
+            } onCompletion: { result in
+                handleSignIn(result)
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 12)
+            .frame(height: 40)
+            .cornerRadius(8)
+            
+            if let error = errorMessage {
+                Text(error)
+                    .font(.caption2)
+                    .foregroundColor(.red)
+            }
+            
+            if isLoading {
+                ProgressView()
+                    .tint(.white)
+            }
         }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
     }
     
     private func handleSignIn(_ result: Result<ASAuthorization, Error>) {

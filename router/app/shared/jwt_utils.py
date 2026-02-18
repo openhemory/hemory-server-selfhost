@@ -14,12 +14,13 @@ from app.shared.logger import setup_logger
 logger = setup_logger("jwt_utils")
 
 
-def generate_access_token(user_id: str) -> str:
+def generate_access_token(user_id: str, session_id: str) -> str:
     """
     生成 JWT access token (RS256)
     
     Args:
         user_id: 内部用户 ID
+        session_id: 当前登录 session 的 UUID (必填)
         
     Returns:
         JWT access token (string)
@@ -29,6 +30,9 @@ def generate_access_token(user_id: str) -> str:
     if not config.jwt_private_key:
         raise ValueError("JWT_PRIVATE_KEY not configured")
     
+    if not session_id:
+        raise ValueError("session_id is required")
+    
     now = int(time.time())
     payload = {
         "sub": user_id,
@@ -36,7 +40,9 @@ def generate_access_token(user_id: str) -> str:
         "aud": "hemory",
         "iat": now,
         "exp": now + config.access_token_ttl,
-        "jti": str(uuid.uuid4())
+        "jti": str(uuid.uuid4()),
+        "sid": session_id,
+        "vault_url": config.default_vault_url,
     }
     
     # 加载 RSA 私钥

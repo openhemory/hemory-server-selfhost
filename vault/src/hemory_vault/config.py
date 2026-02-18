@@ -7,13 +7,35 @@ from __future__ import annotations
 
 import logging
 import os
+from enum import Enum
 from pathlib import Path
 from typing import Literal, Optional
 
-from pydantic import Field
+from pydantic import BaseModel, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 logger = logging.getLogger(__name__)
+
+
+class EndpointType(str, Enum):
+    """Vault endpoint type for client selection."""
+    TUNNEL = "tunnel"
+    LAN = "lan"
+    LOOPBACK = "loopback"
+
+
+class EndpointConfig(BaseModel):
+    """A single vault endpoint declaration."""
+    url: str = Field(..., description="Endpoint URL (http/https)")
+    type: EndpointType = Field(..., description="Endpoint type")
+
+    @field_validator("url")
+    @classmethod
+    def validate_url(cls, v: str) -> str:
+        v = v.rstrip("/")
+        if not v.startswith(("http://", "https://")):
+            raise ValueError(f"Endpoint URL must start with http:// or https://, got: {v}")
+        return v
 
 
 class VaultConfig(BaseSettings):
@@ -37,8 +59,8 @@ class VaultConfig(BaseSettings):
     )
 
     # --- Server ---
-    host: str = Field(default="127.0.0.1", description="Ingest API listen host")
-    port: int = Field(default=8300, description="Ingest API listen port")
+    host: str = Field(default="0.0.0.0", description="Ingest API listen host")
+    port: int = Field(default=8034, description="Ingest API listen port")
 
     # --- Authentication ---
     ingest_secret: Optional[str] = Field(
@@ -46,12 +68,26 @@ class VaultConfig(BaseSettings):
         description="Shared secret for ingest API authentication (legacy). None = no auth.",
     )
     router_jwks_url: str = Field(
-        default="http://127.0.0.1:8033/api/v1/auth/.well-known/jwks.json",
+        default="https://hemory.net/api/v1/auth/.well-known/jwks.json",
         description="Router JWKS endpoint URL for JWT verification",
     )
     jwt_auth_enabled: bool = Field(
         default=True,
         description="Enable JWT-based auth (replaces ingest_secret when True)",
+    )
+
+    # --- Session Validation ---
+    session_validate_enabled: bool = Field(
+        default=False,
+        description="Enable session callback validation for write operations",
+    )
+    router_session_validate_url: str = Field(
+        default="https://hemory.net/api/v1/auth/session/validate",
+        description="Router session validate endpoint URL",
+    )
+    router_service_token: str = Field(
+        default="",
+        description="Service token for Router session validate callback",
     )
 
     # --- Voiceprint ---
@@ -90,6 +126,28 @@ class VaultConfig(BaseSettings):
     retention_days: Optional[int] = Field(
         default=None,
         description="Auto-cleanup conversations older than N days. None = keep all.",
+    )
+
+    # --- Vault Registration ---
+    vault_id: Optional[str] = Field(
+        default=None,
+        description="Vault instance ID (UUID). Auto-generated if not set.",
+    )
+    registration_enabled: bool = Field(
+        default=True,
+        description="Enable vault endpoint registration with Router",
+    )
+    registration_endpoints: list[EndpointConfig] = Field(
+        default_factory=list,
+        description="Additional endpoints to register (e.g., custom tunnel addresses)",
+    )
+    router_url: str = Field(
+        default="https://hemory.net",
+        description="Router base URL for registration API",
+    )
+    router_public_url: str = Field(
+        default="https://hemory.net",
+        description="Router public URL for constructing tunnel endpoint (https://hemory.net/vault/{vaultId})",
     )
 
 

@@ -61,10 +61,22 @@ class Config(BaseSettings):
     refresh_token_ttl: int = 2592000  # 30 天
     
     # Apple 认证配置
-    apple_bundle_id: str = "com.hemory.app"  # 支持逗号分隔多个 Bundle ID
+    apple_bundle_id: str = "com.hemory.app,com.hemory.app.watch"  # 支持逗号分隔多个 Bundle ID
     apple_pass_through: bool = False
     auth_whitelist_enabled: bool = False
     login_mock: bool = False  # 开发模式：跳过 Apple 验证，使用 /auth/dev-login
+    
+    # Vault 地址发现
+    default_vault_url: str = "https://hemory.net"
+    
+    # Router 公网地址（用于构造反向代理 URL）
+    router_public_url: str = "https://hemory.net"
+    
+    # Service token（用于 Vault 回调验证）
+    service_token: str = ""
+    
+    # 显式开关：允许 Vault 注册跳过 SERVICE_TOKEN 校验（仅本地开发用）
+    vault_register_no_auth: bool = False
     
     @property
     def apple_bundle_ids(self) -> list[str]:
@@ -127,6 +139,10 @@ def _yaml_to_config_kwargs(yaml_data: dict) -> dict:
         kwargs["refresh_token_ttl"] = auth["token_ttl"]
     if "token_secret" in auth:
         kwargs["token_secret"] = _resolve_env_vars(auth["token_secret"])
+    if "default_vault_url" in auth:
+        kwargs["default_vault_url"] = _resolve_env_vars(auth["default_vault_url"])
+    if "service_token" in auth:
+        kwargs["service_token"] = _resolve_env_vars(auth["service_token"])
 
     # ── redis ──
     redis_cfg = yaml_data.get("redis", {})
@@ -206,7 +222,7 @@ def load_config() -> Config:
         access_token_ttl = int(env("ACCESS_TOKEN_TTL", yaml_kwargs.get("access_token_ttl", 900)))
         refresh_token_ttl = int(env("REFRESH_TOKEN_TTL", yaml_kwargs.get("refresh_token_ttl", 2592000)))
 
-        apple_bundle_id = env("APPLE_BUNDLE_ID", yaml_kwargs.get("apple_bundle_id", "com.hemory.app"))
+        apple_bundle_id = env("APPLE_BUNDLE_ID", yaml_kwargs.get("apple_bundle_id", "com.hemory.app,com.hemory.app.watch"))
 
         apple_pass_env = os.getenv("APPLE_PASS_THROUGH")
         apple_pass_through = (
@@ -224,6 +240,16 @@ def load_config() -> Config:
         login_mock = (
             login_mock_env.lower() == "true" if login_mock_env is not None
             else yaml_kwargs.get("login_mock", False)
+        )
+
+        default_vault_url = env("DEFAULT_VAULT_URL", yaml_kwargs.get("default_vault_url", "https://hemory.net"))
+        router_public_url = env("ROUTER_PUBLIC_URL", yaml_kwargs.get("router_public_url", "https://hemory.net"))
+        service_token = env("SERVICE_TOKEN", yaml_kwargs.get("service_token", ""))
+        
+        vault_register_no_auth_env = os.getenv("VAULT_REGISTER_NO_AUTH")
+        vault_register_no_auth = (
+            vault_register_no_auth_env.lower() == "true" if vault_register_no_auth_env is not None
+            else yaml_kwargs.get("vault_register_no_auth", False)
         )
 
         # ── 嵌套配置：env var > yaml > default ──
@@ -296,6 +322,10 @@ def load_config() -> Config:
             apple_pass_through=apple_pass_through,
             auth_whitelist_enabled=auth_whitelist_enabled,
             login_mock=login_mock,
+            default_vault_url=default_vault_url,
+            router_public_url=router_public_url,
+            service_token=service_token,
+            vault_register_no_auth=vault_register_no_auth,
             redis=redis,
             azure=azure,
             supabase=supabase,

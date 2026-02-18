@@ -2,11 +2,7 @@
 
 > 摘要生成，vault 自行调用 LLM 生成会话摘要和上下文（从 Router 移入 vault）
 
-## Purpose
-
-管理 LLM 驱动的会话摘要和上下文自动生成，支持多种 LLM 提供商配置和摘要重新生成。
-
-## Requirements
+## ADDED Requirements
 
 ### Requirement: 会话摘要自动生成
 vault SHALL 在新会话数据摄入并完成声纹匹配后，自动调用 LLM 生成摘要。

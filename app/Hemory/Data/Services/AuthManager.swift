@@ -139,6 +139,11 @@ actor AuthManager {
         try keychain.saveAccessToken(response.accessToken)
         cachedAccessToken = response.accessToken
         
+        // 缓存 vault endpoint（动态 Vault 地址发现）
+        if let vaultEndpoint = response.vaultEndpoint {
+            try? keychain.saveVaultEndpoint(vaultEndpoint)
+        }
+        
         let user = User(appleUserId: response.userId, name: name.isEmpty ? nil : name, email: email)
         try keychain.saveUserData(user)
         cachedUser = user
@@ -150,7 +155,9 @@ actor AuthManager {
         await MainActor.run {
             WatchConnectivityService.shared.syncTokensToWatch(
                 accessToken: response.accessToken,
-                refreshToken: response.refreshToken
+                refreshToken: response.refreshToken,
+                userId: response.userId,
+                vaultEndpoint: response.vaultEndpoint
             )
         }
         
@@ -206,8 +213,19 @@ actor AuthManager {
         }
         
         try? keychain.clearAllAuthData()
+        try? keychain.deleteVaultEndpoint()
         cachedAccessToken = nil
         cachedUser = nil
+    }
+    
+    // MARK: - Vault Endpoint
+    
+    /// 获取 Vault API 地址（从 Keychain 缓存读取，为空时返回默认值）
+    func getVaultEndpoint() -> String {
+        if let endpoint = try? keychain.getVaultEndpoint(), !endpoint.isEmpty {
+            return endpoint
+        }
+        return "https://hemory.net"
     }
     
     // MARK: - Backend API Calls
@@ -294,6 +312,7 @@ struct TokenResponse: Codable {
     let tokenType: String
     let expiresIn: Int
     let userId: String
+    let vaultEndpoint: String?
 }
 
 enum AuthError: Error, LocalizedError, Equatable {

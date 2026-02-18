@@ -3,7 +3,6 @@
 //  Hemory Watch App
 //
 //  日志查看界面
-//  日志自动同步到 iCloud Drive
 //
 
 import SwiftUI
@@ -13,7 +12,6 @@ struct LogViewerView: View {
     @State private var selectedDate = Date()
     @State private var logContent: String = ""
     @State private var availableDates: [Date] = []
-    @State private var showSyncConfirm = false
     
     private let logManager = LogManager.shared
     private let displayDateFormatter: DateFormatter = {
@@ -43,11 +41,6 @@ struct LogViewerView: View {
             loadAvailableDates()
             loadLogContent()
         }
-        .alert("Synced", isPresented: $showSyncConfirm) {
-            Button("OK", role: .cancel) { }
-        } message: {
-            Text("Logs synced to iCloud")
-        }
     }
     
     // MARK: - Header
@@ -65,20 +58,6 @@ struct LogViewerView: View {
                 .foregroundColor(.white)
             
             Spacer()
-            
-            // Sync to iCloud button
-            Button {
-                logManager.forceSync()
-                showSyncConfirm = true
-            } label: {
-                Image(systemName: "icloud.and.arrow.up")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundColor(AuraTheme.softGreen)
-                    .frame(width: 32, height: 32)
-                    .background(Color.white.opacity(0.08))
-                    .clipShape(Circle())
-            }
-            .buttonStyle(.plain)
         }
         .padding(.horizontal, 12)
         .padding(.top, -30)

@@ -14,7 +14,6 @@ final class BackgroundTaskManager: Sendable {
     
     static let speechRecognitionTaskId = "com.hemory.speechRecognition"
     static let dataSyncTaskId = "com.hemory.dataSync"
-    static let watchFileSyncTaskId = "com.hemory.watchFileSync"
     
     private let logger = Logger(subsystem: "app.hemory", category: "BackgroundTask")
     
@@ -35,13 +34,6 @@ final class BackgroundTaskManager: Sendable {
             using: nil
         ) { task in
             self.handleDataSyncTask(task as! BGAppRefreshTask)
-        }
-        
-        BGTaskScheduler.shared.register(
-            forTaskWithIdentifier: Self.watchFileSyncTaskId,
-            using: nil
-        ) { task in
-            self.handleWatchFileSyncTask(task as! BGProcessingTask)
         }
         
         logger.info("Background tasks registered")
@@ -71,20 +63,6 @@ final class BackgroundTaskManager: Sendable {
             logger.info("Data sync task scheduled")
         } catch {
             logger.error("Failed to schedule data sync task: \(error.localizedDescription)")
-        }
-    }
-    
-    func scheduleWatchFileSyncTask() {
-        let request = BGProcessingTaskRequest(identifier: Self.watchFileSyncTaskId)
-        request.requiresNetworkConnectivity = false
-        request.requiresExternalPower = false
-        request.earliestBeginDate = Date(timeIntervalSinceNow: 60)
-        
-        do {
-            try BGTaskScheduler.shared.submit(request)
-            logger.info("Watch file sync task scheduled")
-        } catch {
-            logger.error("Failed to schedule watch file sync task: \(error.localizedDescription)")
         }
     }
     
@@ -142,60 +120,6 @@ final class BackgroundTaskManager: Sendable {
         }
     }
     
-    private func handleWatchFileSyncTask(_ task: BGProcessingTask) {
-        logger.info("Handling watch file sync background task")
-        
-        task.expirationHandler = {
-            Task { await TaskQueueService.shared.pause() }
-            task.setTaskCompleted(success: false)
-        }
-        
-        Task {
-            let tasks = await TaskQueueService.shared.getAllTasks()
-            let watchSyncTasks = tasks.filter { $0.type == .watchFileSync && $0.status == .pending }
-            
-            if watchSyncTasks.isEmpty {
-                task.setTaskCompleted(success: true)
-                return
-            }
-            
-            logger.info("Found \(watchSyncTasks.count) pending watch sync tasks")
-            
-            await TaskQueueService.shared.resume()
-            
-            // Wait for tasks to complete or timeout
-            var completedCount = 0
-            let totalCount = watchSyncTasks.count
-            
-            for await event in await TaskQueueService.shared.events {
-                switch event {
-                case .taskCompleted(let taskId):
-                    if watchSyncTasks.contains(where: { $0.id == taskId }) {
-                        completedCount += 1
-                        if completedCount >= totalCount {
-                            task.setTaskCompleted(success: true)
-                            return
-                        }
-                    }
-                case .taskFailed(let taskId, _):
-                    if watchSyncTasks.contains(where: { $0.id == taskId }) {
-                        completedCount += 1
-                        if completedCount >= totalCount {
-                            task.setTaskCompleted(success: true)
-                            scheduleWatchFileSyncTask()
-                            return
-                        }
-                    }
-                case .queueEmpty:
-                    task.setTaskCompleted(success: true)
-                    return
-                default:
-                    break
-                }
-            }
-        }
-    }
-    
     // MARK: - App 生命周期
     
     func handleAppDidEnterBackground() {
@@ -208,10 +132,6 @@ final class BackgroundTaskManager: Sendable {
             
             if tasks.contains(where: { ($0.type == .cloudUpload || $0.type == .cloudDownload) && $0.status == .pending }) {
                 scheduleDataSyncTask()
-            }
-            
-            if tasks.contains(where: { $0.type == .watchFileSync && $0.status == .pending }) {
-                scheduleWatchFileSyncTask()
             }
         }
     }

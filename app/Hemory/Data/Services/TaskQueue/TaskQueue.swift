@@ -13,7 +13,6 @@ enum TaskType: String, Codable, Sendable {
     case recordingCardConnect   // 录音卡连接
     case recordingCardFileList  // 录音卡文件列表
     case recordingCardSync      // 录音卡文件同步
-    case watchFileSync          // Watch 文件同步
 }
 
 // MARK: - 任务状态
@@ -178,9 +177,6 @@ struct AnyQueueableTask: Codable, Identifiable, Sendable {
             return task
         case .recordingCardSync:
             guard let task = decode(as: RecordingCardSyncTask.self) else { throw TaskError.decodingFailed }
-            return task
-        case .watchFileSync:
-            guard let task = decode(as: WatchFileSyncTask.self) else { throw TaskError.decodingFailed }
             return task
         }
     }
@@ -743,103 +739,56 @@ actor TaskQueueService {
         guard FileManager.default.fileExists(atPath: persistenceURL.path) else { return }
         do {
             let data = try Data(contentsOf: persistenceURL)
-            queue = try JSONDecoder().decode([AnyQueueableTask].self, from: data)
+            
+            // 尝试整体解码
+            if let tasks = try? JSONDecoder().decode([AnyQueueableTask].self, from: data) {
+                queue = tasks
+            } else {
+                // 整体解码失败（可能包含已删除的枚举类型），逐元素容错解码
+                print("[TaskQueue] Bulk restore failed, attempting per-task migration")
+                
+                guard let jsonArray = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+                    print("[TaskQueue] Cannot parse task_queue.json as array")
+                    return
+                }
+                
+                var migratedTasks: [AnyQueueableTask] = []
+                var skippedCount = 0
+                
+                for (index, taskDict) in jsonArray.enumerated() {
+                    guard let taskData = try? JSONSerialization.data(withJSONObject: taskDict),
+                          let task = try? JSONDecoder().decode(AnyQueueableTask.self, from: taskData) else {
+                        // 无法解码（如已删除的 watchFileSync 类型），跳过
+                        if let taskType = taskDict["type"] as? String {
+                            print("[TaskQueue] Skipping unsupported task type '\(taskType)' at index \(index)")
+                        } else {
+                            print("[TaskQueue] Skipping malformed task at index \(index)")
+                        }
+                        skippedCount += 1
+                        continue
+                    }
+                    migratedTasks.append(task)
+                }
+                
+                queue = migratedTasks
+                
+                if skippedCount > 0 {
+                    print("[TaskQueue] Migration complete: restored \(migratedTasks.count) tasks, skipped \(skippedCount) obsolete tasks")
+                    // 立即持久化迁移后的队列，避免下次启动重复迁移
+                    persist()
+                }
+            }
+            
+            // 重置 running 状态为 pending
             for i in queue.indices where queue[i].status == .running {
                 queue[i].status = .pending
             }
+            
             if queue.contains(where: { $0.status == .pending }) {
                 Task { await processNext() }
             }
         } catch {
             print("[TaskQueue] Restore failed: \(error)")
-        }
-    }
-}
-
-// MARK: - Watch 文件同步任务
-
-struct WatchFileSyncTask: QueueableTask {
-    var base: BaseTaskData
-    let fileName: String
-    let fileSize: Int64
-    let createdAt: Date
-    
-    var id: UUID { base.id }
-    var type: TaskType { .watchFileSync }
-    var priority: TaskPriority { base.priority }
-    var status: TaskStatus { get { base.status } set { base.status = newValue } }
-    var progress: Double { get { base.progress } set { base.progress = newValue } }
-    var retryCount: Int { get { base.retryCount } set { base.retryCount = newValue } }
-    var maxRetries: Int { base.maxRetries }
-    var taskCreatedAt: Date { base.createdAt }
-    var errorMessage: String? { get { base.errorMessage } set { base.errorMessage = newValue } }
-    
-    init(fileName: String, fileSize: Int64, createdAt: Date, priority: TaskPriority = .normal) {
-        self.base = BaseTaskData(priority: priority, maxRetries: 5)
-        self.fileName = fileName
-        self.fileSize = fileSize
-        self.createdAt = createdAt
-    }
-    
-    func execute(onProgress: @escaping @Sendable (Double) -> Void) async throws {
-        onProgress(0.1)
-        
-        let name = fileName
-        
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            Task { @MainActor in
-                let service = WatchConnectivityService.shared
-                
-                // Check if file already exists locally
-                let localFiles = service.receivedRecordings
-                if localFiles.contains(where: { $0.fileName == name }) {
-                    print("[WatchSyncTask] File already synced: \(name)")
-                    onProgress(1.0)
-                    continuation.resume()
-                    return
-                }
-                
-                // Check if Watch is reachable
-                guard service.isReachable else {
-                    continuation.resume(throwing: TaskError.networkError("Watch not reachable"))
-                    return
-                }
-                
-                // Setup completion handler
-                var observerToken: NSObjectProtocol?
-                var timeoutTask: Task<Void, Never>?
-                
-                observerToken = NotificationCenter.default.addObserver(
-                    forName: .watchFileReceived,
-                    object: nil,
-                    queue: .main
-                ) { notification in
-                    if let receivedName = notification.userInfo?["fileName"] as? String,
-                       receivedName == name {
-                        timeoutTask?.cancel()
-                        if let token = observerToken {
-                            NotificationCenter.default.removeObserver(token)
-                        }
-                        onProgress(1.0)
-                        continuation.resume()
-                    }
-                }
-                
-                // Setup timeout (5 minutes for large files)
-                timeoutTask = Task {
-                    try? await Task.sleep(nanoseconds: 5 * 60 * 1_000_000_000)
-                    if !Task.isCancelled {
-                        if let token = observerToken {
-                            NotificationCenter.default.removeObserver(token)
-                        }
-                        continuation.resume(throwing: TaskError.timeout)
-                    }
-                }
-                
-                // Request file from Watch
-                onProgress(0.2)
-                service.requestFileFromWatch(fileName: name)
-            }
         }
     }
 }

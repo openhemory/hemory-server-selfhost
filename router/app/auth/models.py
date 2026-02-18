@@ -40,6 +40,7 @@ class TokenResponse(CamelModel):
     token_type: str = Field(default="Bearer", description="Token 类型")
     expires_in: int = Field(..., description="access_token 过期时间（秒）")
     user_id: str = Field(..., description="内部用户 ID")
+    vault_endpoint: str = Field(..., description="Vault API 地址")
 
 
 class RefreshTokenRequest(BaseModel):
@@ -59,6 +60,17 @@ class AuthSessionResponse(CamelModel):
     user_id: str
     created_at: int
     last_active_at: int
+
+
+class SessionValidateRequest(BaseModel):
+    """Session 验证请求（Vault 内部调用）"""
+    session_id: str = Field(..., description="Auth session ID")
+
+
+class SessionValidateResponse(CamelModel):
+    """Session 验证响应"""
+    valid: bool = Field(..., description="Session 是否有效")
+    user_id: str | None = Field(None, description="用户 ID（仅 valid=true 时返回）")
 
 
 # ── Transcription Session 模型 ──────────────────────────────────────────

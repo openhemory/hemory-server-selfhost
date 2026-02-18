@@ -2,7 +2,7 @@
 //  NetworkUploadService.swift
 //  Hemory
 //
-//  网络上传服务 - 直接上传到 Azure Blob
+//  网络上传服务 - 文件上传
 //
 
 import Foundation

@@ -1,8 +1,8 @@
 """
 Auth Domain API - Apple ID 登录 + 会话管理
 """
-from fastapi import APIRouter, HTTPException, Depends, status
-from typing import Dict, Any
+from fastapi import APIRouter, HTTPException, Depends, Header, status
+from typing import Dict, Any, Optional
 import time
 import asyncio
 
@@ -15,11 +15,14 @@ from app.shared.logger import setup_logger
 from app.shared.jwt_utils import get_jwks, generate_access_token
 from app.auth.models import (
     AppleLoginRequest, TokenResponse, RefreshTokenRequest, AuthSessionResponse,
+    SessionValidateRequest, SessionValidateResponse,
     CreateSessionRequest, CreateSessionResponse,
     TranscribeStatusResponse, DevLoginRequest,
 )
 from app.auth.services import get_or_create_user
 from app.auth.apple_verifier import get_apple_verifier, AppleServiceError
+from app.vault.models import VaultEndpointListResponse, VaultEndpointItem
+from app.vault.services import get_endpoints_with_health, get_preferred_vault_url
 import uuid
 import hashlib
 import secrets
@@ -151,22 +154,25 @@ async def apple_login(request: AppleLoginRequest):
     
     # 4-7. JWT 签名和 session 创建（Apple 验证成功后）
     try:
-        # 4. 生成 JWT access token
-        access_token = generate_access_token(user_id)
+        # 4. 生成 session_id
+        session_id = str(uuid.uuid4())
         
-        # 5. 生成 opaque refresh token
+        # 5. 生成 JWT access token（包含 session_id）
+        access_token = generate_access_token(user_id, session_id)
+        
+        # 6. 生成 opaque refresh token
         refresh_token = f"hrt_{secrets.token_urlsafe(48)}"
         refresh_token_hash = hashlib.sha256(refresh_token.encode()).hexdigest()
         
-        # 6. 创建 auth session
-        session_id = str(uuid.uuid4())
+        # 7. 创建 auth session
         redis_service.create_auth_session(
             session_id=session_id,
             user_id=user_id,
-            refresh_token_hash=refresh_token_hash
+            refresh_token_hash=refresh_token_hash,
+            vault_endpoint=config.default_vault_url
         )
         
-        # 7. 存储 refresh token
+        # 8. 存储 refresh token
         redis_service.store_refresh_token(
             token_hash=refresh_token_hash,
             user_id=user_id,
@@ -175,12 +181,22 @@ async def apple_login(request: AppleLoginRequest):
         
         logger.info(f"Login successful for user: {user_id}")
         
+        # Get preferred vault URL (tunnel > lan > loopback)
+        vault_url, fallback_url = get_preferred_vault_url()
+        vault_endpoint = vault_url if vault_url else fallback_url
+        
+        logger.info(
+            "Login successful: user_id=%s, session_id=%s, vault_endpoint=%s (preferred=%s, fallback=%s)",
+            user_id[:16], session_id, vault_endpoint, vault_url, fallback_url,
+        )
+        
         return TokenResponse(
             access_token=access_token,
             refresh_token=refresh_token,
             token_type="Bearer",
             expires_in=config.access_token_ttl,
-            user_id=user_id
+            user_id=user_id,
+            vault_endpoint=vault_endpoint,
         )
     except Exception as e:
         logger.error(f"Login failed (JWT signing): {type(e).__name__}: {str(e)}")
@@ -228,19 +244,22 @@ async def dev_login(request: DevLoginRequest):
         )
         user_id = user["user_id"]
         
-        # 生成 JWT access token
-        access_token = generate_access_token(user_id)
+        # 生成 session_id
+        session_id = str(uuid.uuid4())
+        
+        # 生成 JWT access token（包含 session_id）
+        access_token = generate_access_token(user_id, session_id)
         
         # 生成 opaque refresh token
         refresh_token = f"hrt_{secrets.token_urlsafe(48)}"
         refresh_token_hash = hashlib.sha256(refresh_token.encode()).hexdigest()
         
         # 创建 auth session
-        session_id = str(uuid.uuid4())
         redis_service.create_auth_session(
             session_id=session_id,
             user_id=user_id,
-            refresh_token_hash=refresh_token_hash
+            refresh_token_hash=refresh_token_hash,
+            vault_endpoint=config.default_vault_url
         )
         
         # 存储 refresh token
@@ -252,12 +271,22 @@ async def dev_login(request: DevLoginRequest):
         
         logger.warning(f"Dev login successful for user: {user_id} (LOGIN_MOCK mode)")
         
+        # Get preferred vault URL
+        vault_url, fallback_url = get_preferred_vault_url()
+        vault_endpoint = vault_url if vault_url else fallback_url
+        
+        logger.warning(
+            "Dev login vault endpoint: user_id=%s, session_id=%s, vault_endpoint=%s (preferred=%s, fallback=%s)",
+            user_id[:16], session_id, vault_endpoint, vault_url, fallback_url,
+        )
+        
         return TokenResponse(
             access_token=access_token,
             refresh_token=refresh_token,
             token_type="Bearer",
             expires_in=config.access_token_ttl,
-            user_id=user_id
+            user_id=user_id,
+            vault_endpoint=vault_endpoint,
         )
         
     except Exception as e:
@@ -325,8 +354,8 @@ async def refresh_token(request: RefreshTokenRequest):
                 detail={"error": "SESSION_NOT_FOUND", "message": "Session expired"}
             )
         
-        # 5. 生成新的 access token
-        new_access_token = generate_access_token(user_id)
+        # 5. 生成新的 access token（保持相同 session_id）
+        new_access_token = generate_access_token(user_id, session_id)
         
         # 6. 生成新的 refresh token (rotation)
         new_refresh_token = f"hrt_{secrets.token_urlsafe(48)}"
@@ -344,12 +373,22 @@ async def refresh_token(request: RefreshTokenRequest):
         
         logger.info(f"Token refreshed for user: {user_id}")
         
+        # Get preferred vault URL
+        vault_url, fallback_url = get_preferred_vault_url()
+        vault_endpoint = vault_url if vault_url else fallback_url
+        
+        logger.info(
+            "Token refreshed: user_id=%s, session_id=%s, vault_endpoint=%s (preferred=%s, fallback=%s)",
+            user_id[:16], session_id, vault_endpoint, vault_url, fallback_url,
+        )
+        
         return TokenResponse(
             access_token=new_access_token,
             refresh_token=new_refresh_token,
             token_type="Bearer",
             expires_in=config.access_token_ttl,
-            user_id=user_id
+            user_id=user_id,
+            vault_endpoint=vault_endpoint,
         )
         
     except HTTPException:
@@ -395,6 +434,119 @@ async def logout(user_id: str = Depends(verify_token)):
 
 
 # ── Auth Session Query ──────────────────────────────────────────
+
+@router.get("/auth/session/vault-endpoint", response_model=VaultEndpointListResponse)
+async def get_vault_endpoint(user_id: str = Depends(verify_token)):
+    """
+    查询当前用户对应的 Vault endpoint 列表
+    
+    - 需要认证
+    - 返回已注册 Vault 的 endpoint 列表（含健康状态）
+    - 如果无注册 Vault，返回空列表 + fallbackUrl
+    """
+    from app.shared.redis import RedisService
+    
+    logger.info("Vault endpoint query: user_id=%s", user_id[:16])
+    
+    redis_service = RedisService()
+    registries = redis_service.list_vault_registries()
+    
+    if not registries:
+        # No vault registered
+        logger.info(
+            "No vault registered, returning fallback: user_id=%s, fallback=%s",
+            user_id[:16], config.default_vault_url,
+        )
+        return VaultEndpointListResponse(
+            vault_id=None,
+            endpoints=[],
+            registered_at=None,
+            fallback_url=config.default_vault_url,
+        )
+    
+    # Use first registered vault
+    registry = registries[0]
+    vault_id = registry.get("vault_id")
+    registered_at = registry.get("registered_at")
+    
+    logger.info(
+        "Found vault registry: user_id=%s, vault_id=%s, registered_at=%s",
+        user_id[:16], vault_id[:16] if vault_id else "unknown", registered_at,
+    )
+    
+    # Get endpoints with health status (includes Router proxy URL from registry)
+    endpoints_data = await get_endpoints_with_health(vault_id)
+    endpoints = [
+        VaultEndpointItem(
+            url=ep["url"],
+            type=ep["type"],
+            healthy=ep["healthy"],
+        )
+        for ep in endpoints_data
+    ]
+    
+    ep_summary = ", ".join(
+        f"{ep.type}={ep.url}(healthy={ep.healthy})" for ep in endpoints
+    )
+    logger.info(
+        "Returning vault endpoints: user_id=%s, vault_id=%s, "
+        "endpoints_count=%d, endpoints=[%s], fallback=%s",
+        user_id[:16], vault_id[:16] if vault_id else "unknown",
+        len(endpoints), ep_summary, config.default_vault_url,
+    )
+    
+    return VaultEndpointListResponse(
+        vault_id=vault_id,
+        endpoints=endpoints,
+        registered_at=registered_at,
+        fallback_url=config.default_vault_url,
+    )
+
+
+@router.post("/auth/session/validate", response_model=SessionValidateResponse)
+async def validate_session(
+    request: SessionValidateRequest,
+    x_service_token: Optional[str] = Header(None)
+):
+    """
+    验证 session 是否有效（Vault 内部调用）
+    
+    - 使用 X-Service-Token 进行服务间认证
+    - 查询 Redis 中 session 状态
+    """
+    # Service token 认证
+    if not config.service_token:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={"error": "SERVICE_NOT_CONFIGURED", "message": "Session validation service not configured"}
+        )
+    
+    if not x_service_token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail={"error": "MISSING_SERVICE_TOKEN", "message": "Missing X-Service-Token header"}
+        )
+    
+    if x_service_token != config.service_token:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={"error": "INVALID_SERVICE_TOKEN", "message": "Invalid service token"}
+        )
+    
+    # 查询 session
+    session = redis_service.get_auth_session(request.session_id)
+    
+    if session:
+        return SessionValidateResponse(
+            valid=True,
+            user_id=session["user_id"]
+        )
+    else:
+        return SessionValidateResponse(
+            valid=False,
+            user_id=None
+        )
+
 
 @router.get("/auth/session", response_model=AuthSessionResponse)
 async def get_auth_session(user_id: str = Depends(verify_token)):

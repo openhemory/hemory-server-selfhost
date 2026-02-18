@@ -30,11 +30,6 @@ class StorageManager {
         appSupportDirectory.appendingPathComponent("recordings", isDirectory: true)
     }
     
-    /// 上传快照目录（用于 15 分钟上传的临时副本）
-    var uploadSnapshotsDirectory: URL {
-        appSupportDirectory.appendingPathComponent("upload_snapshots", isDirectory: true)
-    }
-    
     /// 临时文件目录（与录音目录相同，临时文件以 _ 开头）
     var tempDirectory: URL {
         recordingsDirectory
@@ -43,16 +38,6 @@ class StorageManager {
     /// 录音列表文件
     var recordingsListURL: URL {
         appSupportDirectory.appendingPathComponent("recordings.json")
-    }
-    
-    /// 同步队列文件
-    var syncQueueURL: URL {
-        appSupportDirectory.appendingPathComponent("sync_queue.json")
-    }
-    
-    /// 同步日志文件
-    var syncLogURL: URL {
-        appSupportDirectory.appendingPathComponent("sync_log.json")
     }
     
     // MARK: - 初始化
@@ -79,13 +64,6 @@ class StorageManager {
                 try excludeFromBackup(url: recordingsDirectory)
                 print("📁 [Storage] Created recordings directory")
             }
-            
-            // 创建上传快照目录
-            if !fm.fileExists(atPath: uploadSnapshotsDirectory.path) {
-                try fm.createDirectory(at: uploadSnapshotsDirectory, withIntermediateDirectories: true)
-                try excludeFromBackup(url: uploadSnapshotsDirectory)
-                print("📁 [Storage] Created upload snapshots directory")
-            }
         } catch {
             print("❌ [Storage] Failed to create directories: \(error)")
         }
@@ -104,6 +82,11 @@ class StorageManager {
     /// 获取录音文件的完整路径（基于文件名）
     func recordingURL(for fileName: String) -> URL {
         recordingsDirectory.appendingPathComponent(fileName)
+    }
+    
+    /// 获取元数据文件路径（基于 baseName）
+    func metadataURL(for baseName: String) -> URL {
+        recordingsDirectory.appendingPathComponent("\(baseName).json")
     }
     
     /// 获取临时录音文件路径（录音中使用，以 _ 开头）
@@ -219,5 +202,30 @@ class StorageManager {
     /// 安全读取 JSON（失败返回 nil）
     func readJSONSafe<T: Decodable>(_ type: T.Type, from url: URL) -> T? {
         try? readJSON(type, from: url)
+    }
+    
+    // MARK: - 录音会话元数据
+    
+    /// 读取录音会话元数据
+    func readMetadata(for baseName: String) -> RecordingSessionMetadata? {
+        readJSONSafe(RecordingSessionMetadata.self, from: metadataURL(for: baseName))
+    }
+    
+    /// 写入录音会话元数据
+    func writeMetadata(_ metadata: RecordingSessionMetadata) {
+        do {
+            try writeJSON(metadata, to: metadataURL(for: metadata.sessionId))
+        } catch {
+            print("❌ [Storage] Failed to write metadata for \(metadata.sessionId): \(error)")
+        }
+    }
+    
+    /// 删除录音会话元数据文件
+    func deleteMetadata(for baseName: String) {
+        let url = metadataURL(for: baseName)
+        if FileManager.default.fileExists(atPath: url.path) {
+            try? FileManager.default.removeItem(at: url)
+            print("🗑️ [Storage] Deleted metadata: \(baseName).json")
+        }
     }
 }

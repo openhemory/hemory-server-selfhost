@@ -5,7 +5,7 @@
 //  录音数据模型
 //  - 文件命名: yyyyMMDD_HHmmss.m4a (主文件，不带后缀)
 //  - 分段命名: yyyyMMDD_HHmmss_01.m4a, yyyyMMDD_HHmmss_02.m4a (后续分段)
-//  - 55分钟自动切分
+//  - 30分钟自动分段
 //  - 完整元数据支持
 //
 
@@ -20,7 +20,7 @@ let RecordingMetadataSchemaVersion: Int = 1
 struct Recording: Identifiable, Codable {
     // MARK: - 核心标识
     let id: UUID                    // recordingID - 唯一主键
-    let fileName: String            // 文件名: rec_yyyyMMdd_HHmmss.m4a
+    let fileName: String            // 文件名: yyyyMMdd_HHmmss.m4a
     let createdAt: Date             // 录音创建时间
     
     // MARK: - 音频属性
@@ -34,11 +34,8 @@ struct Recording: Identifiable, Codable {
     let fileSize: Int64             // 文件大小（字节）
     let crc32: UInt32               // CRC32 校验值
     
-    // MARK: - 同步状态
-    var syncStatus: SyncStatus      // 同步状态
-    var lastSyncAttempt: Date?      // 上次同步尝试时间
-    var syncRetryCount: Int         // 同步重试次数
-    var syncError: String?          // 同步错误信息
+    // MARK: - 上传状态
+    var uploadStatus: UploadStatus  // 上传状态（独立追踪，不依赖队列）
     
     // MARK: - Schema
     let schemaVersion: Int          // 元数据版本
@@ -68,19 +65,14 @@ struct Recording: Identifiable, Codable {
         return String(format: "%d:%02d", minutes, seconds)
     }
     
-    /// 是否为大文件（>10MB，需要充电优先）
+    /// 是否为大文件（>10MB）
     var isLargeFile: Bool {
         fileSize > 10 * 1024 * 1024
     }
     
-    /// 是否可以重试同步
-    var canRetrySync: Bool {
-        syncRetryCount < 5 && syncStatus != .permanentFailure
-    }
-    
     /// 基础文件名（不含分段后缀和扩展名）
-    /// e.g., "rec_20260122_143000.m4a" -> "rec_20260122_143000"
-    /// e.g., "rec_20260122_143000_01.m4a" -> "rec_20260122_143000"
+    /// e.g., "20260122_143000.m4a" -> "20260122_143000"
+    /// e.g., "20260122_143000_01.m4a" -> "20260122_143000"
     var baseName: String {
         let nameWithoutExtension = fileName.replacingOccurrences(of: ".m4a", with: "")
         let pattern = "_\\d{2}$"
@@ -126,7 +118,8 @@ struct Recording: Identifiable, Codable {
         codec: String = "aac-lc",
         channels: Int = 1,
         fileSize: Int64,
-        crc32: UInt32
+        crc32: UInt32,
+        uploadStatus: UploadStatus = .pending
     ) {
         self.id = id
         self.fileName = fileName
@@ -138,29 +131,33 @@ struct Recording: Identifiable, Codable {
         self.channels = channels
         self.fileSize = fileSize
         self.crc32 = crc32
-        self.syncStatus = .pending
-        self.lastSyncAttempt = nil
-        self.syncRetryCount = 0
-        self.syncError = nil
+        self.uploadStatus = uploadStatus
         self.schemaVersion = RecordingMetadataSchemaVersion
     }
     
-    // MARK: - 生成传输元数据
+    // MARK: - Codable (向后兼容)
     
-    /// 生成用于 WCSession.transferFile 的 metadata
-    func transferMetadata() -> [String: Any] {
-        return [
-            "recordingID": id.uuidString,
-            "fileName": fileName,
-            "fileSize": fileSize,
-            "crc32": crc32,
-            "createdAt": createdAt.timeIntervalSince1970,
-            "duration": duration,
-            "sampleRate": sampleRate,
-            "bitRate": bitRate,
-            "codec": codec,
-            "schemaVersion": schemaVersion
-        ]
+    enum CodingKeys: String, CodingKey {
+        case id, fileName, createdAt, duration, sampleRate, bitRate, codec, channels
+        case fileSize, crc32, uploadStatus, schemaVersion
+    }
+    
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        fileName = try container.decode(String.self, forKey: .fileName)
+        createdAt = try container.decode(Date.self, forKey: .createdAt)
+        duration = try container.decode(TimeInterval.self, forKey: .duration)
+        sampleRate = try container.decode(Int.self, forKey: .sampleRate)
+        bitRate = try container.decode(Int.self, forKey: .bitRate)
+        codec = try container.decode(String.self, forKey: .codec)
+        channels = try container.decode(Int.self, forKey: .channels)
+        fileSize = try container.decode(Int64.self, forKey: .fileSize)
+        crc32 = try container.decode(UInt32.self, forKey: .crc32)
+        schemaVersion = try container.decode(Int.self, forKey: .schemaVersion)
+        
+        // 向后兼容：旧版 recordings.json 没有 uploadStatus 字段，缺省为 pending
+        uploadStatus = try container.decodeIfPresent(UploadStatus.self, forKey: .uploadStatus) ?? .pending
     }
     
     // MARK: - 静态方法
@@ -189,54 +186,12 @@ struct Recording: Identifiable, Codable {
     }
 }
 
-// MARK: - 同步状态
+// MARK: - Upload Status
 
-enum SyncStatus: String, Codable {
-    case pending            // 等待同步
-    case queued             // 已加入队列
-    case transferring       // 传输中
-    case waitingAck         // 等待确认
-    case synced             // 已同步
-    case failed             // 临时失败（可重试）
-    case permanentFailure   // 永久失败（文件缺失/多次校验失败）
-    
-    var displayName: String {
-        switch self {
-        case .pending: return "待同步"
-        case .queued: return "排队中"
-        case .transferring: return "传输中"
-        case .waitingAck: return "等待确认"
-        case .synced: return "已同步"
-        case .failed: return "同步失败"
-        case .permanentFailure: return "永久失败"
-        }
-    }
-    
-    var canSync: Bool {
-        switch self {
-        case .pending, .failed:
-            return true
-        default:
-            return false
-        }
-    }
-}
-
-// MARK: - ACK 响应模型
-
-struct SyncAckResponse: Codable {
-    let recordingID: String         // UUID 字符串
-    let sha256: String              // iPhone 计算的 SHA-256
-    let fileSize: Int64             // iPhone 接收的文件大小
-    let success: Bool               // 是否成功
-    let errorMessage: String?       // 错误信息
-    
-    /// 验证 ACK 是否匹配
-    func matches(recording: Recording) -> Bool {
-        return recordingID == recording.id.uuidString &&
-               fileSize == recording.fileSize &&
-               success
-    }
+enum UploadStatus: String, Codable {
+    case pending    // 待上传（已加入队列或等待重试）
+    case uploaded   // 已成功上传
+    case failed     // 上传失败（超过最大重试次数）
 }
 
 // MARK: - 录音列表存储结构
@@ -333,9 +288,16 @@ class RecordingManager: ObservableObject {
     func delete(recordingID: UUID) {
         guard let recording = self.recordings.first(where: { $0.id == recordingID }) else { return }
         let fileName = recording.fileName
+        let baseName = recording.baseName
+        let isMainRecording = recording.segmentIndex == 0
         
         // 先删除文件
         try? self.storage.deleteRecording(fileName: fileName)
+        
+        // 如果是主录音，删除元数据文件
+        if isMainRecording {
+            self.storage.deleteMetadata(for: baseName)
+        }
         
         // 再更新列表（在主线程）
         DispatchQueue.main.async {
@@ -345,40 +307,54 @@ class RecordingManager: ObservableObject {
         }
     }
     
+    /// 更新录音的上传状态
+    func updateUploadStatus(fileName: String, status: UploadStatus) {
+        DispatchQueue.main.async {
+            if let index = self.recordings.firstIndex(where: { $0.fileName == fileName }) {
+                self.recordings[index].uploadStatus = status
+                self.saveRecordings()
+                LogManager.shared.info(.network, "📤 [RecordingManager] Upload status for \(fileName): \(status.rawValue)")
+            }
+        }
+    }
+    
     /// 获取录音
     func get(recordingID: UUID) -> Recording? {
         recordings.first { $0.id == recordingID }
     }
+}
+
+// MARK: - Recording Session Metadata
+
+/// 录音会话元数据（存储为 {baseName}.json）
+struct RecordingSessionMetadata: Codable {
+    let schemaVersion: Int
+    let sessionId: String           // baseName (e.g., "20260129_143000")
+    let sessionStartTime: Date      // 会话开始时间
+    var segments: [SegmentMetadata] // 子录音数组
     
-    // MARK: - 同步状态更新
+    static let currentSchemaVersion = 1
     
-    /// 更新同步状态
-    func updateSyncStatus(recordingID: UUID, status: SyncStatus, error: String? = nil) {
-        DispatchQueue.main.async {
-            guard let index = self.recordings.firstIndex(where: { $0.id == recordingID }) else { return }
-            
-            self.recordings[index].syncStatus = status
-            self.recordings[index].lastSyncAttempt = Date()
-            
-            if status == .failed {
-                self.recordings[index].syncRetryCount += 1
-            }
-            
-            if let error = error {
-                self.recordings[index].syncError = error
-            }
-            
-            self.saveRecordings()
-        }
+    init(sessionId: String, sessionStartTime: Date, segments: [SegmentMetadata] = []) {
+        self.schemaVersion = Self.currentSchemaVersion
+        self.sessionId = sessionId
+        self.sessionStartTime = sessionStartTime
+        self.segments = segments
     }
+}
+
+/// 子录音元数据
+struct SegmentMetadata: Codable {
+    let segmentIndex: Int           // 0=主文件, 1+=子录音
+    let fileName: String            // 文件名
+    let createdAt: Date             // 创建时间
+    var duration: Int?              // 时长（秒），录音中为 nil
+    var fileSize: Int64?            // 文件大小（字节），录音中为 nil
+    var status: SegmentStatus       // 状态
     
-    /// 标记同步完成
-    func markSynced(recordingID: UUID) {
-        updateSyncStatus(recordingID: recordingID, status: .synced)
-    }
-    
-    /// 获取待同步的录音
-    func pendingRecordings() -> [Recording] {
-        recordings.filter { $0.syncStatus.canSync }
+    enum SegmentStatus: String, Codable {
+        case recording   // 录音中
+        case completed   // 已完成
+        case interrupted // 中断
     }
 }

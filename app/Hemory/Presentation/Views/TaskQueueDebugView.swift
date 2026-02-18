@@ -345,7 +345,6 @@ struct TaskQueueDebugView: View {
         case .recordingCardConnect: return "antenna.radiowaves.left.and.right"
         case .recordingCardFileList: return "list.bullet"
         case .recordingCardSync: return "arrow.triangle.2.circlepath"
-        case .watchFileSync: return "applewatch"
         }
     }
     
@@ -361,7 +360,6 @@ struct TaskQueueDebugView: View {
         case .recordingCardConnect: return "录音卡连接"
         case .recordingCardFileList: return "录音卡文件列表"
         case .recordingCardSync: return "录音卡同步"
-        case .watchFileSync: return "Watch 文件同步"
         }
     }
     

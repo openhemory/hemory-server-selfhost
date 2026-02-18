@@ -9,36 +9,41 @@ import SwiftUI
 import AVFoundation
 
 struct AuraPlaybackDetailView: View {
-    let group: RecordingGroup
+    let groupId: UUID
     @ObservedObject var viewModel: RecordingViewModel
     var onDelete: (() -> Void)?
-    var onSync: (() -> Void)?
-    var isSyncing: Bool
-    var syncProgress: Double
     @Environment(\.dismiss) var dismiss
     @StateObject private var player = AuraAudioPlayer()
+    @ObservedObject private var uploader = VaultUploader.shared
     
     @State private var currentSegmentIndex: Int = 0
+    @State private var showUploadStatus = false
     
-    private var allRecordings: [Recording] {
-        group.allRecordings
+    /// 从 viewModel 实时获取最新的 group 数据（而非快照）
+    private var group: RecordingGroup? {
+        viewModel.recordingGroups.first { $0.id == groupId }
     }
     
-    private var currentRecording: Recording {
-        guard currentSegmentIndex < allRecordings.count else { return group.mainRecording }
+    private var allRecordings: [Recording] {
+        group?.allRecordings ?? []
+    }
+    
+    private var currentRecording: Recording? {
+        guard currentSegmentIndex < allRecordings.count else { return group?.mainRecording }
         return allRecordings[currentSegmentIndex]
     }
     
-    private var currentRecordingURL: URL {
-        viewModel.getRecordingURL(for: currentRecording)
+    private var currentRecordingURL: URL? {
+        guard let rec = currentRecording else { return nil }
+        return viewModel.getRecordingURL(for: rec)
     }
     
     private var totalDuration: Int {
-        group.totalDuration
+        group?.totalDuration ?? 0
     }
     
     private var segmentCount: Int {
-        group.totalCount
+        group?.totalCount ?? 0
     }
     
     private var cumulativeTimeOffset: Int {
@@ -62,6 +67,51 @@ struct AuraPlaybackDetailView: View {
     private var canGoNext: Bool {
         currentSegmentIndex < allRecordings.count - 1
     }
+    
+    /// 当前录音组上传进度 (0.0 ~ 1.0) — 基于文件大小
+    private var groupUploadProgress: Double {
+        let all = allRecordings
+        guard !all.isEmpty else { return 1.0 }
+        
+        let totalSize = all.reduce(0) { $0 + $1.fileSize }
+        guard totalSize > 0 else { return 1.0 }
+        
+        let uploadedSize = all.filter { $0.uploadStatus == .uploaded }
+            .reduce(0) { $0 + $1.fileSize }
+        
+        return Double(uploadedSize) / Double(totalSize)
+    }
+    
+    /// 是否有失败的子录音
+    private var hasFailedUploads: Bool {
+        allRecordings.contains { $0.uploadStatus == .failed }
+    }
+    
+    /// 当前是否正在上传此组中的某个文件
+    private var isCurrentlyUploading: Bool {
+        guard let currentFile = uploader.currentUploadFileName else { return false }
+        return allRecordings.contains { $0.fileName == currentFile }
+    }
+    
+    /// 正在上传时的实时进度（基于文件大小加权）
+    private var activeUploadProgress: Double {
+        let all = allRecordings
+        guard !all.isEmpty else { return 1.0 }
+        
+        let totalSize = all.reduce(0) { $0 + $1.fileSize }
+        guard totalSize > 0 else { return 1.0 }
+        
+        let uploadedSize = all.filter { $0.uploadStatus == .uploaded }
+            .reduce(0) { $0 + $1.fileSize }
+        
+        if isCurrentlyUploading,
+           let currentRecording = all.first(where: { $0.fileName == uploader.currentUploadFileName }) {
+            let currentFileContribution = Double(currentRecording.fileSize) * uploader.uploadProgress
+            return (Double(uploadedSize) + currentFileContribution) / Double(totalSize)
+        }
+        
+        return Double(uploadedSize) / Double(totalSize)
+    }
 
     var body: some View {
         GeometryReader { geometry in
@@ -71,97 +121,146 @@ struct AuraPlaybackDetailView: View {
                 AuraTheme.backgroundGradient
                     .edgesIgnoringSafeArea(.all)
 
-                VStack(spacing: 0) {
-                    HStack {
-                        AuraCornerButton(icon: "chevron.down", color: AuraTheme.lavender) {
-                            player.stop()
-                            dismiss()
+                if let group = group, let currentRecording = currentRecording, let currentURL = currentRecordingURL {
+                    VStack(spacing: 0) {
+                        HStack {
+                            AuraCornerButton(icon: "chevron.down", color: AuraTheme.lavender) {
+                                player.stop()
+                                dismiss()
+                            }
+                            Spacer()
                         }
+                        .padding(.horizontal, 14)
+                        .padding(.top, 30)
+
+                        VStack(spacing: 3) {
+                            Text(formatDateTime(currentRecording.createdAt))
+                                .font(.system(size: screenSize * 0.075, weight: .medium))
+                                .foregroundColor(AuraTheme.amber.opacity(0.9))
+
+                            Text("Part \(currentSegmentIndex + 1)/\(segmentCount)")
+                                .font(.system(size: screenSize * 0.05, weight: .medium))
+                                .foregroundColor(AuraTheme.lavender.opacity(segmentCount > 1 ? 0.8 : 0.5))
+                        }
+                        .padding(.top, 10)
+
                         Spacer()
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.top, 30)
 
-                    VStack(spacing: 3) {
-                        Text(formatDateTime(currentRecording.createdAt))
-                            .font(.system(size: screenSize * 0.075, weight: .medium))
-                            .foregroundColor(AuraTheme.amber.opacity(0.9))
+                        AuraPlaybackControls(
+                            isPlaying: $player.isPlaying,
+                            currentTime: $player.currentTime,
+                            duration: Int(currentRecording.duration),
+                            screenSize: screenSize,
+                            hasMultipleSegments: segmentCount > 1,
+                            canGoPrevious: canGoPrevious,
+                            canGoNext: canGoNext,
+                            currentSegmentIndex: currentSegmentIndex,
+                            totalSegments: segmentCount,
+                            onPlayPause: {
+                                if player.isPlaying {
+                                    player.pause()
+                                } else {
+                                    player.play(url: currentURL)
+                                }
+                            },
+                            onPreviousSegment: {
+                                if canGoPrevious {
+                                    let wasPlaying = player.isPlaying
+                                    player.stop()
+                                    currentSegmentIndex -= 1
+                                    if wasPlaying, let url = currentRecordingURL {
+                                        player.play(url: url)
+                                    }
+                                }
+                            },
+                            onNextSegment: {
+                                if canGoNext {
+                                    let wasPlaying = player.isPlaying
+                                    player.stop()
+                                    currentSegmentIndex += 1
+                                    if wasPlaying, let url = currentRecordingURL {
+                                        player.play(url: url)
+                                    }
+                                }
+                            }
+                        )
 
-                        Text("Part \(currentSegmentIndex + 1)/\(segmentCount)")
-                            .font(.system(size: screenSize * 0.05, weight: .medium))
-                            .foregroundColor(AuraTheme.lavender.opacity(segmentCount > 1 ? 0.8 : 0.5))
-                    }
-                    .padding(.top, 10)
+                        Spacer()
 
-                    Spacer()
+                        AuraDurationDisplay(
+                            currentTime: globalCurrentTime,
+                            duration: totalDuration,
+                            segmentInfo: (current: currentSegmentIndex + 1, total: segmentCount, segmentTime: player.currentTime, segmentDuration: Int(currentRecording.duration)),
+                            isPlaying: player.isPlaying,
+                            screenSize: screenSize
+                        )
+                        .padding(.bottom, 10)
 
-                    AuraPlaybackControls(
-                        isPlaying: $player.isPlaying,
-                        currentTime: $player.currentTime,
-                        duration: Int(currentRecording.duration),
-                        screenSize: screenSize,
-                        isSyncing: isSyncing,
-                        syncProgress: syncProgress,
-                        hasMultipleSegments: segmentCount > 1,
-                        canGoPrevious: canGoPrevious,
-                        canGoNext: canGoNext,
-                        currentSegmentIndex: currentSegmentIndex,
-                        totalSegments: segmentCount,
-                        onPlayPause: {
-                            if player.isPlaying {
-                                player.pause()
+                        HStack {
+                            AuraCornerButton(
+                                icon: "trash",
+                                color: Color(red: 0.78, green: 0.39, blue: 0.39)
+                            ) {
+                                player.stop()
+                                onDelete?()
+                                dismiss()
+                            }
+
+                            Spacer()
+                            
+                            // Upload status indicator (group-level, 实时进度)
+                            if hasFailedUploads {
+                                // 有失败 - 红色感叹号
+                                AuraCornerButton(
+                                    icon: "exclamationmark.circle.fill",
+                                    color: .red.opacity(0.7)
+                                ) {
+                                    showUploadStatus = true
+                                }
+                            } else if groupUploadProgress >= 1.0 {
+                                // 全部已上传 - 绿色对勾
+                                AuraCornerButton(
+                                    icon: "checkmark.circle.fill",
+                                    color: .green
+                                ) {
+                                    showUploadStatus = true
+                                }
                             } else {
-                                player.play(url: currentRecordingURL)
-                            }
-                        },
-                        onPreviousSegment: {
-                            if canGoPrevious {
-                                player.stop()
-                                currentSegmentIndex -= 1
-                            }
-                        },
-                        onNextSegment: {
-                            if canGoNext {
-                                player.stop()
-                                currentSegmentIndex += 1
+                                // 上传中或待上传 - 圆形进度条（含实时分块进度）
+                                Button(action: { showUploadStatus = true }) {
+                                    ZStack {
+                                        Circle()
+                                            .stroke(Color.white.opacity(0.2), lineWidth: 2.5)
+                                            .frame(width: 24, height: 24)
+                                        
+                                        Circle()
+                                            .trim(from: 0, to: isCurrentlyUploading ? activeUploadProgress : groupUploadProgress)
+                                            .stroke(
+                                                isCurrentlyUploading ? Color.cyan : (groupUploadProgress > 0 ? Color.blue : Color.orange),
+                                                style: StrokeStyle(lineWidth: 2.5, lineCap: .round)
+                                            )
+                                            .frame(width: 24, height: 24)
+                                            .rotationEffect(.degrees(-90))
+                                            .animation(.linear(duration: 0.3), value: activeUploadProgress)
+                                            .animation(.linear(duration: 0.3), value: groupUploadProgress)
+                                    }
+                                }
+                                .buttonStyle(.plain)
                             }
                         }
-                    )
-
-                    Spacer()
-
-                    AuraDurationDisplay(
-                        currentTime: globalCurrentTime,
-                        duration: totalDuration,
-                        segmentInfo: (current: currentSegmentIndex + 1, total: segmentCount, segmentTime: player.currentTime, segmentDuration: Int(currentRecording.duration)),
-                        isPlaying: player.isPlaying,
-                        screenSize: screenSize
-                    )
-                    .padding(.bottom, 10)
-
-                    HStack {
-                        AuraCornerButton(
-                            icon: "trash",
-                            color: Color(red: 0.78, green: 0.39, blue: 0.39)
-                        ) {
-                            player.stop()
-                            onDelete?()
+                        .padding(.horizontal, 20)
+                        .padding(.bottom, 30)
+                    }
+                } else {
+                    // Group not found (deleted)
+                    VStack {
+                        Text("Recording not found")
+                            .foregroundColor(.white.opacity(0.5))
+                        Button("Close") {
                             dismiss()
                         }
-
-                        Spacer()
-
-                        AuraCornerButton(
-                            icon: group.allSynced ? "checkmark" : "arrow.triangle.2.circlepath",
-                            color: group.allSynced ? AuraTheme.softGreen : AuraTheme.lavender
-                        ) {
-                            if !group.allSynced {
-                                onSync?()
-                            }
-                        }
+                        .foregroundColor(AuraTheme.lavender)
                     }
-                    .padding(.horizontal, 20)
-                    .padding(.bottom, 30)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -174,8 +273,13 @@ struct AuraPlaybackDetailView: View {
         .onChange(of: player.didFinishPlaying) { _, finished in
             if finished && canGoNext {
                 currentSegmentIndex += 1
-                player.play(url: currentRecordingURL)
+                if let url = currentRecordingURL {
+                    player.play(url: url)
+                }
             }
+        }
+        .sheet(isPresented: $showUploadStatus) {
+            UploadStatusView(groupId: groupId, viewModel: viewModel)
         }
     }
 
@@ -203,8 +307,6 @@ struct AuraPlaybackControls: View {
     @Binding var currentTime: Int
     let duration: Int
     let screenSize: CGFloat
-    var isSyncing: Bool = false
-    var syncProgress: Double = 0
     var hasMultipleSegments: Bool = false
     var canGoPrevious: Bool = false
     var canGoNext: Bool = false
@@ -213,8 +315,6 @@ struct AuraPlaybackControls: View {
     let onPlayPause: () -> Void
     let onPreviousSegment: () -> Void
     let onNextSegment: () -> Void
-
-    @State private var syncAnimating = false
 
     private var progress: CGFloat {
         guard duration > 0 else { return 0 }
@@ -226,119 +326,74 @@ struct AuraPlaybackControls: View {
         let buttonSize = screenSize * 0.22
         let skipSize = screenSize * 0.17
 
-        VStack(spacing: screenSize * 0.04) {
-            HStack(spacing: screenSize * 0.06) {
-                Button(action: onPreviousSegment) {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: screenSize * 0.045, weight: .semibold))
-                        .foregroundColor(canGoPrevious ? AuraTheme.lavender.opacity(0.9) : AuraTheme.lavender.opacity(0.3))
-                }
-                .frame(width: skipSize, height: skipSize)
-                .background(AuraTheme.lavender.opacity(0.15))
-                .clipShape(Circle())
-                .overlay(
-                    Circle()
-                        .stroke(AuraTheme.lavender.opacity(0.3), lineWidth: 1)
-                )
-                .buttonStyle(.plain)
-                .opacity(isSyncing ? 0.3 : 1)
-                .disabled(isSyncing || !canGoPrevious)
+        HStack(spacing: screenSize * 0.06) {
+            Button(action: onPreviousSegment) {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: screenSize * 0.045, weight: .semibold))
+                    .foregroundColor(canGoPrevious ? AuraTheme.lavender.opacity(0.9) : AuraTheme.lavender.opacity(0.3))
+            }
+            .frame(width: skipSize, height: skipSize)
+            .background(AuraTheme.lavender.opacity(0.15))
+            .clipShape(Circle())
+            .overlay(
+                Circle()
+                    .stroke(AuraTheme.lavender.opacity(0.3), lineWidth: 1)
+            )
+            .buttonStyle(.plain)
+            .disabled(!canGoPrevious)
 
-                ZStack {
-                    Circle()
-                        .stroke(AuraTheme.lavender.opacity(0.2), lineWidth: 2)
-                        .frame(width: ringSize, height: ringSize)
+            ZStack {
+                Circle()
+                    .stroke(AuraTheme.lavender.opacity(0.2), lineWidth: 2)
+                    .frame(width: ringSize, height: ringSize)
 
-                    if isSyncing {
-                        Circle()
-                            .trim(from: 0, to: CGFloat(syncProgress))
-                            .stroke(AuraTheme.softGreen.opacity(0.8), style: StrokeStyle(lineWidth: 2, lineCap: .round))
-                            .frame(width: ringSize, height: ringSize)
-                            .rotationEffect(.degrees(-90))
-                            .animation(.linear(duration: 0.2), value: syncProgress)
-                    } else {
-                        Circle()
-                            .trim(from: 0, to: progress)
-                            .stroke(AuraTheme.amber.opacity(0.8), style: StrokeStyle(lineWidth: 2, lineCap: .round))
-                            .frame(width: ringSize, height: ringSize)
-                            .rotationEffect(.degrees(-90))
-                            .animation(.linear(duration: 0.3), value: progress)
-                    }
+                Circle()
+                    .trim(from: 0, to: progress)
+                    .stroke(AuraTheme.amber.opacity(0.8), style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                    .frame(width: ringSize, height: ringSize)
+                    .rotationEffect(.degrees(-90))
+                    .animation(.linear(duration: 0.3), value: progress)
 
-                    Button(action: {
-                        if !isSyncing {
-                            onPlayPause()
-                        }
-                    }) {
-                        ZStack {
-                            if isSyncing {
-                                Image(systemName: "arrow.triangle.2.circlepath")
-                                    .font(.system(size: buttonSize * 0.4, weight: .semibold))
-                                    .foregroundColor(AuraTheme.deepBlue)
-                                    .rotationEffect(.degrees(syncAnimating ? 360 : 0))
-                            } else if isPlaying {
-                                HStack(spacing: buttonSize * 0.1) {
-                                    RoundedRectangle(cornerRadius: 1)
-                                        .fill(AuraTheme.deepBlue)
-                                        .frame(width: buttonSize * 0.12, height: buttonSize * 0.4)
-                                    RoundedRectangle(cornerRadius: 1)
-                                        .fill(AuraTheme.deepBlue)
-                                        .frame(width: buttonSize * 0.12, height: buttonSize * 0.4)
-                                }
-                            } else {
-                                PlayIcon()
+                Button(action: onPlayPause) {
+                    ZStack {
+                        if isPlaying {
+                            HStack(spacing: buttonSize * 0.1) {
+                                RoundedRectangle(cornerRadius: 1)
                                     .fill(AuraTheme.deepBlue)
-                                    .frame(width: buttonSize * 0.3, height: buttonSize * 0.35)
-                                    .offset(x: buttonSize * 0.03)
+                                    .frame(width: buttonSize * 0.12, height: buttonSize * 0.4)
+                                RoundedRectangle(cornerRadius: 1)
+                                    .fill(AuraTheme.deepBlue)
+                                    .frame(width: buttonSize * 0.12, height: buttonSize * 0.4)
                             }
+                        } else {
+                            PlayIcon()
+                                .fill(AuraTheme.deepBlue)
+                                .frame(width: buttonSize * 0.3, height: buttonSize * 0.35)
+                                .offset(x: buttonSize * 0.03)
                         }
-                        .frame(width: buttonSize, height: buttonSize)
-                        .background(isSyncing ? AuraTheme.softGreen.opacity(0.85) : AuraTheme.amber.opacity(0.85))
-                        .clipShape(Circle())
-                        .shadow(color: (isSyncing ? AuraTheme.softGreen : AuraTheme.amber).opacity(0.3), radius: 10)
                     }
-                    .buttonStyle(.plain)
-                    .disabled(isSyncing)
+                    .frame(width: buttonSize, height: buttonSize)
+                    .background(AuraTheme.amber.opacity(0.85))
+                    .clipShape(Circle())
+                    .shadow(color: AuraTheme.amber.opacity(0.3), radius: 10)
                 }
-
-                Button(action: onNextSegment) {
-                    Image(systemName: "chevron.forward")
-                        .font(.system(size: screenSize * 0.045, weight: .semibold))
-                        .foregroundColor(canGoNext ? AuraTheme.lavender.opacity(0.9) : AuraTheme.lavender.opacity(0.3))
-                }
-                .frame(width: skipSize, height: skipSize)
-                .background(AuraTheme.lavender.opacity(0.15))
-                .clipShape(Circle())
-                .overlay(
-                    Circle()
-                        .stroke(AuraTheme.lavender.opacity(0.3), lineWidth: 1)
-                )
                 .buttonStyle(.plain)
-                .opacity(isSyncing ? 0.3 : 1)
-                .disabled(isSyncing || !canGoNext)
             }
 
-            if isSyncing {
-                Text("\(Int(syncProgress * 100))%")
-                    .font(.system(size: screenSize * 0.055, weight: .medium))
-                    .foregroundColor(AuraTheme.softGreen.opacity(0.9))
+            Button(action: onNextSegment) {
+                Image(systemName: "chevron.forward")
+                    .font(.system(size: screenSize * 0.045, weight: .semibold))
+                    .foregroundColor(canGoNext ? AuraTheme.lavender.opacity(0.9) : AuraTheme.lavender.opacity(0.3))
             }
-        }
-        .onChange(of: isSyncing) { _, newValue in
-            if newValue {
-                withAnimation(.linear(duration: 1.5).repeatForever(autoreverses: false)) {
-                    syncAnimating = true
-                }
-            } else {
-                syncAnimating = false
-            }
-        }
-        .onAppear {
-            if isSyncing {
-                withAnimation(.linear(duration: 1.5).repeatForever(autoreverses: false)) {
-                    syncAnimating = true
-                }
-            }
+            .frame(width: skipSize, height: skipSize)
+            .background(AuraTheme.lavender.opacity(0.15))
+            .clipShape(Circle())
+            .overlay(
+                Circle()
+                    .stroke(AuraTheme.lavender.opacity(0.3), lineWidth: 1)
+            )
+            .buttonStyle(.plain)
+            .disabled(!canGoNext)
         }
     }
 }
@@ -423,9 +478,7 @@ struct AuraDurationDisplay: View {
     )
     let group = RecordingGroup(mainRecording: recording)
     AuraPlaybackDetailView(
-        group: group,
-        viewModel: RecordingViewModel(),
-        isSyncing: false,
-        syncProgress: 0
+        groupId: group.id,
+        viewModel: RecordingViewModel()
     )
 }

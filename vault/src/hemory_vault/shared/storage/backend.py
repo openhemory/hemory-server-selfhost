@@ -130,6 +130,25 @@ class StorageBackend(abc.ABC):
             path: Relative directory path within the vault root.
         """
 
+    def write_stream(self, path: str, chunks: Iterator[bytes]) -> int:
+        """Write data from an iterator of byte chunks, streaming to storage.
+
+        Default implementation collects all chunks and calls write().
+        Subclasses should override for true streaming (e.g. write to temp
+        file then rename).
+
+        Args:
+            path: Relative path within the vault root.
+            chunks: Iterator yielding byte chunks.
+
+        Returns:
+            Total bytes written.
+        """
+        parts = list(chunks)
+        data = b"".join(parts)
+        self.write(path, data)
+        return len(data)
+
     # --- Convenience helpers ---
 
     def join(self, *parts: str) -> str:

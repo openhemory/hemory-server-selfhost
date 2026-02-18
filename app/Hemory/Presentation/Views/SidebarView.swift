@@ -12,7 +12,6 @@ struct SidebarView: View {
     var onOpenSettings: () -> Void = {}
     @ObservedObject private var devicePriorityService = DevicePriorityService.shared
     @State private var showRecordingCardFiles = false
-    @State private var showWatchSync = false
     
     var body: some View {
         ZStack(alignment: .leading) {
@@ -158,17 +157,12 @@ struct SidebarView: View {
         .fullScreenCover(isPresented: $showRecordingCardFiles) {
             RecordingCardFilesView(isPresented: $showRecordingCardFiles)
         }
-        .fullScreenCover(isPresented: $showWatchSync) {
-            WatchSyncView(isPresented: $showWatchSync)
-        }
     }
     
     private func handleDeviceTap(_ device: DeviceItem) {
         switch device.id {
         case "card":
             showRecordingCardFiles = true
-        case "watch":
-            showWatchSync = true
         default:
             break
         }

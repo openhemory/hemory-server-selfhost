@@ -63,8 +63,17 @@ class WatchAuthState: ObservableObject {
         let appleLoggedIn = await WatchAuthManager.shared.isAppleLoggedIn()
         let validToken = await WatchAuthManager.shared.hasValidToken()
         
+        let wasLoggedOut = !isAppleLoggedIn && !hasValidToken
+        
         isAppleLoggedIn = appleLoggedIn
         hasValidToken = validToken
+        
+        // 登录成功后自动同步上传状态
+        if wasLoggedOut && validToken {
+            Task {
+                await VaultUploader.shared.syncUploadStatus()
+            }
+        }
     }
     
     // MARK: - Tier Checks
@@ -118,6 +127,11 @@ class WatchAuthState: ObservableObject {
         // 如果正在显示登录页面，自动关闭（iPhone 已完成登录）
         if showAuthSheet {
             showAuthSheet = false
+        }
+        
+        // Token 同步后自动刷新上传状态
+        Task {
+            await VaultUploader.shared.syncUploadStatus()
         }
     }
 }

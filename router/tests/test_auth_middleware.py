@@ -17,7 +17,7 @@ class TestVerifyToken:
     @pytest.mark.asyncio
     async def test_valid_bearer_token(self, test_rsa_keys):
         """Test that a valid Bearer token returns user_id"""
-        token = generate_access_token("user_abc123")
+        token = generate_access_token("user_abc123", "session_001")
         authorization = f"Bearer {token}"
         
         user_id = await verify_token(authorization=authorization)
@@ -187,7 +187,7 @@ class TestVerifyToken:
         monkeypatch.setattr(middleware_module, "verify_access_token", mock_verify)
         
         # Use a properly formatted JWT so it gets past initial parsing
-        token = generate_access_token("user_abc123")
+        token = generate_access_token("user_abc123", "session_001")
         
         with pytest.raises(HTTPException) as exc_info:
             await verify_token(authorization=f"Bearer {token}")

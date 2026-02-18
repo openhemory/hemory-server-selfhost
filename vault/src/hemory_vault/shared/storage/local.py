@@ -6,6 +6,7 @@ Maps relative vault paths to the local filesystem under vault_data_path.
 from __future__ import annotations
 
 import shutil
+import tempfile
 from pathlib import Path
 from typing import Iterator
 
@@ -53,6 +54,23 @@ class LocalStorageBackend(StorageBackend):
             raise ValueError(f"Path traversal detected: {path}")
         
         return resolved
+
+    def resolve_path(self, path: str) -> Path:
+        """Resolve a relative vault path to an absolute filesystem path.
+
+        Exposed for callers that need direct filesystem access (e.g.
+        streaming writes to temp files in the same directory).
+
+        Args:
+            path: Relative path within the vault.
+
+        Returns:
+            Absolute Path object.
+
+        Raises:
+            ValueError: If path traversal is detected.
+        """
+        return self._resolve(path)
 
     def read(self, path: str) -> bytes:
         """Read file contents as bytes."""
@@ -118,3 +136,44 @@ class LocalStorageBackend(StorageBackend):
     def makedirs(self, path: str) -> None:
         """Create directory and all parents."""
         self._resolve(path).mkdir(parents=True, exist_ok=True)
+
+    def write_stream(self, path: str, chunks: Iterator[bytes]) -> int:
+        """Stream write chunks to a file atomically.
+
+        Writes to a temporary file in the same directory, then renames
+        to the target path. This ensures atomicity and keeps memory
+        usage low (only one chunk in memory at a time).
+
+        Args:
+            path: Relative path within the vault root.
+            chunks: Iterator yielding byte chunks.
+
+        Returns:
+            Total bytes written.
+        """
+        target = self._resolve(path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+
+        # Write to temp file in same directory (ensures same filesystem for atomic rename)
+        total_bytes = 0
+        with tempfile.NamedTemporaryFile(
+            mode='wb',
+            dir=target.parent,
+            delete=False,
+            prefix='.tmp_',
+            suffix=target.suffix
+        ) as tmp_file:
+            tmp_path = Path(tmp_file.name)
+            try:
+                for chunk in chunks:
+                    tmp_file.write(chunk)
+                    total_bytes += len(chunk)
+                tmp_file.flush()
+                # Atomic rename
+                tmp_path.rename(target)
+            except Exception:
+                # Cleanup temp file on error
+                tmp_path.unlink(missing_ok=True)
+                raise
+
+        return total_bytes

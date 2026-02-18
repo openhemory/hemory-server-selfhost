@@ -6,6 +6,7 @@ and all vault file types. All I/O goes through the StorageBackend.
 
 from __future__ import annotations
 
+import fcntl
 import json
 import re
 from datetime import datetime, timezone
@@ -33,6 +34,9 @@ EMPTY_REGISTRY = {"voiceprints": [], "version": 1}
 
 CONV_ID_PATTERN = re.compile(r"^conv_(\d{8})_(\d{6})(?:_(\d{2}))?$")
 
+# Audio baseName pattern: YYYYMMDD_HHmmss (matches watchapp's fileName without extension)
+AUDIO_BASENAME_PATTERN = re.compile(r"^(\d{8})_(\d{6})$")
+
 
 # --- User Space Management ---
 
@@ -43,6 +47,7 @@ def init_user_space(backend: StorageBackend, user_id: str) -> None:
     Creates:
         {user_id}/hemory.md
         {user_id}/conversations/
+        {user_id}/audio/
         {user_id}/voiceprints/registry.json
 
     Args:
@@ -58,6 +63,7 @@ def init_user_space(backend: StorageBackend, user_id: str) -> None:
 
     # Feature domain directories
     backend.makedirs(backend.join(base, "conversations"))
+    backend.makedirs(backend.join(base, "audio"))
     backend.makedirs(backend.join(base, "voiceprints"))
 
     # Voiceprint registry
@@ -81,6 +87,7 @@ def verify_user_space(backend: StorageBackend, user_id: str) -> list[str]:
 
     required_dirs = [
         backend.join(base, "conversations"),
+        backend.join(base, "audio"),
         backend.join(base, "voiceprints"),
     ]
     for d in required_dirs:
@@ -483,3 +490,233 @@ def update_voiceprint_name(
             write_voiceprint_registry(backend, user_id, registry)
             return True
     return False
+
+
+# --- Audio Directory Management ---
+
+
+def parse_audio_base_name(base_name: str) -> Optional[dict[str, str]]:
+    """Parse an audio baseName into its components.
+
+    Args:
+        base_name: e.g. "20260129_143000"
+
+    Returns:
+        Dict with keys: date (YYYYMMDD), time (HHmmss), month (YYYYMM).
+        None if format is invalid.
+    """
+    m = AUDIO_BASENAME_PATTERN.match(base_name)
+    if not m:
+        return None
+    date_str, time_str = m.group(1), m.group(2)
+    return {
+        "date": date_str,
+        "time": time_str,
+        "month": date_str[:6],
+    }
+
+
+def audio_dir_path(user_id: str, base_name: str) -> str:
+    """Get the month directory path for an audio session.
+
+    Audio files are stored flat under the month directory:
+        {user_id}/audio/{YYYYMM}/
+
+    Args:
+        user_id: User identifier.
+        base_name: Audio session baseName (YYYYMMDD_HHmmss).
+
+    Returns:
+        Relative path: "{user_id}/audio/YYYYMM/"
+
+    Raises:
+        ValueError: If base_name format is invalid.
+    """
+    parsed = parse_audio_base_name(base_name)
+    if not parsed:
+        raise ValueError(f"Invalid audio baseName format: {base_name}")
+    return f"{user_id}/audio/{parsed['month']}"
+
+
+def audio_file_path(user_id: str, base_name: str, segment_index: int) -> str:
+    """Get the full path for an audio segment file.
+
+    Args:
+        user_id: User identifier.
+        base_name: Audio session baseName (YYYYMMDD_HHmmss).
+        segment_index: 0 for main file, 1+ for sub-segments.
+
+    Returns:
+        Relative path: "{user_id}/audio/YYYYMM/{baseName}[_{NN}].m4a"
+
+    Raises:
+        ValueError: If base_name format is invalid.
+    """
+    dir_path = audio_dir_path(user_id, base_name)
+    if segment_index == 0:
+        return f"{dir_path}/{base_name}.m4a"
+    else:
+        return f"{dir_path}/{base_name}_{segment_index:02d}.m4a"
+
+
+def audio_metadata_path(user_id: str, base_name: str) -> str:
+    """Get the path for an audio session metadata JSON file.
+
+    Args:
+        user_id: User identifier.
+        base_name: Audio session baseName (YYYYMMDD_HHmmss).
+
+    Returns:
+        Relative path: "{user_id}/audio/YYYYMM/{baseName}.json"
+
+    Raises:
+        ValueError: If base_name format is invalid.
+    """
+    dir_path = audio_dir_path(user_id, base_name)
+    return f"{dir_path}/{base_name}.json"
+
+
+def write_audio_metadata(
+    backend: StorageBackend,
+    user_id: str,
+    base_name: str,
+    metadata: dict[str, Any],
+) -> str:
+    """Write or update audio session metadata JSON with file locking.
+
+    Compatible with watchapp's RecordingSessionMetadata structure:
+        {schemaVersion, sessionId, sessionStartTime, segments[]}
+
+    Uses exclusive file locking to prevent concurrent segment uploads
+    from overwriting each other's changes.
+
+    Args:
+        backend: Storage backend instance.
+        user_id: User identifier.
+        base_name: Audio session baseName (YYYYMMDD_HHmmss).
+        metadata: Metadata dict (RecordingSessionMetadata-compatible).
+
+    Returns:
+        Relative path of the written file.
+    """
+    from hemory_vault.shared.storage.local import LocalStorageBackend
+    
+    path = audio_metadata_path(user_id, base_name)
+    dir_path = audio_dir_path(user_id, base_name)
+    backend.makedirs(dir_path)
+    
+    # File locking only works with LocalStorageBackend
+    if not isinstance(backend, LocalStorageBackend):
+        # Fallback: no locking for non-local backends
+        backend.write_text(path, json.dumps(metadata, indent=2, ensure_ascii=False))
+        return path
+    
+    # Resolve to absolute path for file locking
+    abs_path = backend.resolve_path(path)
+    abs_path.parent.mkdir(parents=True, exist_ok=True)
+    
+    # Acquire exclusive lock, read-modify-write, release
+    with open(abs_path, 'a+', encoding='utf-8') as f:
+        fcntl.flock(f.fileno(), fcntl.LOCK_EX)
+        try:
+            # Read existing content
+            f.seek(0)
+            content = f.read()
+            
+            if content.strip():
+                # File exists, merge metadata
+                existing = json.loads(content)
+                # Client sends complete metadata, so we replace entirely
+                # (segments array is managed by client)
+                data = metadata
+            else:
+                # New file
+                data = metadata
+            
+            # Write back
+            f.seek(0)
+            f.truncate()
+            json.dump(data, f, indent=2, ensure_ascii=False)
+            f.flush()
+        finally:
+            fcntl.flock(f.fileno(), fcntl.LOCK_UN)
+    
+    return path
+
+
+def read_audio_metadata(
+    backend: StorageBackend,
+    user_id: str,
+    base_name: str,
+) -> Optional[dict[str, Any]]:
+    """Read audio session metadata JSON.
+
+    Args:
+        backend: Storage backend instance.
+        user_id: User identifier.
+        base_name: Audio session baseName (YYYYMMDD_HHmmss).
+
+    Returns:
+        Metadata dict, or None if not found.
+    """
+    path = audio_metadata_path(user_id, base_name)
+    if not backend.exists(path):
+        return None
+    return json.loads(backend.read_text(path))
+
+
+def update_audio_metadata_locked(
+    backend: StorageBackend,
+    user_id: str,
+    base_name: str,
+    updater: Any,
+) -> str:
+    """Atomically read-modify-write audio metadata under an exclusive file lock.
+
+    This prevents concurrent segment uploads from overwriting each other's
+    changes. The updater callable receives the existing metadata (or None
+    if the file doesn't exist yet) and must return the new metadata dict.
+
+    Args:
+        backend: Storage backend instance.
+        user_id: User identifier.
+        base_name: Audio session baseName (YYYYMMDD_HHmmss).
+        updater: Callable[[Optional[dict]], dict] — receives existing
+                 metadata and returns updated metadata.
+
+    Returns:
+        Relative path of the written file.
+    """
+    from hemory_vault.shared.storage.local import LocalStorageBackend
+
+    path = audio_metadata_path(user_id, base_name)
+    dir_path = audio_dir_path(user_id, base_name)
+    backend.makedirs(dir_path)
+
+    if not isinstance(backend, LocalStorageBackend):
+        # Fallback: no locking for non-local backends
+        existing = read_audio_metadata(backend, user_id, base_name)
+        new_data = updater(existing)
+        backend.write_text(path, json.dumps(new_data, indent=2, ensure_ascii=False))
+        return path
+
+    abs_path = backend.resolve_path(path)
+    abs_path.parent.mkdir(parents=True, exist_ok=True)
+
+    with open(abs_path, "a+", encoding="utf-8") as f:
+        fcntl.flock(f.fileno(), fcntl.LOCK_EX)
+        try:
+            f.seek(0)
+            content = f.read()
+            existing = json.loads(content) if content.strip() else None
+
+            new_data = updater(existing)
+
+            f.seek(0)
+            f.truncate()
+            json.dump(new_data, f, indent=2, ensure_ascii=False)
+            f.flush()
+        finally:
+            fcntl.flock(f.fileno(), fcntl.LOCK_UN)
+
+    return path

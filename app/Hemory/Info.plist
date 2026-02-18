@@ -86,7 +86,6 @@
 	<array>
 		<string>com.hemory.speechRecognition</string>
 		<string>com.hemory.dataSync</string>
-		<string>com.hemory.watchFileSync</string>
 	</array>
 	<key>UIFileSharingEnabled</key>
 	<true/>

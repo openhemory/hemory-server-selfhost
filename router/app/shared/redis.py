@@ -179,13 +179,15 @@ class RedisService:
 
     def create_auth_session(self, session_id: str, user_id: str, 
                             device_info: Dict[str, Any] | None = None,
-                            refresh_token_hash: str | None = None) -> Dict[str, Any]:
+                            refresh_token_hash: str | None = None,
+                            vault_endpoint: str = "") -> Dict[str, Any]:
         """创建 auth session（30 天 TTL）"""
         now = int(time.time())
         session_data = {
             "user_id": user_id,
             "device_info": json.dumps(device_info) if device_info else "{}",
             "refresh_token_hash": refresh_token_hash or "",
+            "vault_endpoint": vault_endpoint,
             "created_at": now,
             "last_active_at": now
         }
@@ -369,3 +371,72 @@ class RedisService:
         
         # 删除所有 auth session
         self.delete_all_user_sessions(user_id)
+
+    # ── Vault Registry 管理 ──────────────────────────────────────
+
+    VAULT_REGISTRY_TTL = 300  # 5 minutes
+
+    def store_vault_registry(self, vault_id: str, endpoints: list[Dict[str, Any]]) -> None:
+        """存储或更新 Vault 注册信息（全量覆盖，刷新 TTL）"""
+        from datetime import datetime, timezone
+        key = f"vault_registry:{vault_id}"
+        now = datetime.now(timezone.utc).isoformat()
+        self.client.hset(key, mapping={
+            "vault_id": vault_id,
+            "endpoints": json.dumps(endpoints),
+            "registered_at": now,
+            "last_heartbeat_at": now,
+        })
+        self.client.expire(key, self.VAULT_REGISTRY_TTL)
+        logger.debug(f"Vault registry stored: {vault_id}, endpoints={len(endpoints)}")
+
+    def get_vault_registry(self, vault_id: str) -> Dict[str, Any] | None:
+        """获取单个 Vault 注册信息"""
+        key = f"vault_registry:{vault_id}"
+        data = self.client.hgetall(key)
+        if not data:
+            return None
+        parsed = dict(data)
+        if "endpoints" in parsed:
+            try:
+                parsed["endpoints"] = json.loads(parsed["endpoints"])
+            except Exception:
+                parsed["endpoints"] = []
+        return parsed
+
+    def list_vault_registries(self) -> list[Dict[str, Any]]:
+        """列出所有已注册的 Vault"""
+        results = []
+        cursor = 0
+        while True:
+            cursor, keys = self.client.scan(cursor, match="vault_registry:*", count=100)
+            for key in keys:
+                data = self.client.hgetall(key)
+                if data:
+                    parsed = dict(data)
+                    if "endpoints" in parsed:
+                        try:
+                            parsed["endpoints"] = json.loads(parsed["endpoints"])
+                        except Exception:
+                            parsed["endpoints"] = []
+                    results.append(parsed)
+            if cursor == 0:
+                break
+        return results
+
+    def cache_vault_health(self, vault_id: str, endpoint_url: str, healthy: bool) -> None:
+        """缓存 Vault endpoint 健康探测结果（30 秒 TTL）"""
+        import hashlib
+        url_hash = hashlib.md5(endpoint_url.encode()).hexdigest()[:12]
+        key = f"vault_health:{vault_id}:{url_hash}"
+        self.client.set(key, "true" if healthy else "false", ex=30)
+
+    def get_vault_health(self, vault_id: str, endpoint_url: str) -> bool | None:
+        """获取缓存的健康探测结果，None 表示未缓存"""
+        import hashlib
+        url_hash = hashlib.md5(endpoint_url.encode()).hexdigest()[:12]
+        key = f"vault_health:{vault_id}:{url_hash}"
+        val = self.client.get(key)
+        if val is None:
+            return None
+        return val == "true"

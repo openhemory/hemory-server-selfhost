@@ -14,7 +14,7 @@ class TestGenerateAccessToken:
     
     def test_generate_valid_token(self, test_rsa_keys):
         """Test generating a valid JWT access token"""
-        token = generate_access_token("user_abc123")
+        token = generate_access_token("user_abc123", "session_001")
         
         assert token is not None
         assert isinstance(token, str)
@@ -23,7 +23,8 @@ class TestGenerateAccessToken:
     def test_token_contains_correct_claims(self, test_rsa_keys):
         """Test that generated token contains correct claims"""
         user_id = "user_abc123"
-        token = generate_access_token(user_id)
+        session_id = "session_001"
+        token = generate_access_token(user_id, session_id)
         
         # Decode without verification to inspect claims
         payload = jwt.decode(token, options={"verify_signature": False})
@@ -31,13 +32,14 @@ class TestGenerateAccessToken:
         assert payload["sub"] == user_id
         assert payload["iss"] == "hemory-router"
         assert payload["aud"] == "hemory"
+        assert payload["sid"] == session_id
         assert "iat" in payload
         assert "exp" in payload
         assert "jti" in payload
     
     def test_token_expiry_is_correct(self, test_rsa_keys):
         """Test that token expiry matches configured TTL"""
-        token = generate_access_token("user_abc123")
+        token = generate_access_token("user_abc123", "session_001")
         payload = jwt.decode(token, options={"verify_signature": False})
         
         # Default TTL is 900 seconds (15 minutes)
@@ -48,8 +50,8 @@ class TestGenerateAccessToken:
     
     def test_token_jti_is_unique(self, test_rsa_keys):
         """Test that each token has a unique JTI"""
-        token1 = generate_access_token("user_abc123")
-        token2 = generate_access_token("user_abc123")
+        token1 = generate_access_token("user_abc123", "session_001")
+        token2 = generate_access_token("user_abc123", "session_001")
         
         payload1 = jwt.decode(token1, options={"verify_signature": False})
         payload2 = jwt.decode(token2, options={"verify_signature": False})
@@ -65,7 +67,7 @@ class TestGenerateAccessToken:
         monkeypatch.setattr(config_module, "_config", mock_config)
         
         with pytest.raises(ValueError, match="JWT_PRIVATE_KEY not configured"):
-            generate_access_token("user_abc123")
+            generate_access_token("user_abc123", "session_001")
         
         # Restore
         monkeypatch.setattr(config_module, "_config", None)
@@ -76,7 +78,7 @@ class TestVerifyAccessToken:
     
     def test_verify_valid_token(self, test_rsa_keys):
         """Test verifying a valid JWT access token"""
-        token = generate_access_token("user_abc123")
+        token = generate_access_token("user_abc123", "session_001")
         payload = verify_access_token(token)
         
         assert payload["sub"] == "user_abc123"
@@ -167,7 +169,7 @@ class TestVerifyAccessToken:
     
     def test_verify_tampered_token_raises(self, test_rsa_keys):
         """Test that verifying a tampered token raises"""
-        token = generate_access_token("user_abc123")
+        token = generate_access_token("user_abc123", "session_001")
         
         # Tamper with the token
         tampered_token = token[:-5] + "XXXXX"
@@ -226,7 +228,7 @@ class TestGetJWKS:
         from jwt.algorithms import RSAAlgorithm
         
         # Generate a token
-        token = generate_access_token("user_abc123")
+        token = generate_access_token("user_abc123", "session_001")
         
         # Get JWKS
         jwks = get_jwks()

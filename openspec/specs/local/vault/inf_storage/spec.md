@@ -4,11 +4,7 @@
 >
 > 第一阶段只实现本地文件系统后端（LocalStorageBackend），S3 等对象存储后端在独立 change 中规划。
 
-## Purpose
-
-提供 vault 的存储基础设施，包括 Storage Backend 抽象层、多用户目录隔离、文件系统结构管理、SQLite index.db 索引和 FTS5 全文搜索。
-
-## Requirements
+## ADDED Requirements
 
 ### Requirement: Storage Backend 抽象层
 vault SHALL 通过 Storage Backend 抽象层进行所有文件读写操作，使底层存储可替换。
