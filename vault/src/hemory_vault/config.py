@@ -53,6 +53,12 @@ class VaultConfig(BaseSettings):
         default=Path.home() / ".hemory" / "vault",
         description="Root directory for vault data storage",
     )
+
+    @field_validator("vault_data_path", mode="before")
+    @classmethod
+    def expand_vault_data_path(cls, v: str | Path) -> Path:
+        """Expand ~ and resolve to absolute path."""
+        return Path(v).expanduser().resolve()
     storage_backend: Literal["local"] = Field(
         default="local",
         description="Storage backend type. Only 'local' supported in v1.",

@@ -187,12 +187,73 @@ actor WatchAuthManager {
     
     // MARK: - Vault Endpoint
     
+    /// Vault endpoint 类型
+    enum VaultEndpointType: String, Codable {
+        case tunnel = "tunnel"
+        case lan = "lan"
+        case loopback = "loopback"
+        
+        /// 优先级（数字越小越优先）
+        var priority: Int {
+            switch self {
+            case .lan: return 0
+            case .tunnel: return 1
+            case .loopback: return 2
+            }
+        }
+    }
+    
+    /// Vault endpoint 条目
+    struct VaultEndpoint: Codable {
+        let url: String
+        let type: VaultEndpointType
+        let healthy: Bool?
+    }
+    
     /// 获取 Vault API 地址（从 Keychain 缓存读取，为空时返回默认值）
     func getVaultEndpoint() -> String {
         if let endpoint = try? keychain.getVaultEndpoint(), !endpoint.isEmpty {
             return endpoint
         }
         return "https://hemory.net"
+    }
+    
+    /// 从 Router 获取 Vault endpoints 列表（含健康状态）
+    func fetchVaultEndpoints() async throws -> [VaultEndpoint] {
+        let token = try await ensureValidToken()
+        let url = URL(string: "\(apiEndpoint)/api/v1/auth/session/vault-endpoint")!
+        
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.timeoutInterval = 10
+        
+        #if DEBUG
+        print("🌐 [Network] GET \(url.absoluteString) (host: \(url.host ?? "unknown"), port: \(url.port ?? 443))")
+        #endif
+        
+        let (data, response) = try await URLSession.shared.data(for: request)
+        let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
+        
+        guard statusCode == 200 else {
+            throw NSError(domain: "WatchAuthManager", code: statusCode, userInfo: [
+                NSLocalizedDescriptionKey: "Failed to fetch vault endpoints: HTTP \(statusCode)"
+            ])
+        }
+        
+        struct VaultEndpointListResponse: Codable {
+            let vaultId: String?
+            let endpoints: [VaultEndpoint]
+            let registeredAt: String?
+            let fallbackUrl: String
+        }
+        
+        let decoder = JSONDecoder()
+        let resp = try decoder.decode(VaultEndpointListResponse.self, from: data)
+        
+        LogManager.shared.info(.network, "Fetched vault endpoints: count=\(resp.endpoints.count), fallback=\(resp.fallbackUrl)")
+        
+        return resp.endpoints
     }
     
     // MARK: - Token Sync (from iPhone)
@@ -322,6 +383,10 @@ actor WatchAuthManager {
         if let email = email { body["email"] = email }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         
+        #if DEBUG
+        print("🌐 [Network] POST \(url.absoluteString) (host: \(url.host ?? "unknown"), port: \(url.port ?? 443))")
+        #endif
+        
         let (data, response) = try await URLSession.shared.data(for: request)
         
         guard let httpResponse = response as? HTTPURLResponse,
@@ -340,6 +405,10 @@ actor WatchAuthManager {
         
         let body = ["refresh_token": refreshToken]
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        
+        #if DEBUG
+        print("🌐 [Network] POST \(url.absoluteString) (host: \(url.host ?? "unknown"), port: \(url.port ?? 443))")
+        #endif
         
         let (data, response) = try await URLSession.shared.data(for: request)
         
@@ -367,6 +436,10 @@ actor WatchAuthManager {
         var request = URLRequest(url: url)
         request.httpMethod = "DELETE"
         request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+        
+        #if DEBUG
+        print("🌐 [Network] DELETE \(url.absoluteString) (host: \(url.host ?? "unknown"), port: \(url.port ?? 443))")
+        #endif
         
         let _ = try? await URLSession.shared.data(for: request)
     }

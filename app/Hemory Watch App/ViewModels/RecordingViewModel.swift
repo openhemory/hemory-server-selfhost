@@ -162,13 +162,20 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
     }
     
     private func setupRecordingManagerObserver() {
-        // 订阅 RecordingManager 的变化，触发 UI 刷新
+        // 订阅 RecordingManager 的变化，触发 UI 刷新 + 重建分组缓存
         recordingManager.objectWillChange
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
                 self?.objectWillChange.send()
+                // 延迟到下一个 RunLoop，确保 recordings 已更新
+                DispatchQueue.main.async {
+                    self?.rebuildRecordingGroups()
+                }
             }
             .store(in: &cancellables)
+        
+        // 初始构建
+        rebuildRecordingGroups()
     }
     
     func startRecording(retryCount: Int = 0) {
@@ -367,11 +374,16 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         extendedRuntimeManager.stopSession()
         audioRecorder?.stop()
         
-        // 将中断时的录音加入 Vault 上传队列
-        if let fileName = currentFileName {
-            enqueueCompletedSegment(fileName: fileName)
+        // 等待录音器完成写入，然后处理文件
+        // enqueueCompletedSegment 内部会调用 finalizeRecording
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            guard let self = self, let fileName = currentFileName else { return }
+            
+            // 将中断时的录音加入 Vault 上传队列（内部会 finalize 文件）
+            self.enqueueCompletedSegment(fileName: fileName)
+            
             // 更新元数据：标记为中断状态（覆盖 enqueueCompletedSegment 中的 completed）
-            updateMetadataSegmentInterrupted()
+            self.updateMetadataSegmentInterrupted()
         }
         
         // 不重置 sessionBaseFileName, sessionSegmentIndex, sessionStartTime
@@ -601,6 +613,7 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
             guard let self = self, let startTime = self.recordingStartTime else { return }
             let totalElapsed = Date().timeIntervalSince(startTime) - self.pausedDuration
             self.elapsedSeconds = Int(totalElapsed)
+            
             if self.elapsedSeconds >= self.maxRecordingDurationSeconds {
                 self.autoSplitRecording()
             }
@@ -938,30 +951,27 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         stopRecording()
     }
     
-    // MARK: - Recording Groups (for UI display)
+    // MARK: - Recording Groups (cached for UI display)
     
-    var recordingGroups: [RecordingGroup] {
-        // 按 baseName 分组
+    @Published private(set) var recordingGroups: [RecordingGroup] = []
+    
+    /// 重新计算录音分组（仅在 recordings 变化时调用）
+    private func rebuildRecordingGroups() {
         var groupedByBase: [String: [Recording]] = [:]
         for recording in recordings {
             let base = recording.baseName
             groupedByBase[base, default: []].append(recording)
         }
         
-        // 构建 RecordingGroup
         var groups: [RecordingGroup] = []
         for (_, recordingsInGroup) in groupedByBase {
-            // 按 segmentIndex 排序（0=主文件在前）
             let sorted = recordingsInGroup.sorted { $0.segmentIndex < $1.segmentIndex }
-            
             guard let main = sorted.first else { continue }
             let segments = Array(sorted.dropFirst())
-            
             groups.append(RecordingGroup(mainRecording: main, segments: segments))
         }
         
-        // 按主录音创建时间倒序排列
-        return groups.sorted { $0.mainRecording.createdAt > $1.mainRecording.createdAt }
+        recordingGroups = groups.sorted { $0.mainRecording.createdAt > $1.mainRecording.createdAt }
     }
     
     func deleteRecordingGroup(_ group: RecordingGroup) {

@@ -110,7 +110,7 @@ class WatchAudioService: NSObject, ObservableObject {
     // MARK: - Metering
     
     private func startMeterTimer() {
-        meterTimer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
+        meterTimer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
             self?.updateMeters()
         }
     }

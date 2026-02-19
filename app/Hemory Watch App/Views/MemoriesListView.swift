@@ -160,8 +160,9 @@ struct MemoriesListView: View {
                             // Recording groups list
                             ForEach(viewModel.recordingGroups) { group in
                                 MemoryGroupRow(
-                                    groupId: group.id,
-                                    viewModel: viewModel,
+                                    group: group,
+                                    currentUploadFileName: uploader.currentUploadFileName,
+                                    currentUploadProgress: uploader.uploadProgress,
                                     onTap: {
                                         selectedGroup = group
                                     },
@@ -247,25 +248,21 @@ struct MemoriesListView: View {
 
 // MARK: - Memory Group Row (displays grouped recordings)
 struct MemoryGroupRow: View {
-    let groupId: UUID
-    @ObservedObject var viewModel: RecordingViewModel
+    let group: RecordingGroup
+    /// 当前正在上传的文件名（从父视图传入，避免每个 row 都监听 uploader）
+    let currentUploadFileName: String?
+    /// 当前上传进度 0.0~1.0（仅当 currentUploadFileName 属于本组时有意义）
+    let currentUploadProgress: Double
     var onTap: () -> Void
     var onDelete: () -> Void
 
     @State private var offset: CGFloat = 0
     @State private var showDelete = false
-    @ObservedObject var uploader = VaultUploader.shared
 
     private let deleteWidth: CGFloat = 60
     
-    /// 从 viewModel 实时获取最新的 group 数据（而非快照）
-    private var group: RecordingGroup? {
-        viewModel.recordingGroups.first { $0.id == groupId }
-    }
-    
     /// 计算录音组上传进度 (0.0 ~ 1.0) — 基于文件大小
     private var groupUploadProgress: Double {
-        guard let group = group else { return 1.0 }
         let all = group.allRecordings
         guard !all.isEmpty else { return 1.0 }
         
@@ -280,18 +277,17 @@ struct MemoryGroupRow: View {
     
     /// 是否有失败的子录音
     private var hasFailedUploads: Bool {
-        group?.allRecordings.contains { $0.uploadStatus == .failed } ?? false
+        group.allRecordings.contains { $0.uploadStatus == .failed }
     }
     
     /// 当前是否正在上传此组中的某个文件
     private var isCurrentlyUploading: Bool {
-        guard let group = group, let currentFile = uploader.currentUploadFileName else { return false }
+        guard let currentFile = currentUploadFileName else { return false }
         return group.allRecordings.contains { $0.fileName == currentFile }
     }
     
     /// 正在上传时的实时进度（结合分块进度和已完成子录音的文件大小）
     private var activeUploadProgress: Double {
-        guard let group = group else { return 0 }
         let all = group.allRecordings
         guard !all.isEmpty else { return 1.0 }
         
@@ -303,8 +299,8 @@ struct MemoryGroupRow: View {
         
         // 当前正在上传的文件贡献部分进度（按文件大小加权）
         if isCurrentlyUploading,
-           let currentRecording = all.first(where: { $0.fileName == uploader.currentUploadFileName }) {
-            let currentFileContribution = Double(currentRecording.fileSize) * uploader.uploadProgress
+           let currentRecording = all.first(where: { $0.fileName == currentUploadFileName }) {
+            let currentFileContribution = Double(currentRecording.fileSize) * currentUploadProgress
             return (Double(uploadedSize) + currentFileContribution) / Double(totalSize)
         }
         
@@ -312,145 +308,152 @@ struct MemoryGroupRow: View {
     }
 
     var body: some View {
-        if let group = group {
-            ZStack(alignment: .trailing) {
-                // Delete button (behind)
-                if showDelete {
-                    Button(action: {
-                        withAnimation {
-                            onDelete()
-                        }
-                    }) {
-                        Text("Delete")
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundColor(.white)
-                            .frame(width: deleteWidth, height: 46)
-                            .background(Color(red: 0.78, green: 0.31, blue: 0.31))
-                            .cornerRadius(10)
+        ZStack(alignment: .trailing) {
+            // Delete button (behind)
+            if showDelete {
+                Button(action: {
+                    withAnimation {
+                        onDelete()
                     }
-                    .buttonStyle(.plain)
+                }) {
+                    Text("Delete")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundColor(.white)
+                        .frame(width: deleteWidth, height: 46)
+                        .background(Color(red: 0.78, green: 0.31, blue: 0.31))
+                        .cornerRadius(10)
                 }
+                .buttonStyle(.plain)
+            }
 
-                // Main content
-                HStack(spacing: 8) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(formatRecordingTime(group.mainRecording.createdAt))
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundColor(AuraTheme.amber.opacity(0.9))
+            // Main content
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(Self.formatRecordingTime(group.mainRecording.createdAt))
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundColor(AuraTheme.amber.opacity(0.9))
 
-                        HStack(spacing: 4) {
-                            Text("• \(formatDuration(group.totalDuration))")
-                                .font(.system(size: 11))
-                                .foregroundColor(.white.opacity(0.5))
-                            
-                            // Show segment count if there are segments
-                            if group.totalCount > 1 {
-                                Text("(\(group.totalCount) parts)")
-                                    .font(.system(size: 10))
-                                    .foregroundColor(AuraTheme.lavender.opacity(0.6))
-                            }
-                        }
-                    }
-
-                    Spacer()
-                    
-                    // Upload status indicator（直接用圆形进度条展示上传进度，无额外进度条）
-                    Group {
-                        if hasFailedUploads {
-                            // 有失败的子录音 - 显示红色感叹号
-                            Image(systemName: "exclamationmark.circle.fill")
-                                .foregroundColor(.red.opacity(0.7))
-                                .font(.system(size: 16))
-                        } else if groupUploadProgress >= 1.0 {
-                            // 全部已上传 - 绿色对勾
-                            Image(systemName: "checkmark.circle.fill")
-                                .foregroundColor(.green)
-                                .font(.system(size: 16))
-                        } else {
-                            // 上传中或待上传 - 圆形进度条（含实时分块进度）
-                            ZStack {
-                                Circle()
-                                    .stroke(Color.white.opacity(0.2), lineWidth: 2)
-                                    .frame(width: 20, height: 20)
-                                
-                                Circle()
-                                    .trim(from: 0, to: isCurrentlyUploading ? activeUploadProgress : groupUploadProgress)
-                                    .stroke(
-                                        isCurrentlyUploading ? Color.cyan : (groupUploadProgress > 0 ? Color.blue : Color.orange),
-                                        style: StrokeStyle(lineWidth: 2, lineCap: .round)
-                                    )
-                                    .frame(width: 20, height: 20)
-                                    .rotationEffect(.degrees(-90))
-                                    .animation(.linear(duration: 0.3), value: activeUploadProgress)
-                                    .animation(.linear(duration: 0.3), value: groupUploadProgress)
-                            }
+                    HStack(spacing: 4) {
+                        Text("• \(Self.formatDuration(group.totalDuration))")
+                            .font(.system(size: 11))
+                            .foregroundColor(.white.opacity(0.5))
+                        
+                        // Show segment count if there are segments
+                        if group.totalCount > 1 {
+                            Text("(\(group.totalCount) parts)")
+                                .font(.system(size: 10))
+                                .foregroundColor(AuraTheme.lavender.opacity(0.6))
                         }
                     }
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.white.opacity(0.05))
-                .cornerRadius(10)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10)
-                        .stroke(AuraTheme.lavender.opacity(0.2), lineWidth: 1)
-                )
-                .offset(x: offset)
-                .gesture(
-                    DragGesture(minimumDistance: 20)
-                        .onChanged { value in
-                            if value.translation.width < 0 {
-                                offset = max(value.translation.width, -deleteWidth)
-                            } else if showDelete {
-                                offset = min(0, -deleteWidth + value.translation.width)
-                            }
+
+                Spacer()
+                
+                // Upload status indicator
+                uploadStatusIcon
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.white.opacity(0.05))
+            .cornerRadius(10)
+            .overlay(
+                RoundedRectangle(cornerRadius: 10)
+                    .stroke(AuraTheme.lavender.opacity(0.2), lineWidth: 1)
+            )
+            .offset(x: offset)
+            .gesture(
+                DragGesture(minimumDistance: 20)
+                    .onChanged { value in
+                        if value.translation.width < 0 {
+                            offset = max(value.translation.width, -deleteWidth)
+                        } else if showDelete {
+                            offset = min(0, -deleteWidth + value.translation.width)
                         }
-                        .onEnded { value in
-                            withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
-                                if value.translation.width < -30 {
-                                    offset = -deleteWidth
-                                    showDelete = true
-                                } else {
-                                    offset = 0
-                                    showDelete = false
-                                }
-                            }
-                        }
-                )
-                .onTapGesture {
-                    if showDelete {
+                    }
+                    .onEnded { value in
                         withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
-                            offset = 0
-                            showDelete = false
+                            if value.translation.width < -30 {
+                                offset = -deleteWidth
+                                showDelete = true
+                            } else {
+                                offset = 0
+                                showDelete = false
+                            }
                         }
-                    } else {
-                        onTap()
                     }
+            )
+            .onTapGesture {
+                if showDelete {
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+                        offset = 0
+                        showDelete = false
+                    }
+                } else {
+                    onTap()
                 }
             }
         }
     }
-
-    private func formatRecordingTime(_ date: Date) -> String {
-        let calendar = Calendar.current
-
-        if calendar.isDateInToday(date) {
-            let formatter = DateFormatter()
-            formatter.dateFormat = "HH:mm"
-            return "Today \(formatter.string(from: date))"
-        } else if calendar.isDateInYesterday(date) {
-            let formatter = DateFormatter()
-            formatter.dateFormat = "HH:mm"
-            return "Yesterday \(formatter.string(from: date))"
+    
+    // MARK: - Upload Status Icon (extracted to reduce body complexity)
+    
+    @ViewBuilder
+    private var uploadStatusIcon: some View {
+        if hasFailedUploads {
+            Image(systemName: "exclamationmark.circle.fill")
+                .foregroundColor(.red.opacity(0.7))
+                .font(.system(size: 16))
+        } else if groupUploadProgress >= 1.0 {
+            Image(systemName: "checkmark.circle.fill")
+                .foregroundColor(.green)
+                .font(.system(size: 16))
         } else {
-            let formatter = DateFormatter()
-            formatter.dateFormat = "M/d HH:mm"
-            return formatter.string(from: date)
+            ZStack {
+                Circle()
+                    .stroke(Color.white.opacity(0.2), lineWidth: 2)
+                    .frame(width: 20, height: 20)
+                
+                Circle()
+                    .trim(from: 0, to: isCurrentlyUploading ? activeUploadProgress : groupUploadProgress)
+                    .stroke(
+                        isCurrentlyUploading ? Color.cyan : (groupUploadProgress > 0 ? Color.blue : Color.orange),
+                        style: StrokeStyle(lineWidth: 2, lineCap: .round)
+                    )
+                    .frame(width: 20, height: 20)
+                    .rotationEffect(.degrees(-90))
+                    .animation(.linear(duration: 0.3), value: activeUploadProgress)
+                    .animation(.linear(duration: 0.3), value: groupUploadProgress)
+            }
         }
     }
 
-    private func formatDuration(_ seconds: Int) -> String {
+    // MARK: - Formatters (static to avoid repeated allocation)
+    
+    private static let timeFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm"
+        return f
+    }()
+    
+    private static let dateTimeFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "M/d HH:mm"
+        return f
+    }()
+    
+    static func formatRecordingTime(_ date: Date) -> String {
+        let calendar = Calendar.current
+        if calendar.isDateInToday(date) {
+            return "Today \(timeFormatter.string(from: date))"
+        } else if calendar.isDateInYesterday(date) {
+            return "Yesterday \(timeFormatter.string(from: date))"
+        } else {
+            return dateTimeFormatter.string(from: date)
+        }
+    }
+
+    static func formatDuration(_ seconds: Int) -> String {
         let hours = seconds / 3600
         let minutes = (seconds % 3600) / 60
         let secs = seconds % 60

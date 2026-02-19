@@ -13,7 +13,7 @@ cd "$(dirname "$0")"
 # Vault 服务配置
 VAULT_HOST="${HEMORY_VAULT_HOST:-0.0.0.0}"
 VAULT_PORT="${HEMORY_VAULT_PORT:-8034}"
-VAULT_DATA_PATH="${HEMORY_VAULT_VAULT_DATA_PATH:-$HOME/.hemory/vault}"
+VAULT_DATA_PATH="${HEMORY_VAULT_VAULT_DATA_PATH:-${HOME}/.hemory/vault}"
 
 # Router 配置
 ROUTER_URL="${HEMORY_VAULT_ROUTER_URL:-https://hemory.net}"

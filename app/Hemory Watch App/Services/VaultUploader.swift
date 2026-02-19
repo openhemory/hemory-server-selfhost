@@ -18,11 +18,100 @@ class VaultUploader: ObservableObject {
     
     // MARK: - Vault 配置
     
-    /// 动态获取 Vault 地址（从 WatchAuthManager 缓存读取，fallback 到默认值）
-    private var vaultBaseURL: String {
-        get async {
-            await WatchAuthManager.shared.getVaultEndpoint()
+    /// 缓存的 endpoint 列表（从 Router 获取）
+    private var cachedEndpoints: [WatchAuthManager.VaultEndpoint] = []
+    /// 上次刷新 endpoints 的时间
+    private var endpointsFetchedAt: Date?
+    /// endpoints 缓存有效期（5 分钟）
+    private let endpointsCacheTTL: TimeInterval = 300
+    /// 当前已验证可用的 vault URL（避免每次请求都探测）
+    private var resolvedVaultURL: String?
+    /// resolved URL 的过期时间
+    private var resolvedURLExpiry: Date?
+    /// resolved URL 有效期（2 分钟，LAN 环境可能变化）
+    private let resolvedURLTTL: TimeInterval = 120
+    /// LAN 健康探测超时（秒）
+    private let lanProbeTimeout: TimeInterval = 2.0
+    
+    /// 获取最优 Vault 地址：LAN 优先，失败 fallback 到 tunnel/默认
+    private func getVaultURL() async -> String {
+        // 1. 如果 resolved URL 仍在有效期内，直接返回
+        if let resolved = resolvedVaultURL,
+           let expiry = resolvedURLExpiry,
+           Date() < expiry {
+            return resolved
         }
+        
+        // 2. 刷新 endpoints 缓存（如果过期）
+        if cachedEndpoints.isEmpty ||
+           endpointsFetchedAt == nil ||
+           Date().timeIntervalSince(endpointsFetchedAt!) > endpointsCacheTTL {
+            do {
+                cachedEndpoints = try await WatchAuthManager.shared.fetchVaultEndpoints()
+                endpointsFetchedAt = Date()
+                LogManager.shared.info(.network, "VaultUploader: refreshed endpoints cache, count=\(cachedEndpoints.count)")
+            } catch {
+                LogManager.shared.warning(.network, "VaultUploader: failed to fetch endpoints: \(error.localizedDescription)")
+                // 获取失败，使用旧缓存或 fallback
+            }
+        }
+        
+        // 3. 按优先级排序：LAN > tunnel > loopback
+        let sorted = cachedEndpoints.sorted { a, b in
+            a.type.priority < b.type.priority
+        }
+        
+        // 4. 尝试 LAN 地址（快速探测）
+        for ep in sorted where ep.type == .lan {
+            if await probeLAN(url: ep.url) {
+                resolvedVaultURL = ep.url
+                resolvedURLExpiry = Date().addingTimeInterval(resolvedURLTTL)
+                LogManager.shared.info(.network, "VaultUploader: using LAN endpoint: \(ep.url)")
+                return ep.url
+            }
+            LogManager.shared.info(.network, "VaultUploader: LAN endpoint unreachable: \(ep.url)")
+        }
+        
+        // 5. LAN 不可用，使用 tunnel 地址
+        if let tunnel = sorted.first(where: { $0.type == .tunnel }) {
+            resolvedVaultURL = tunnel.url
+            resolvedURLExpiry = Date().addingTimeInterval(resolvedURLTTL)
+            LogManager.shared.info(.network, "VaultUploader: using tunnel endpoint: \(tunnel.url)")
+            return tunnel.url
+        }
+        
+        // 6. 最终 fallback：Keychain 缓存或默认值
+        let fallback = await WatchAuthManager.shared.getVaultEndpoint()
+        resolvedVaultURL = fallback
+        resolvedURLExpiry = Date().addingTimeInterval(resolvedURLTTL)
+        LogManager.shared.info(.network, "VaultUploader: using fallback endpoint: \(fallback)")
+        return fallback
+    }
+    
+    /// 快速探测 LAN endpoint 是否可达（GET /health，短超时）
+    private func probeLAN(url: String) async -> Bool {
+        guard let healthURL = URL(string: "\(url)/health") else { return false }
+        var request = URLRequest(url: healthURL)
+        request.httpMethod = "GET"
+        request.timeoutInterval = lanProbeTimeout
+        
+        #if DEBUG
+        print("🌐 [Network] GET \(healthURL.absoluteString) (host: \(healthURL.host ?? "unknown"), port: \(healthURL.port ?? 80))")
+        #endif
+        
+        do {
+            let (_, response) = try await URLSession.shared.data(for: request)
+            let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
+            return statusCode == 200
+        } catch {
+            return false
+        }
+    }
+    
+    /// 当上传失败时，清除 resolved URL 缓存，下次请求重新探测
+    private func invalidateResolvedURL() {
+        resolvedVaultURL = nil
+        resolvedURLExpiry = nil
     }
     
     // MARK: - 上传状态
@@ -384,12 +473,16 @@ class VaultUploader: ObservableObject {
     /// 从服务端获取已上传的 audio segment 文件名列表
     private func fetchServerSegments() async throws -> Set<String> {
         let token = try await WatchAuthManager.shared.ensureValidToken()
-        let vaultURL = await vaultBaseURL
+        let vaultURL = await getVaultURL()
         
         var request = URLRequest(url: URL(string: "\(vaultURL)/ingest/audio/segments")!)
         request.httpMethod = "GET"
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         request.timeoutInterval = 30
+        
+        #if DEBUG
+        print("🌐 [Network] GET \(request.url!.absoluteString) (host: \(request.url!.host ?? "unknown"), port: \(request.url!.port ?? 443))")
+        #endif
         
         let (data, response) = try await URLSession.shared.data(for: request)
         let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
@@ -443,7 +536,24 @@ class VaultUploader: ObservableObject {
                 self?.isNetworkAvailable = nowAvailable
                 
                 if !wasAvailable && nowAvailable {
-                    LogManager.shared.info(.network, "VaultUploader: network restored, processing queue...")
+                    LogManager.shared.info(.network, "VaultUploader: network restored, resetting suspended uploads...")
+                    
+                    // 网络恢复时重置已暂停项的重试计数
+                    var resetCount = 0
+                    if let uploads = self?.pendingUploads {
+                        for i in 0..<uploads.count {
+                            if uploads[i].retryCount >= PendingUpload.maxRetries {
+                                self?.pendingUploads[i].retryCount = 0
+                                self?.pendingUploads[i].lastAttemptAt = nil
+                                resetCount += 1
+                            }
+                        }
+                    }
+                    if resetCount > 0 {
+                        self?.savePendingUploads()
+                        LogManager.shared.info(.network, "VaultUploader: Network restored, reset retry count for \(resetCount) suspended uploads")
+                    }
+                    
                     DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
                         self?.processQueue()
                     }
@@ -696,7 +806,7 @@ class VaultUploader: ObservableObject {
         LogManager.shared.info(.network, "VaultUploader: [2/5] User verified: \(currentUser.appleUserId.prefix(10))…")
         
         let user = currentUser
-        let vaultURL = await vaultBaseURL
+        let vaultURL = await getVaultURL()
         
         // Read file and compute CRC32
         let fileData = try Data(contentsOf: fileURL)
@@ -826,6 +936,10 @@ class VaultUploader: ObservableObject {
             request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
             request.timeoutInterval = 60
             
+            #if DEBUG
+            print("🌐 [Network] PUT \(request.url!.absoluteString) (host: \(request.url!.host ?? "unknown"), port: \(request.url!.port ?? 443), chunk: \(chunkIndex + 1)/\(totalChunks))")
+            #endif
+            
             let (respData, response) = try await uploadSession.upload(for: request, from: body)
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             
@@ -907,6 +1021,9 @@ class VaultUploader: ObservableObject {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.timeoutInterval = 30
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        #if DEBUG
+        print("🌐 [Network] \(method) \(request.url!.absoluteString) (host: \(request.url!.host ?? "unknown"), port: \(request.url!.port ?? 443))")
+        #endif
         return try await URLSession.shared.data(for: request)
     }
     
@@ -940,6 +1057,8 @@ class VaultUploader: ObservableObject {
         currentUploadFileName = nil
         uploadProgress = 0
         uploadSpeed = 0
+        // 清除 resolved URL 缓存，下次重新探测最优 endpoint
+        invalidateResolvedURL()
         switch error {
         case .clientError(let code, let detail):
             // 404 特殊处理：分块上传 session 丢失（服务重启）→ 清空 uploadId 重试，而非丢弃
@@ -1021,20 +1140,21 @@ class VaultUploader: ObservableObject {
             updated.lastAttemptAt = Date()
             
             if updated.retryCount >= PendingUpload.maxRetries {
-                LogManager.shared.error(.network, "VaultUploader: max retries reached for \(upload.deduplicationKey)")
-                pendingUploads.removeFirst()
-                pendingSegments = pendingUploads.count
+                // 达到最大重试次数，暂停队列但保留上传项
+                // App 重启或网络恢复时会自动重置重试计数
+                LogManager.shared.warning(.network, "VaultUploader: max retries reached for \(upload.deduplicationKey), suspending (will auto-retry on app restart or network change)")
+                pendingUploads[0] = updated
                 savePendingUploads()
-                status = .failed(error: "Max retries exceeded")
-                // 标记录音为上传失败
-                RecordingManager.shared.updateUploadStatus(fileName: upload.fileName, status: .failed)
-                processNextItem()
+                status = .failed(error: "Max retries, suspended")
+                RecordingManager.shared.updateUploadStatus(fileName: upload.fileName, status: .pending)
+                isProcessingQueue = false
+                // 不调用 processNextItem()，暂停队列
             } else {
                 pendingUploads[0] = updated
                 savePendingUploads()
                 
-                // 指数退避: 1, 2, 4, 8, 16, 32, 64, 128, 256, 512
-                let delay = pow(2.0, Double(updated.retryCount - 1))
+                // 指数退避: 1, 2, 4, 8, 16, 32, 64, 128, 256, 上限 300s
+                let delay = min(pow(2.0, Double(updated.retryCount - 1)), 300.0)
                 LogManager.shared.info(.network, "VaultUploader: retry \(updated.retryCount)/\(PendingUpload.maxRetries) in \(Int(delay))s")
                 
                 isProcessingQueue = false
@@ -1082,6 +1202,20 @@ class VaultUploader: ObservableObject {
                     if beforeCount != afterCount {
                         needsSave = true
                         LogManager.shared.warning(.network, "VaultUploader: Account switched, cleared \(beforeCount - afterCount) uploads from previous user")
+                    }
+                    
+                    // App 启动时重置已暂停项的重试计数，给它们新的机会
+                    var resetCount = 0
+                    for i in 0..<loaded.count {
+                        if loaded[i].retryCount >= PendingUpload.maxRetries {
+                            loaded[i].retryCount = 0
+                            loaded[i].lastAttemptAt = nil
+                            resetCount += 1
+                            needsSave = true
+                        }
+                    }
+                    if resetCount > 0 {
+                        LogManager.shared.info(.network, "VaultUploader: App restart, reset retry count for \(resetCount) suspended uploads")
                     }
                 }
                 

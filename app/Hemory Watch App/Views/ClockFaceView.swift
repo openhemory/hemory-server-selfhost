@@ -33,10 +33,11 @@ private enum ClockFormatters {
 // MARK: - Clock Face View
 struct ClockFaceView: View {
     let screenSize: CGFloat
+    var isRecording: Bool = false  // 录音时每秒刷新，否则每分钟刷新
     
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 1.0)) { timeline in
-            ClockFaceContent(screenSize: screenSize, currentTime: timeline.date)
+        TimelineView(.periodic(from: .now, by: isRecording ? 1.0 : 60.0)) { timeline in
+            ClockFaceContent(screenSize: screenSize, currentTime: timeline.date, showSeconds: isRecording)
         }
     }
 }
@@ -100,6 +101,7 @@ private struct ClockDialView: View {
 struct ClockFaceContent: View {
     let screenSize: CGFloat
     let currentTime: Date
+    let showSeconds: Bool  // 是否显示秒针和秒数
     
     private var calendar: Calendar { Calendar.current }
     
@@ -117,7 +119,7 @@ struct ClockFaceContent: View {
             // 静态表盘（光栅化缓存）
             ClockDialView(clockSize: clockSize)
             
-            // 数字时间显示（每秒更新秒数和冒号闪烁）
+            // 数字时间显示
             VStack(spacing: 2) {
                 // 日期
                 Text(dateString)
@@ -133,17 +135,19 @@ struct ClockFaceContent: View {
                     Text(":")
                         .font(.system(size: screenSize * 0.18, weight: .thin))
                         .foregroundColor(AuraTheme.amber.opacity(0.8))
-                        .opacity(second % 2 == 0 ? 1.0 : 0.3)
+                        .opacity(showSeconds && second % 2 == 0 ? 1.0 : 0.3)
                     
                     Text(String(format: "%02d", minute))
                         .font(.system(size: screenSize * 0.22, weight: .thin, design: .rounded))
                         .foregroundColor(.white.opacity(0.9))
                 }
                 
-                // 秒数
-                Text(String(format: "%02d", second))
-                    .font(.system(size: screenSize * 0.08, weight: .light, design: .monospaced))
-                    .foregroundColor(AuraTheme.lavender.opacity(0.5))
+                // 秒数（仅录音时显示）
+                if showSeconds {
+                    Text(String(format: "%02d", second))
+                        .font(.system(size: screenSize * 0.08, weight: .light, design: .monospaced))
+                        .foregroundColor(AuraTheme.lavender.opacity(0.5))
+                }
                 
                 // 星期
                 Text(weekday)
@@ -157,7 +161,8 @@ struct ClockFaceContent: View {
                 hour: hour,
                 minute: minute,
                 second: second,
-                clockSize: clockSize
+                clockSize: clockSize,
+                showSecondHand: showSeconds
             )
             
             // 中心点
@@ -195,6 +200,7 @@ struct ClockHandsView: View {
     let minute: Int
     let second: Int
     let clockSize: CGFloat
+    var showSecondHand: Bool = true
     
     private var hourAngle: Double {
         let hourValue = Double(hour % 12)
@@ -229,14 +235,16 @@ struct ClockHandsView: View {
                 angle: minuteAngle
             )
             
-            // 秒针
-            ClockHand(
-                length: clockSize * 0.38,
-                width: 1.5,
-                color: AuraTheme.amber,
-                angle: secondAngle,
-                hasGlow: true
-            )
+            // 秒针（仅录音时显示）
+            if showSecondHand {
+                ClockHand(
+                    length: clockSize * 0.38,
+                    width: 1.5,
+                    color: AuraTheme.amber,
+                    angle: secondAngle,
+                    hasGlow: true
+                )
+            }
         }
     }
 }

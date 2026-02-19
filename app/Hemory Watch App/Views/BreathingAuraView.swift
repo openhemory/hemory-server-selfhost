@@ -91,7 +91,7 @@ struct BreathingAuraView: View {
                 // Center content: Clock with Aura glow overlay
                 ZStack {
                     // Clock face - always shown
-                    ClockFaceView(screenSize: screenSize)
+                    ClockFaceView(screenSize: screenSize, isRecording: isActive)
                     
                     // Aura glow rings overlay - shown when recording
                     if isActive {
@@ -400,18 +400,6 @@ struct AuraRingsView: View {
             )
             .rotationEffect(.degrees(glowRotation))
             .opacity(glowOpacity)
-
-            // Secondary glow layer for more depth (录音时更明显)
-            if isActive {
-                MoonGlowArc(
-                    size: coreSize * 0.98,
-                    glowColor: Color(red: 0.3, green: 0.6, blue: 1.0).opacity(0.6),
-                    progress: isPreparingToStop ? stopProgress : 0.0
-                )
-                .rotationEffect(.degrees(glowRotation))
-                .blur(radius: 2)
-                .opacity(glowOpacity)
-            }
         }
         .onAppear {
             // 始终显示下弦月光晕（默认在底部）
@@ -469,23 +457,13 @@ struct AuraGlowOverlay: View {
         let clockSize = screenSize * 0.85
 
         ZStack {
-            // Primary glow arc
+            // Primary glow arc (单层光晕，去掉 blur 层节省 GPU)
             MoonGlowArc(
                 size: clockSize,
                 glowColor: Color(red: 0.2, green: 0.5, blue: 1.0),
                 progress: isPreparingToStop ? stopProgress : 0.0
             )
             .rotationEffect(.degrees(glowRotation))
-            .opacity(glowOpacity)
-
-            // Secondary glow layer
-            MoonGlowArc(
-                size: clockSize * 0.98,
-                glowColor: Color(red: 0.3, green: 0.6, blue: 1.0).opacity(0.6),
-                progress: isPreparingToStop ? stopProgress : 0.0
-            )
-            .rotationEffect(.degrees(glowRotation))
-            .blur(radius: 2)
             .opacity(glowOpacity)
         }
         .onAppear {
@@ -593,7 +571,6 @@ struct SciFiWarningOverlay: View {
     let onDismiss: () -> Void
 
     @State private var glitchOffset: CGFloat = 0
-    @State private var scanlineOffset: CGFloat = 0
     @State private var blinkOpacity: Double = 1.0
 
     // Warning colors - red/orange sci-fi palette
@@ -612,16 +589,6 @@ struct SciFiWarningOverlay: View {
                     .overlay(
                         warningRed.opacity(0.1)
                     )
-
-                // Scanline effect
-                VStack(spacing: 2) {
-                    ForEach(0..<50, id: \.self) { _ in
-                        Rectangle()
-                            .fill(Color.white.opacity(0.02))
-                            .frame(height: 1)
-                    }
-                }
-                .offset(y: scanlineOffset)
 
                 // Main warning content
                 VStack(spacing: 6) {
@@ -740,14 +707,6 @@ struct SciFiWarningOverlay: View {
                 .repeatForever(autoreverses: true)
         ) {
             glitchOffset = 2
-        }
-
-        // Scanline scroll
-        withAnimation(
-            Animation.linear(duration: 2.0)
-                .repeatForever(autoreverses: false)
-        ) {
-            scanlineOffset = 100
         }
 
         // Blink effect
