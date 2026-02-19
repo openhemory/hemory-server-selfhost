@@ -6,9 +6,10 @@
 //  用于恢复 force-kill 时中断的录音
 //
 //  修复策略：
-//  1. 先尝试 ADTS 方式（如果数据已是 ADTS 格式）
-//  2. 再尝试手动构建 moov（constant sample_size 模式）
-//  3. 修复后验证可播放性，不可播放则丢弃
+//  1. 如果存在 .aac sidecar（ADTS 格式），从 sidecar 重封装
+//  2. 如果 mdat 中数据是 ADTS 格式，用 AVAudioFile 转码
+//  3. 手动构建 moov（使用 sidecar 帧索引或平均帧大小估算）
+//  4. 降级修复：即使 isPlayable 失败也保留文件
 //
 
 import Foundation
@@ -75,6 +76,23 @@ class M4ARepairService {
             return url
         }
 
+        let repairedURL = url.deletingLastPathComponent()
+            .appendingPathComponent("repaired_\(url.lastPathComponent)")
+
+        // 策略1: 检查是否有 ADTS sidecar 文件
+        let sidecarURL = sidecarURLFor(url)
+        if FileManager.default.fileExists(atPath: sidecarURL.path) {
+            print("🔧 [M4ARepair] Found ADTS sidecar: \(sidecarURL.lastPathComponent)")
+            if repairFromSidecar(sidecarURL: sidecarURL, outputURL: repairedURL),
+               isPlayable(repairedURL) {
+                print("✅ [M4ARepair] Sidecar repair successful")
+                cleanupSidecar(sidecarURL)
+                return replaceOriginal(url: url, repairedURL: repairedURL)
+            }
+            try? FileManager.default.removeItem(at: repairedURL)
+            print("⚠️ [M4ARepair] Sidecar repair failed, trying other methods")
+        }
+
         let rawAAC = extractRawAAC(from: data, atoms: atoms)
         guard rawAAC.count > 100 else {
             print("❌ [M4ARepair] Raw AAC too small: \(rawAAC.count) bytes")
@@ -82,20 +100,44 @@ class M4ARepairService {
         }
         print("🔧 [M4ARepair] Extracted \(rawAAC.count) bytes raw AAC")
 
-        let repairedURL = url.deletingLastPathComponent()
-            .appendingPathComponent("repaired_\(url.lastPathComponent)")
-
-        // 策略1: 如果数据是 ADTS 格式，用 AVAudioFile 转码
+        // 策略2: 如果 mdat 中数据恰好是 ADTS 格式，用 AVAudioFile 转码
         if repairViaADTS(rawAAC: rawAAC, outputURL: repairedURL), isPlayable(repairedURL) {
             print("✅ [M4ARepair] ADTS repair successful")
+            cleanupSidecar(sidecarURL)
             return replaceOriginal(url: url, repairedURL: repairedURL)
         }
         try? FileManager.default.removeItem(at: repairedURL)
 
-        // 策略2: 手动构建 moov atom
-        if repairViaManualMoov(rawAAC: rawAAC, atoms: atoms, originalData: data, outputURL: repairedURL),
+        // 策略3: 使用 sidecar 帧索引构建精确 moov
+        if let frameSizes = readFrameIndex(for: url) {
+            print("🔧 [M4ARepair] Found frame index with \(frameSizes.count) entries")
+            if repairWithFrameIndex(rawAAC: rawAAC, frameSizes: frameSizes, atoms: atoms,
+                                     originalData: data, outputURL: repairedURL),
+               isPlayable(repairedURL) {
+                print("✅ [M4ARepair] Frame index repair successful")
+                cleanupFrameIndex(for: url)
+                cleanupSidecar(sidecarURL)
+                return replaceOriginal(url: url, repairedURL: repairedURL)
+            }
+            try? FileManager.default.removeItem(at: repairedURL)
+        }
+
+        // 策略4: 手动构建 moov（平均帧大小估算）— 严格验证
+        if repairViaEstimatedMoov(rawAAC: rawAAC, atoms: atoms, originalData: data, outputURL: repairedURL),
            isPlayable(repairedURL) {
-            print("✅ [M4ARepair] Manual moov repair successful")
+            print("✅ [M4ARepair] Estimated moov repair successful")
+            cleanupFrameIndex(for: url)
+            cleanupSidecar(sidecarURL)
+            return replaceOriginal(url: url, repairedURL: repairedURL)
+        }
+        try? FileManager.default.removeItem(at: repairedURL)
+
+        // 策略5: 降级修复 — 即使不完美也保留文件
+        print("⚠️ [M4ARepair] Strict repair failed, trying lenient mode...")
+        if repairViaEstimatedMoov(rawAAC: rawAAC, atoms: atoms, originalData: data, outputURL: repairedURL) {
+            print("⚠️ [M4ARepair] Lenient repair completed (may have playback issues)")
+            cleanupFrameIndex(for: url)
+            cleanupSidecar(sidecarURL)
             return replaceOriginal(url: url, repairedURL: repairedURL)
         }
 
@@ -104,8 +146,80 @@ class M4ARepairService {
         return nil
     }
 
+    // MARK: - Sidecar Management
+
+    /// 获取 ADTS sidecar 文件路径 (.m4a → .aac)
+    static func sidecarURLFor(_ m4aURL: URL) -> URL {
+        m4aURL.deletingPathExtension().appendingPathExtension("aac")
+    }
+
+    /// 获取帧索引文件路径 (.m4a → .idx)
+    static func frameIndexURLFor(_ m4aURL: URL) -> URL {
+        m4aURL.deletingPathExtension().appendingPathExtension("idx")
+    }
+
+    /// 写入帧大小到索引文件（追加模式，每帧 2 字节 UInt16）
+    static func appendFrameSize(_ size: UInt16, to indexURL: URL) {
+        var s = size.bigEndian
+        let data = Data(bytes: &s, count: 2)
+        if let handle = try? FileHandle(forWritingTo: indexURL) {
+            handle.seekToEndOfFile()
+            handle.write(data)
+            handle.closeFile()
+        } else {
+            try? data.write(to: indexURL)
+        }
+    }
+
+    /// 读取帧索引文件
+    static func readFrameIndex(for m4aURL: URL) -> [UInt32]? {
+        let indexURL = frameIndexURLFor(m4aURL)
+        guard let data = try? Data(contentsOf: indexURL), data.count >= 2 else { return nil }
+        var sizes: [UInt32] = []
+        for i in stride(from: 0, to: data.count - 1, by: 2) {
+            let size = UInt16(data[i]) << 8 | UInt16(data[i + 1])
+            sizes.append(UInt32(size))
+        }
+        return sizes.isEmpty ? nil : sizes
+    }
+
+    private static func cleanupSidecar(_ url: URL) {
+        try? FileManager.default.removeItem(at: url)
+    }
+
+    private static func cleanupFrameIndex(for m4aURL: URL) {
+        try? FileManager.default.removeItem(at: frameIndexURLFor(m4aURL))
+    }
+
     // MARK: - Repair Strategies
 
+    /// 从 ADTS sidecar 重封装为 M4A
+    private static func repairFromSidecar(sidecarURL: URL, outputURL: URL) -> Bool {
+        do {
+            let inputFile = try AVAudioFile(forReading: sidecarURL)
+            let outSettings: [String: Any] = [
+                AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
+                AVSampleRateKey: Double(sampleRate),
+                AVNumberOfChannelsKey: channels,
+                AVEncoderBitRateKey: bitRate,
+            ]
+            let outputFile = try AVAudioFile(
+                forWriting: outputURL, settings: outSettings,
+                commonFormat: .pcmFormatFloat32, interleaved: false)
+            let bufSize: AVAudioFrameCount = 4096
+            guard let buf = AVAudioPCMBuffer(pcmFormat: inputFile.processingFormat, frameCapacity: bufSize) else { return false }
+            while inputFile.framePosition < inputFile.length {
+                try inputFile.read(into: buf)
+                try outputFile.write(from: buf)
+            }
+            return true
+        } catch {
+            print("❌ [M4ARepair] Sidecar convert error: \(error)")
+            return false
+        }
+    }
+
+    /// 如果 mdat 中数据是 ADTS 格式，用 AVAudioFile 转码
     private static func repairViaADTS(rawAAC: Data, outputURL: URL) -> Bool {
         guard rawAAC.count > 2, rawAAC[0] == 0xFF, (rawAAC[1] & 0xF0) == 0xF0 else {
             return false
@@ -138,25 +252,57 @@ class M4ARepairService {
         }
     }
 
-    private static func repairViaManualMoov(rawAAC: Data, atoms: [Atom], originalData: Data, outputURL: URL) -> Bool {
-        let ftyp: Data
-        if let a = atoms.first(where: { $0.type == "ftyp" }) {
-            ftyp = originalData.subdata(in: Int(a.offset)..<Int(a.offset + a.size))
-        } else {
-            ftyp = buildFtyp()
+    /// 使用帧索引 sidecar 构建精确的 moov
+    private static func repairWithFrameIndex(rawAAC: Data, frameSizes: [UInt32], atoms: [Atom],
+                                              originalData: Data, outputURL: URL) -> Bool {
+        let ftyp = extractOrBuildFtyp(atoms: atoms, originalData: originalData)
+
+        // 验证帧索引总大小与 rawAAC 大小的一致性
+        let indexTotal = frameSizes.reduce(UInt64(0)) { $0 + UInt64($1) }
+        let tolerance = Double(abs(Int64(indexTotal) - Int64(rawAAC.count))) / Double(max(rawAAC.count, 1))
+        if tolerance > 0.1 {
+            print("⚠️ [M4ARepair] Frame index size mismatch: index=\(indexTotal), mdat=\(rawAAC.count), diff=\(String(format: "%.1f%%", tolerance * 100))")
         }
 
+        return writeRepairedFile(ftyp: ftyp, rawAAC: rawAAC, frameSizes: frameSizes, outputURL: outputURL)
+    }
+
+    /// 使用平均帧大小估算构建 moov（不精确，作为最后手段）
+    private static func repairViaEstimatedMoov(rawAAC: Data, atoms: [Atom], originalData: Data, outputURL: URL) -> Bool {
+        let ftyp = extractOrBuildFtyp(atoms: atoms, originalData: originalData)
+
+        let avgFrameBytes = Double(bitRate) / 8.0 / (Double(sampleRate) / Double(samplesPerFrame))
+        let frameCount = max(1, UInt32(Double(rawAAC.count) / avgFrameBytes))
+        let avgFrameSize = UInt32(rawAAC.count) / frameCount
+        let remainder = UInt32(rawAAC.count) - avgFrameSize * frameCount
+
+        // 构建帧大小数组：最后一帧吸收余数
+        var frameSizes = [UInt32](repeating: avgFrameSize, count: Int(frameCount))
+        if !frameSizes.isEmpty {
+            frameSizes[frameSizes.count - 1] += remainder
+        }
+
+        return writeRepairedFile(ftyp: ftyp, rawAAC: rawAAC, frameSizes: frameSizes, outputURL: outputURL)
+    }
+
+    // MARK: - Shared Helpers
+
+    private static func extractOrBuildFtyp(atoms: [Atom], originalData: Data) -> Data {
+        if let a = atoms.first(where: { $0.type == "ftyp" }) {
+            return originalData.subdata(in: Int(a.offset)..<Int(a.offset + a.size))
+        }
+        return buildFtyp()
+    }
+
+    private static func writeRepairedFile(ftyp: Data, rawAAC: Data, frameSizes: [UInt32], outputURL: URL) -> Bool {
         var mdat = Data()
         mdat.append(UInt32(8 + rawAAC.count).be)
         mdat.append("mdat".data(using: .ascii)!)
         mdat.append(rawAAC)
 
-        let avgFrameBytes = Double(bitRate) / 8.0 / (Double(sampleRate) / Double(samplesPerFrame))
-        let frameCount = max(1, UInt32(Double(rawAAC.count) / avgFrameBytes))
-        let constFrameSize = UInt32(rawAAC.count) / frameCount
         let mdatDataOffset = UInt32(ftyp.count + 8)
-
-        let moov = buildMoov(frameCount: frameCount, constFrameSize: constFrameSize, mdatDataOffset: mdatDataOffset)
+        let frameCount = UInt32(frameSizes.count)
+        let moov = buildMoov(frameCount: frameCount, frameSizes: frameSizes, mdatDataOffset: mdatDataOffset)
 
         var out = Data()
         out.append(ftyp)
@@ -233,10 +379,10 @@ class M4ARepairService {
         return d
     }
 
-    private static func buildMoov(frameCount: UInt32, constFrameSize: UInt32, mdatDataOffset: UInt32) -> Data {
+    private static func buildMoov(frameCount: UInt32, frameSizes: [UInt32], mdatDataOffset: UInt32) -> Data {
         let duration = frameCount * samplesPerFrame
         let mvhd = buildMvhd(duration: duration)
-        let trak = buildTrak(duration: duration, frameCount: frameCount, constFrameSize: constFrameSize, mdatDataOffset: mdatDataOffset)
+        let trak = buildTrak(duration: duration, frameCount: frameCount, frameSizes: frameSizes, mdatDataOffset: mdatDataOffset)
         var d = Data()
         d.append(UInt32(8 + mvhd.count + trak.count).be); d.append("moov".ascii)
         d.append(mvhd); d.append(trak)
@@ -259,9 +405,9 @@ class M4ARepairService {
         return d
     }
 
-    private static func buildTrak(duration: UInt32, frameCount: UInt32, constFrameSize: UInt32, mdatDataOffset: UInt32) -> Data {
+    private static func buildTrak(duration: UInt32, frameCount: UInt32, frameSizes: [UInt32], mdatDataOffset: UInt32) -> Data {
         let tkhd = buildTkhd(duration: duration)
-        let mdia = buildMdia(duration: duration, frameCount: frameCount, constFrameSize: constFrameSize, mdatDataOffset: mdatDataOffset)
+        let mdia = buildMdia(duration: duration, frameCount: frameCount, frameSizes: frameSizes, mdatDataOffset: mdatDataOffset)
         var d = Data()
         d.append(UInt32(8 + tkhd.count + mdia.count).be); d.append("trak".ascii)
         d.append(tkhd); d.append(mdia)
@@ -283,8 +429,7 @@ class M4ARepairService {
         return d
     }
 
-    private static func buildMdia(duration: UInt32, frameCount: UInt32, constFrameSize: UInt32, mdatDataOffset: UInt32) -> Data {
-        // mdhd
+    private static func buildMdia(duration: UInt32, frameCount: UInt32, frameSizes: [UInt32], mdatDataOffset: UInt32) -> Data {
         var mdhd = Data()
         mdhd.append(UInt32(32).be); mdhd.append("mdhd".ascii)
         mdhd.append(Data(count: 4))
@@ -293,13 +438,12 @@ class M4ARepairService {
         mdhd.append(sampleRate.be); mdhd.append(duration.be)
         mdhd.append(UInt16(0x55C4).be16); mdhd.append(UInt16(0).be16)
 
-        // hdlr
         var hdlr = Data()
         hdlr.append(UInt32(33).be); hdlr.append("hdlr".ascii)
         hdlr.append(Data(count: 4)); hdlr.append(Data(count: 4))
         hdlr.append("soun".ascii); hdlr.append(Data(count: 12)); hdlr.append(0)
 
-        let minf = buildMinf(frameCount: frameCount, constFrameSize: constFrameSize, mdatDataOffset: mdatDataOffset)
+        let minf = buildMinf(frameCount: frameCount, frameSizes: frameSizes, mdatDataOffset: mdatDataOffset)
 
         var d = Data()
         d.append(UInt32(8 + mdhd.count + hdlr.count + minf.count).be); d.append("mdia".ascii)
@@ -307,12 +451,10 @@ class M4ARepairService {
         return d
     }
 
-    private static func buildMinf(frameCount: UInt32, constFrameSize: UInt32, mdatDataOffset: UInt32) -> Data {
-        // smhd
+    private static func buildMinf(frameCount: UInt32, frameSizes: [UInt32], mdatDataOffset: UInt32) -> Data {
         var smhd = Data()
         smhd.append(UInt32(16).be); smhd.append("smhd".ascii); smhd.append(Data(count: 8))
 
-        // dinf > dref
         var dref = Data()
         dref.append(UInt32(28).be); dref.append("dref".ascii); dref.append(Data(count: 4))
         dref.append(UInt32(1).be)
@@ -320,7 +462,7 @@ class M4ARepairService {
         var dinf = Data()
         dinf.append(UInt32(8 + dref.count).be); dinf.append("dinf".ascii); dinf.append(dref)
 
-        let stbl = buildStbl(frameCount: frameCount, constFrameSize: constFrameSize, mdatDataOffset: mdatDataOffset)
+        let stbl = buildStbl(frameCount: frameCount, frameSizes: frameSizes, mdatDataOffset: mdatDataOffset)
 
         var d = Data()
         d.append(UInt32(8 + smhd.count + dinf.count + stbl.count).be); d.append("minf".ascii)
@@ -328,7 +470,7 @@ class M4ARepairService {
         return d
     }
 
-    private static func buildStbl(frameCount: UInt32, constFrameSize: UInt32, mdatDataOffset: UInt32) -> Data {
+    private static func buildStbl(frameCount: UInt32, frameSizes: [UInt32], mdatDataOffset: UInt32) -> Data {
         let stsd = buildStsd()
 
         var stts = Data()
@@ -339,10 +481,15 @@ class M4ARepairService {
         stsc.append(UInt32(28).be); stsc.append("stsc".ascii); stsc.append(Data(count: 4))
         stsc.append(UInt32(1).be); stsc.append(UInt32(1).be); stsc.append(frameCount.be); stsc.append(UInt32(1).be)
 
-        // stsz: constant sample_size 模式 — 所有帧大小相同
+        // stsz: per-sample size table
         var stsz = Data()
-        stsz.append(UInt32(20).be); stsz.append("stsz".ascii); stsz.append(Data(count: 4))
-        stsz.append(constFrameSize.be); stsz.append(frameCount.be)
+        let stszSize = UInt32(20 + frameSizes.count * 4)
+        stsz.append(stszSize.be); stsz.append("stsz".ascii); stsz.append(Data(count: 4))
+        stsz.append(UInt32(0).be) // sample_size = 0 → per-sample table
+        stsz.append(frameCount.be)
+        for size in frameSizes {
+            stsz.append(size.be)
+        }
 
         var stco = Data()
         stco.append(UInt32(20).be); stco.append("stco".ascii); stco.append(Data(count: 4))
