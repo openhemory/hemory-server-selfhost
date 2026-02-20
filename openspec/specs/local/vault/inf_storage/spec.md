@@ -77,6 +77,7 @@ vault SHALL 在 `conversations/` 功能域下为每个会话创建独立目录�
 #### Scenario: 会话目录文件写入
 - **WHEN** 会话数据摄入完成
 - **THEN** 会话目录 MUST 包含：`conv.srt`（主数据）、`meta.json`（元信息）、`speakers.json`（说话人映射）
+- **THEN** 音频文件 MUST 存储为 `.aac` 格式（ADTS），向后兼容 `.m4a` 格式
 
 ### Requirement: SRT 文件作为主数据
 vault SHALL 将 conv.srt 视为唯一数据源（Single Source of Truth），其他文件均为索引或视图。

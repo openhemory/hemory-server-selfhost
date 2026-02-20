@@ -54,8 +54,9 @@
 |----|------|------|
 | `ui_aura` | ui | 录音界面、呼吸光环 |
 | `ui_playback` | ui | 播放控制、分段导航 |
-| `app_background-recording` | app | 后台录音、55分钟切分 |
+| `app_background-recording` | app | 后台录音、30 分钟切分、ADTS 格式、强制中断恢复 |
 | `inf_file-management` | inf | 文件命名、目录结构 |
+| `inf_vault-audio-upload` | inf | Vault 音频上传、JWT 认证、离线队列、ADTS/M4A 兼容 |
 
 ### router
 | ID | 层级 | 说明 |
@@ -75,11 +76,11 @@
 ### vault
 | ID | 层级 | 说明 |
 |----|------|------|
-| `inf_storage` | inf | Storage Backend 抽象、多用户隔离、index.db、FTS5 |
+| `inf_storage` | inf | Storage Backend 抽象、多用户隔离、index.db、FTS5、ADTS/M4A 音频存储 |
 | `dom_core-data` | dom | Conversation/Utterance/Speaker 查询、全文搜索、数据保留 |
 | `dom_voiceprint` | dom | 声纹档案管理、说话人识别 |
 | `dom_summarize` | dom | LLM 摘要生成、上下文生成 |
-| `app_ingest` | app | 数据摄入 API、JWT 认证、后处理链编排 |
+| `app_ingest` | app | 数据摄入 API、JWT 认证、后处理链编排、ADTS/M4A 音频接收 |
 
 ---
 

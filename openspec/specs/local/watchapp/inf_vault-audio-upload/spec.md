@@ -14,8 +14,14 @@ Watch App SHALL 将录音文件通过 HTTP multipart/form-data 上传到 Vault �
 #### Scenario: 成功上传录音文件
 - **WHEN** Watch App 完成一个子录音（30 分钟或用户停止）
 - **THEN** MUST 将文件通过 POST `/ingest/audio` 上传到 Vault
-- **THEN** MUST 在请求中包含 file（m4a 文件）、user_id、conv_id、segment_index、recorded_at、duration_ms、source
+- **THEN** MUST 在请求中包含 file（.aac 文件，ADTS 格式）、user_id、conv_id、segment_index、recorded_at、duration_ms、source
+- **THEN** MUST 设置 Content-Type 为 `audio/aac` 或 `audio/aacp`
 - **THEN** Vault 返回 201 时标记上传成功
+
+#### Scenario: 向后兼容历史 M4A 文件
+- **WHEN** 上传队列中存在历史 `.m4a` 文件
+- **THEN** MUST 支持上传 M4A 文件，Content-Type 为 `audio/mp4`
+- **THEN** Vault 端 MUST 同时接受 `.aac` 和 `.m4a` 文件
 
 #### Scenario: 上传失败进入重试队列
 - **WHEN** 上传请求失败（网络错误、5xx 响应、超时）

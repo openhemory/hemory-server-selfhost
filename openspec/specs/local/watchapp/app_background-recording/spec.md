@@ -1,6 +1,6 @@
 # spec.local.watchapp.app.background-recording
 
-> 后台录音：ExtendedRuntimeSession、30 分钟自动切分、安全监控
+> 后台录音：ExtendedRuntimeSession、30 分钟自动切分、ADTS 格式、强制中断恢复
 
 ## Requirements
 
@@ -16,8 +16,8 @@ Watch App MUST 每 30 分钟自动切分录音，生成独立的子录音文件�
 
 #### Scenario: 文件命名规则
 - **WHEN** 新录音会话开始
-- **THEN** 主文件命名为 `yyyyMMdd_HHmmss.m4a`（不带后缀）
-- **THEN** 后续子录音命名为 `yyyyMMdd_HHmmss_01.m4a`、`yyyyMMdd_HHmmss_02.m4a`，依次递增
+- **THEN** 主文件命名为 `yyyyMMdd_HHmmss.aac`（不带后缀）
+- **THEN** 后续子录音命名为 `yyyyMMdd_HHmmss_01.aac`、`yyyyMMdd_HHmmss_02.aac`，依次递增
 
 #### Scenario: 累计时长显示
 - **WHEN** 录音进行中发生自动切分
@@ -57,3 +57,45 @@ Watch App MUST 每 30 分钟自动切分录音，生成独立的子录音文件�
 - **WHEN** 用户通过通知或 UI 手动恢复录音
 - **THEN** MUST 递增 sessionSegmentIndex
 - **THEN** MUST 新建子录音文件继续录制
+
+### Requirement: ADTS 格式录音
+Watch App MUST 使用 ADTS (Audio Data Transport Stream) 格式录音，确保强制中断后可恢复。
+
+#### Scenario: 录音格式配置
+- **WHEN** 创建 AVAudioRecorder 实例
+- **THEN** MUST 设置 `AVFormatIDKey: kAudioFormatMPEG4AAC`
+- **THEN** MUST 设置 `AVAudioFileTypeKey: kAudioFileAAC_ADTSType`（ADTS 封装）
+- **THEN** MUST 使用 `.aac` 文件扩展名
+- **THEN** 编码参数：AAC-LC, 16kHz, mono, 48kbps
+
+#### Scenario: ADTS 格式优势
+- **WHEN** 录音过程中 App 被强制终止（force-kill、系统杀死、设备关机）
+- **THEN** ADTS 格式的流式特性使得已写入的音频帧可直接播放
+- **THEN** 无需复杂的容器修复（moov atom 重建）
+- **THEN** 恢复过程仅需截断尾部不完整帧，无二次转码
+
+### Requirement: 强制中断后文件恢复
+Watch App MUST 在启动时自动检测并恢复强制中断产生的临时录音文件。
+
+#### Scenario: 检测临时文件
+- **WHEN** App 启动时
+- **THEN** MUST 扫描录音目录下所有以 `_` 开头的 `.aac` 文件（临时文件标记）
+- **THEN** MUST 对每个临时文件执行 ADTS 完整性校验
+
+#### Scenario: ADTS 完整性校验与截断恢复
+- **WHEN** 检测到临时 ADTS 文件
+- **THEN** MUST 调用 ADTSVerificationService.recoverADTSFile()
+- **THEN** MUST 解析 ADTS 帧头（syncword 0xFFF），定位最后一个完整帧的结束位置
+- **THEN** 如果文件尾部存在不完整帧，MUST 截断到最后完整帧位置
+- **THEN** MUST 保留所有完整帧的原始比特流，不做任何转码
+- **THEN** 恢复成功后将文件移动到正式目录（移除 `_` 前缀）
+
+#### Scenario: 恢复失败处理
+- **WHEN** ADTS 文件没有任何完整帧（完全损坏）
+- **THEN** MUST 删除该文件并记录错误日志
+- **THEN** MUST NOT 尝试转码或其他修复手段
+
+#### Scenario: 历史 M4A 文件兼容
+- **WHEN** 检测到临时 `.m4a` 文件（历史遗留）
+- **THEN** MUST 使用 M4ARepairService 尝试修复（保留向后兼容）
+- **THEN** 新录音 MUST 使用 ADTS 格式，不再产生 M4A 临时文件

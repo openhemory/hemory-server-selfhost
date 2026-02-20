@@ -4,11 +4,28 @@
 
 ## ADDED Requirements
 
+### Requirement: 音频文件摄入
+vault SHALL 提供 HTTP 接口接收 Watch App 上传的音频文件（ADTS 格式）。
+
+#### Scenario: 接收音频文件
+- **WHEN** Watch App POST `/ingest/audio`，multipart/form-data 包含 file（.aac 文件）、user_id、conv_id、segment_index、recorded_at、duration_ms、source
+- **THEN** vault MUST：
+  1. 验证文件格式为 ADTS（audio/aac 或 audio/aacp）
+  2. 创建会话目录 `conversations/YYYYMM/conv_xxx/`（如不存在）
+  3. 保存音频文件为 `audio_00.aac`、`audio_01.aac`（按 segment_index）
+  4. 更新 meta.json 记录音频段信息
+  5. 返回 201
+
+#### Scenario: 向后兼容 M4A 格式
+- **WHEN** 接收到 `.m4a` 文件（历史遗留）
+- **THEN** vault MUST 接受并保存为 `audio_XX.m4a`
+- **THEN** 后续处理链 MUST 同时支持 `.aac` 和 `.m4a` 输入
+
 ### Requirement: 转写数据摄入
 vault SHALL 提供 HTTP 接口接收 Worker 完成的原始转写数据，写入文件系统并触发后处理链。
 
 #### Scenario: 接收原始转写结果
-- **WHEN** Worker POST `/ingest/transcription`，payload 包含 conv_id（`conv_YYYYMMDD_HHmmss` 格式）、recorded_at、source、duration_ms、srt_content、language、audio_path（原始音频引用路径）
+- **WHEN** Worker POST `/ingest/transcription`，payload 包含 conv_id（`conv_YYYYMMDD_HHmmss` 格式）、recorded_at、source、duration_ms、srt_content、language、audio_path（原始音频引用路径，.aac 或 .m4a）
 - **THEN** vault MUST：
   1. 创建会话目录 `conversations/YYYYMM/conv_xxx/`
   2. 写入 `conv.srt`（SRT 原文，保持 `[spk_NN]` 标签）

@@ -36,13 +36,13 @@ Worker 音频处理 SHALL 遵循标准流水线：
 
 ### Requirement: 音频格式约束
 Worker 音频处理 SHALL 遵循以下格式约束：
-- 输入格式：M4A、WAV、MP3
+- 输入格式：ADTS (`.aac`)、M4A、WAV、MP3
 - 内部处理格式：WAV 16kHz mono
 - 输出格式：SRT（带说话人标注）
 - 格式转换 MUST 使用 FFmpeg
 
 #### Scenario: 格式标准化
-- **WHEN** 接收到音频文件
+- **WHEN** 接收到音频文件（ADTS、M4A、WAV、MP3）
 - **THEN** MUST 先转换为 16kHz mono WAV 再处理
 
 #### Scenario: SRT 输出

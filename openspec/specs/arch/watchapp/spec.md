@@ -20,11 +20,11 @@ Watch App SHALL 使用以下技术栈：
 Watch App SHALL 遵循 watchOS 资源限制：
 - 内存使用 MUST 控制在 50MB 以内
 - 后台任务 MUST 使用 ExtendedRuntimeSession
-- 单次录音 MUST 在 55 分钟内自动切分
+- 单次录音 MUST 在 30 分钟内自动切分
 - 文件操作 MUST 异步执行，避免阻塞 UI
 
 #### Scenario: 长时间录音
-- **WHEN** 录音时长接近 55 分钟
+- **WHEN** 录音时长达到 30 分钟
 - **THEN** MUST 自动切分并开始新片段
 
 #### Scenario: 内存监控
@@ -64,17 +64,24 @@ Watch App 与 iOS App 通信 SHALL 遵循以下约束：
 ### Requirement: 文件管理约束
 Watch App 本地文件 SHALL 遵循以下约束：
 - 录音文件 MUST 存储在 Documents 目录
-- 文件名格式：`rec_YYYYMMDD_HHmmss_NNN.m4a`（NNN 为片段序号）
-- 临时文件 MUST 在传输完成后清理
-- MUST 保留未同步文件直到收到 ACK
+- 文件格式：ADTS (`.aac`)，向后兼容 M4A (`.m4a`)
+- 文件名格式：`YYYYMMDD_HHmmss.aac`（主文件）、`YYYYMMDD_HHmmss_01.aac`（分段）
+- 临时文件（以 `_` 开头）MUST 在 App 启动时检测并恢复
+- 已上传文件 MAY 在空间不足时清理
 
 #### Scenario: 文件命名
 - **WHEN** 创建新的录音文件
-- **THEN** MUST 使用 `rec_YYYYMMDD_HHmmss_NNN.m4a` 格式命名
+- **THEN** MUST 使用 `YYYYMMDD_HHmmss.aac` 格式命名主文件
+- **THEN** 分段文件 MUST 使用 `_01`, `_02` 后缀
+
+#### Scenario: 临时文件恢复
+- **WHEN** App 启动时检测到以 `_` 开头的临时文件
+- **THEN** MUST 使用 ADTSVerificationService 校验并恢复（截断尾部不完整帧）
+- **THEN** 恢复成功后移除 `_` 前缀并加入上传队列
 
 #### Scenario: 文件清理
-- **WHEN** 收到 iOS 端的 ACK 确认
-- **THEN** MAY 删除已同步的本地文件以释放空间
+- **WHEN** 存储空间不足
+- **THEN** MAY 删除已成功上传的本地文件以释放空间
 
 ### Requirement: UI 约束
 Watch App UI SHALL 遵循以下约束：
@@ -105,14 +112,35 @@ Watch App SHALL 具备错误恢复能力：
 - **WHEN** 文件传输失败
 - **THEN** MUST 自动重试，最多 5 次，使用指数退避
 
+### Requirement: 录音格式约束
+Watch App 录音 SHALL 遵循以下格式约束：
+- 格式：ADTS (Audio Data Transport Stream)
+- 编码：AAC-LC
+- 采样率：16kHz
+- 声道：mono
+- 码率：48kbps
+- 文件扩展名：`.aac`
+
+#### Scenario: 录音配置
+- **WHEN** 创建 AVAudioRecorder 实例
+- **THEN** MUST 设置 `AVFormatIDKey: kAudioFormatMPEG4AAC`
+- **THEN** MUST 设置 `AVAudioFileTypeKey: kAudioFileAAC_ADTSType`
+- **THEN** MUST 设置采样率 16kHz、mono、48kbps
+
+#### Scenario: ADTS 容错优势
+- **WHEN** App 被强制终止（force-kill、系统杀死、设备关机）
+- **THEN** ADTS 流式特性使得已写入帧可直接播放
+- **THEN** 恢复仅需截断尾部不完整帧，无需转码
+
 ### Requirement: Agent 检查清单
 Agent 在实现 Watch App 代码前 SHALL 检查：
 - [ ] 使用 Swift 5.9+ 语法
 - [ ] 内存使用控制在 50MB 以内
 - [ ] 后台任务使用 ExtendedRuntimeSession
-- [ ] 录音 55 分钟自动切分
-- [ ] 文件传输包含 CRC32 校验
-- [ ] 文件命名符合规范
+- [ ] 录音 30 分钟自动切分
+- [ ] 录音格式为 ADTS (.aac)
+- [ ] 文件命名符合规范（YYYYMMDD_HHmmss.aac）
+- [ ] 临时文件恢复使用 ADTSVerificationService
 - [ ] UI 支持 Always-On Display
 - [ ] 具备错误恢复能力
 
