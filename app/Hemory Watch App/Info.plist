@@ -52,5 +52,10 @@
 	<string>com.hemory.app</string>
 	<key>WKWatchOnly</key>
 	<false/>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
 </dict>
 </plist>

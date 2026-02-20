@@ -65,7 +65,7 @@ class TestIngestAudio:
         assert body["base_name"] == BASE_NAME
         assert body["segment_index"] == 0
         assert body["status"] == "uploaded"
-        assert "audio/202602/" in body["path"]
+        assert "audio/2026/0211/" in body["path"]
 
     def test_upload_audio_idempotent(self, client):
         """Re-uploading same segment returns 201 with status 'replaced'."""
@@ -155,3 +155,139 @@ class TestIngestAudio:
         )
         assert resp.status_code == 422
         assert "segment_index" in resp.json()["detail"]
+
+    def test_list_segments_with_nested_directories(self, client):
+        """GET /ingest/audio/segments correctly enumerates files in YYYY/MMDD structure.
+
+        Regression test: the scan must traverse {user_id}/audio/{YYYY}/{MMDD}/
+        two-level directory layout, not the old single-level structure.
+        """
+        # Upload segments across different dates (different YYYY/MMDD dirs)
+        test_cases = [
+            ("20260211_100000", 0, "2026-02-11T10:00:00Z"),
+            ("20260211_100000", 1, "2026-02-11T10:00:00Z"),
+            ("20260212_150000", 0, "2026-02-12T15:00:00Z"),
+            ("20260301_080000", 0, "2026-03-01T08:00:00Z"),
+        ]
+
+        for base_name, seg_idx, recorded_at in test_cases:
+            resp = client.post(
+                "/ingest/audio",
+                data={
+                    "user_id": USER_ID,
+                    "base_name": base_name,
+                    "segment_index": str(seg_idx),
+                    "recorded_at": recorded_at,
+                    "duration_ms": "1800000",
+                },
+                files={"file": (f"{base_name}_{seg_idx}.aac", BytesIO(b"\x00" * 512), "audio/aac")},
+            )
+            assert resp.status_code == 201
+
+        # Find the auth dependency used by list_audio_segments and override it
+        app = client.app
+        auth_dep = None
+        for route in app.routes:
+            if hasattr(route, "path") and route.path == "/ingest/audio/segments":
+                for dep in route.dependant.dependencies:
+                    auth_dep = dep.call
+                    break
+                break
+
+        assert auth_dep is not None, "Could not find auth dependency on /ingest/audio/segments"
+
+        app.dependency_overrides[auth_dep] = lambda: USER_ID
+        try:
+            resp = client.get("/ingest/audio/segments")
+            assert resp.status_code == 200
+            body = resp.json()
+            assert body["total"] == 4
+
+            segments = {(s["base_name"], s["segment_index"]) for s in body["segments"]}
+            expected = {
+                ("20260211_100000", 0),
+                ("20260211_100000", 1),
+                ("20260212_150000", 0),
+                ("20260301_080000", 0),
+            }
+            assert segments == expected
+        finally:
+            app.dependency_overrides.pop(auth_dep, None)
+
+    def test_list_segments_legacy_yyyymm_layout(self, client):
+        """GET /ingest/audio/segments also finds files in old audio/{YYYYMM}/ layout."""
+        # Manually create old-layout files on disk
+        vault_root = Path("/tmp/vault_test_audio")
+        old_dir = vault_root / USER_ID / "audio" / "202601"
+        old_dir.mkdir(parents=True, exist_ok=True)
+        (old_dir / "20260129_143000.aac").write_bytes(b"\x00" * 256)
+        (old_dir / "20260129_143000_01.aac").write_bytes(b"\x00" * 256)
+
+        # Override auth
+        app = client.app
+        auth_dep = None
+        for route in app.routes:
+            if hasattr(route, "path") and route.path == "/ingest/audio/segments":
+                for dep in route.dependant.dependencies:
+                    auth_dep = dep.call
+                    break
+                break
+
+        app.dependency_overrides[auth_dep] = lambda: USER_ID
+        try:
+            resp = client.get("/ingest/audio/segments")
+            assert resp.status_code == 200
+            body = resp.json()
+            segments = {(s["base_name"], s["segment_index"]) for s in body["segments"]}
+            assert ("20260129_143000", 0) in segments
+            assert ("20260129_143000", 1) in segments
+        finally:
+            app.dependency_overrides.pop(auth_dep, None)
+
+    def test_list_segments_mixed_old_and_new_layout(self, client):
+        """GET /ingest/audio/segments returns files from both old and new layouts."""
+        vault_root = Path("/tmp/vault_test_audio")
+
+        # Create old-layout file
+        old_dir = vault_root / USER_ID / "audio" / "202601"
+        old_dir.mkdir(parents=True, exist_ok=True)
+        (old_dir / "20260115_090000.aac").write_bytes(b"\x00" * 128)
+
+        # Upload via API to create new-layout file
+        resp = client.post(
+            "/ingest/audio",
+            data={
+                "user_id": USER_ID,
+                "base_name": "20260211_100000",
+                "segment_index": "0",
+                "recorded_at": "2026-02-11T10:00:00Z",
+                "duration_ms": "1800000",
+            },
+            files={"file": ("20260211_100000.aac", BytesIO(b"\x00" * 512), "audio/aac")},
+        )
+        assert resp.status_code == 201
+
+        # Override auth
+        app = client.app
+        auth_dep = None
+        for route in app.routes:
+            if hasattr(route, "path") and route.path == "/ingest/audio/segments":
+                for dep in route.dependant.dependencies:
+                    auth_dep = dep.call
+                    break
+                break
+
+        app.dependency_overrides[auth_dep] = lambda: USER_ID
+        try:
+            resp = client.get("/ingest/audio/segments")
+            assert resp.status_code == 200
+            body = resp.json()
+            assert body["total"] == 2
+
+            segments = {(s["base_name"], s["segment_index"]) for s in body["segments"]}
+            assert segments == {
+                ("20260115_090000", 0),  # old layout
+                ("20260211_100000", 0),  # new layout
+            }
+        finally:
+            app.dependency_overrides.pop(auth_dep, None)

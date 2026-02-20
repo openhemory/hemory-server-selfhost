@@ -3,20 +3,30 @@ schema: spec-driven
 context: |
   ## Specs 目录结构
   
-  specs 分为两类，存放在不同目录：
+  specs 分为三类，存放在不同目录：
   
-  ### Local Spec（单端改动）
+  ### 1. Arch Spec（架构约束）
+  路径: `openspec/specs/arch/<endpoint>/spec.md`
+  命名: `spec.arch.<endpoint>`
+  endpoint: global, iosapp, watchapp, router, worker, vault
+  
+  示例:
+  - `openspec/specs/arch/global/spec.md`
+  - `openspec/specs/arch/watchapp/spec.md`
+  
+  ### 2. Local Spec（单端改动）
   路径: `openspec/specs/local/<endpoint>/<layer>_<capability>/spec.md`
   命名: `spec.local.<endpoint>.<layer>_<capability>`
-  endpoint: iosapp, watchapp, router, worker
+  endpoint: iosapp, watchapp, router, worker, vault
   layer: ui, app, dom, inf, int, ops
   
   示例:
   - `openspec/specs/local/watchapp/ui_aura/spec.md`
-  - `openspec/specs/local/watchapp/inf_azure-segment-upload/spec.md`
+  - `openspec/specs/local/watchapp/inf_vault-audio-upload/spec.md`
+  - `openspec/specs/local/vault/inf_storage/spec.md`
   - `openspec/specs/local/iosapp/app_task-queue/spec.md`
   
-  ### Domain Spec（跨端协作）
+  ### 3. Domain Spec（跨端协作）
   路径: `openspec/specs/domain/<domain>/<capability>/spec.md`
   命名: `spec.domain.<domain>.<capability>`
   domain: transcription, sync, voiceprint, agent, auth
@@ -24,9 +34,39 @@ context: |
   示例:
   - `openspec/specs/domain/transcription/audio-upload-and-transcribe/spec.md`
   - `openspec/specs/domain/voiceprint/recognition/spec.md`
+  - `openspec/specs/domain/auth/apple-id-login/spec.md`
   
-  ### Sync 时的目录判断
-  - 单端相关 → `specs/local/<endpoint>/<layer>_<capability>/`
-  - 跨端协作 → `specs/domain/<domain>/<capability>/`
+  ## 目录结构规则（严格执行）
   
-  详见 `openspec/specs/spec_list.md`
+  ### Change 中的 Delta Spec 路径
+  在 `openspec/changes/<change-name>/specs/` 中创建 delta spec 时：
+  
+  - **Arch Spec**: `specs/arch/<endpoint>/spec.md`
+  - **Local Spec**: `specs/local/<endpoint>/<layer>_<capability>/spec.md`
+  - **Domain Spec**: `specs/domain/<domain>/<capability>/spec.md`
+  
+  ### Sync 到 Main Specs 时的目标路径
+  执行 `openspec sync` 时，delta spec 必须同步到对应的主 spec 目录：
+  
+  - Arch Spec → `openspec/specs/arch/<endpoint>/spec.md`
+  - Local Spec → `openspec/specs/local/<endpoint>/<layer>_<capability>/spec.md`
+  - Domain Spec → `openspec/specs/domain/<domain>/<capability>/spec.md`
+  
+  ### 禁止的路径模式
+  以下路径模式是**错误的**，不应该出现：
+  
+  - ❌ `openspec/specs/<layer>_<capability>/spec.md` （缺少 local/<endpoint>）
+  - ❌ `openspec/specs/inf_storage/spec.md` （应该是 local/vault/inf_storage）
+  - ❌ `openspec/specs/ui_aura/spec.md` （应该是 local/watchapp/ui_aura）
+  - ❌ `openspec/changes/<name>/specs/ui_aura/spec.md` （应该是 specs/local/watchapp/ui_aura）
+  
+  ### 验证规则
+  在创建或同步 spec 时，必须验证：
+  
+  1. **路径格式正确**：符合上述三种类型之一
+  2. **endpoint 有效**：iosapp, watchapp, router, worker, vault
+  3. **layer 有效**（Local Spec）：ui, app, dom, inf, int, ops
+  4. **domain 有效**（Domain Spec）：transcription, sync, voiceprint, agent, auth
+  5. **不存在顶层离散目录**：所有 spec 必须在 arch/local/domain 三个顶层目录之一
+  
+  详见 `openspec/specs/index.md`

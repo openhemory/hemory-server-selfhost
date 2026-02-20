@@ -99,6 +99,8 @@
 		F50A66EB3AA8DF74CE0B372C /* TopicDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7585FE0CC0C6D8A0171A1ECF /* TopicDetailView.swift */; };
 		F9A6E4EC2C0F14B2A85C5EA1 /* AuraPlaybackDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CDEE987D0C79976A76C2E4D5 /* AuraPlaybackDetailView.swift */; };
 		UPST001001001001001001A1 /* UploadStatusView.swift in Sources */ = {isa = PBXBuildFile; fileRef = UPST001001001001001001A2 /* UploadStatusView.swift */; };
+		UPID001001001001001001A1 /* UploadIndicatorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = UPID001001001001001001A2 /* UploadIndicatorView.swift */; };
+		BATT001001001001001001A1 /* BatteryIndicatorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BATT001001001001001001A2 /* BatteryIndicatorView.swift */; };
 		LOGM001001001001001001A1 /* LogManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = LOGM001001001001001001A2 /* LogManager.swift */; };
 		LOGO001001001001001001A1 /* HemoryLogoShape.swift in Sources */ = {isa = PBXBuildFile; fileRef = LOGO001001001001001001A2 /* HemoryLogoShape.swift */; };
 		LOGV001001001001001001A1 /* LogViewerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = LOGV001001001001001001A2 /* LogViewerView.swift */; };
@@ -267,6 +269,8 @@
 		C6BE1B20388DAEBF833AD351 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = Platforms/WatchOS.platform/Developer/SDKs/WatchOS11.0.sdk/System/Library/Frameworks/Foundation.framework; sourceTree = DEVELOPER_DIR; };
 		CDEE987D0C79976A76C2E4D5 /* AuraPlaybackDetailView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AuraPlaybackDetailView.swift; path = Views/AuraPlaybackDetailView.swift; sourceTree = "<group>"; };
 		UPST001001001001001001A2 /* UploadStatusView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = UploadStatusView.swift; path = Views/UploadStatusView.swift; sourceTree = "<group>"; };
+		UPID001001001001001001A2 /* UploadIndicatorView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = UploadIndicatorView.swift; path = Views/UploadIndicatorView.swift; sourceTree = "<group>"; };
+		BATT001001001001001001A2 /* BatteryIndicatorView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = BatteryIndicatorView.swift; path = Views/BatteryIndicatorView.swift; sourceTree = "<group>"; };
 		CRC3001001001001001001A2 /* CRC32.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CRC32.swift; path = "Hemory Watch App/Utils/CRC32.swift"; sourceTree = SOURCE_ROOT; };
 		D111C356ABDA9821E0E025A4 /* CalendarIntegrationExample.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CalendarIntegrationExample.swift; sourceTree = "<group>"; };
 		DE63E7A5B2B40480D191768D /* AddCalendarSourceView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AddCalendarSourceView.swift; sourceTree = "<group>"; };
@@ -353,6 +357,8 @@
 				CLKF001001001001001001A2 /* ClockFaceView.swift */,
 				CDEE987D0C79976A76C2E4D5 /* AuraPlaybackDetailView.swift */,
 				UPST001001001001001001A2 /* UploadStatusView.swift */,
+				UPID001001001001001001A2 /* UploadIndicatorView.swift */,
+				BATT001001001001001001A2 /* BatteryIndicatorView.swift */,
 				49B7E086D214A70749497AD0 /* WatchMainView.swift */,
 				248866B40A7CFD6EBFABBA35 /* MemoriesListView.swift */,
 				F253838E6ED84A6CCD38B8DE /* AuraSettingsView.swift */,
@@ -981,6 +987,8 @@
 				CLKF001001001001001001A1 /* ClockFaceView.swift in Sources */,
 				F9A6E4EC2C0F14B2A85C5EA1 /* AuraPlaybackDetailView.swift in Sources */,
 				UPST001001001001001001A1 /* UploadStatusView.swift in Sources */,
+				UPID001001001001001001A1 /* UploadIndicatorView.swift in Sources */,
+				BATT001001001001001001A1 /* BatteryIndicatorView.swift in Sources */,
 				12C223BDB002F5544A7ECD1D /* WatchMainView.swift in Sources */,
 				E6E9CB8A9EBC0F26AA22E8A6 /* MemoriesListView.swift in Sources */,
 				EBD91E29A69D9310B1F21EBC /* AuraSettingsView.swift in Sources */,

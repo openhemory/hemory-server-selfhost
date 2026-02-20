@@ -142,12 +142,7 @@ struct ClockFaceContent: View {
                         .foregroundColor(.white.opacity(0.9))
                 }
                 
-                // 秒数（仅录音时显示）
-                if showSeconds {
-                    Text(String(format: "%02d", second))
-                        .font(.system(size: screenSize * 0.08, weight: .light, design: .monospaced))
-                        .foregroundColor(AuraTheme.lavender.opacity(0.5))
-                }
+                // 秒数已移除：录音时隐藏数字秒数以减少视觉干扰，非录音时不刷新秒级数据
                 
                 // 星期
                 Text(weekday)

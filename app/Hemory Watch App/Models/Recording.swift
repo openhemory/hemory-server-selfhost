@@ -321,6 +321,23 @@ class RecordingManager: ObservableObject {
         }
     }
     
+    /// 批量更新录音的上传状态（避免频繁保存）
+    func batchUpdateUploadStatus(_ updates: [(fileName: String, status: UploadStatus)]) {
+        DispatchQueue.main.async {
+            var updated = 0
+            for (fileName, status) in updates {
+                if let index = self.recordings.firstIndex(where: { $0.fileName == fileName }) {
+                    self.recordings[index].uploadStatus = status
+                    updated += 1
+                }
+            }
+            if updated > 0 {
+                self.saveRecordings()
+                LogManager.shared.info(.network, "📤 [RecordingManager] Batch updated \(updated) upload statuses")
+            }
+        }
+    }
+    
     /// 获取录音
     func get(recordingID: UUID) -> Recording? {
         recordings.first { $0.id == recordingID }

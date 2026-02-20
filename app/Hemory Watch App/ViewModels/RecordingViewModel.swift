@@ -461,54 +461,67 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         
         let finalURL = storage.recordingURL(for: fileName)
         
-        guard let fileSize = storage.fileSize(for: fileName),
-              let crc32 = CRC32.calculate(at: finalURL) else {
-            LogManager.shared.error(.recording, "Failed to get file size or CRC32")
+        guard let fileSize = storage.fileSize(for: fileName) else {
+            LogManager.shared.error(.recording, "Failed to get file size")
             cleanupFrameIndex(for: fileName)
             resetRecordingState()
             return
         }
         
+        // 立即重置录音状态，避免 UI 卡顿
+        let capturedRecordingID = recordingID
+        let capturedFileName = fileName
+        let capturedRecordingStartTime = recordingStartTime ?? Date()
+        let capturedElapsedSeconds = elapsedSeconds
+        let capturedSessionBaseFileName = sessionBaseFileName
+        let capturedSessionSegmentIndex = sessionSegmentIndex
+        let capturedSampleRate = sampleRate
+        let capturedBitRate = bitRate
+        let capturedChannels = channels
+        
         // 正常结束：清理帧索引文件（不需要修复）
         cleanupFrameIndex(for: fileName)
         
-        // 上传到 Vault
-        let baseName = sessionBaseFileName ?? fileName.replacingOccurrences(of: ".aac", with: "")
-        let convId = "conv_\(baseName)"
-        let uploadRecordedAt = recordingStartTime ?? Date()
-        let uploadDurationMs = elapsedSeconds * 1000
-        let uploadSegmentIndex = sessionSegmentIndex
-        Task {
+        resetRecordingState()
+        
+        // 在后台线程计算 CRC32 并完成录音注册
+        Task.detached { [weak self] in
+            let crc32 = CRC32.calculate(at: finalURL) ?? 0
+            
+            // 上传到 Vault
+            let baseName = capturedSessionBaseFileName ?? capturedFileName.replacingOccurrences(of: ".aac", with: "")
+            let convId = "conv_\(baseName)"
             await VaultUploader.shared.enqueueUpload(
                 convId: convId,
-                segmentIndex: uploadSegmentIndex,
-                fileName: fileName,
-                recordedAt: uploadRecordedAt,
-                durationMs: uploadDurationMs
+                segmentIndex: capturedSessionSegmentIndex,
+                fileName: capturedFileName,
+                recordedAt: capturedRecordingStartTime,
+                durationMs: capturedElapsedSeconds * 1000
             )
+            LogManager.shared.info(.recording, "Enqueued final segment for Vault upload: \(capturedFileName) (\(fileSize) bytes)")
+            
+            let recording = Recording(
+                id: capturedRecordingID,
+                fileName: capturedFileName,
+                createdAt: capturedRecordingStartTime,
+                duration: TimeInterval(capturedElapsedSeconds),
+                sampleRate: Int(capturedSampleRate),
+                bitRate: capturedBitRate,
+                codec: "aac-lc",
+                channels: capturedChannels,
+                fileSize: fileSize,
+                crc32: crc32
+            )
+            
+            await MainActor.run {
+                guard let self = self else { return }
+                self.recordingManager.add(recording)
+                LogManager.shared.info(.recording, "Recording finalized: \(capturedFileName), duration: \(capturedElapsedSeconds)s")
+                
+                // 更新元数据：标记 segment 完成
+                self.updateMetadataSegmentCompleted(duration: capturedElapsedSeconds, fileSize: fileSize)
+            }
         }
-        LogManager.shared.info(.recording, "Enqueued final segment for Vault upload: \(fileName) (\(fileSize) bytes)")
-        
-        let recording = Recording(
-            id: recordingID,
-            fileName: fileName,
-            createdAt: recordingStartTime ?? Date(),
-            duration: TimeInterval(elapsedSeconds),
-            sampleRate: Int(sampleRate),
-            bitRate: bitRate,
-            codec: "aac-lc",
-            channels: channels,
-            fileSize: fileSize,
-            crc32: crc32
-        )
-        
-        recordingManager.add(recording)
-        LogManager.shared.info(.recording, "Recording finalized: \(fileName), duration: \(elapsedSeconds)s")
-        
-        // 更新元数据：标记 segment 完成
-        updateMetadataSegmentCompleted(duration: elapsedSeconds, fileSize: fileSize)
-        
-        resetRecordingState()
     }
     
     private func cleanupFrameIndex(for fileName: String) {

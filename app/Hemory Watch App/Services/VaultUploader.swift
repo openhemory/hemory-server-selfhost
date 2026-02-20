@@ -116,7 +116,7 @@ class VaultUploader: ObservableObject {
     
     // MARK: - 上传状态
     
-    enum UploadStatus {
+    enum UploaderStatus {
         case idle
         case uploading(progress: Double)
         case success
@@ -124,7 +124,7 @@ class VaultUploader: ObservableObject {
         case offline
     }
     
-    @Published private(set) var status: UploadStatus = .idle
+    @Published private(set) var status: UploaderStatus = .idle
     @Published private(set) var uploadedSegments: Int = 0
     @Published private(set) var pendingSegments: Int = 0
     
@@ -409,61 +409,86 @@ class VaultUploader: ObservableObject {
         
         var synced = 0
         var requeued = 0
+        var statusUpdates: [(fileName: String, status: UploadStatus)] = []
+        var fileNamesToRemoveFromQueue: Set<String> = []
+        
+        // 获取当前 pending 队列快照（一次性读取）
+        let currentPendingFileNames: Set<String> = await MainActor.run {
+            Set(self.pendingUploads.map { $0.fileName })
+        }
         
         let localRecordings = RecordingManager.shared.recordings
+        
+        // 收集需要重新入队的录音
+        struct RequeueItem {
+            let convId: String
+            let segmentIndex: Int
+            let fileName: String
+            let recordedAt: Date
+            let durationMs: Int
+        }
+        var requeueItems: [RequeueItem] = []
         
         for recording in localRecordings {
             let onServer = serverFileNames.contains(recording.fileName)
             
             if onServer && recording.uploadStatus != .uploaded {
-                // 服务端已有，本地未标记为 uploaded → 更新为 uploaded
-                RecordingManager.shared.updateUploadStatus(fileName: recording.fileName, status: .uploaded)
-                // 从 pending 队列中移除（如果存在）
-                await MainActor.run {
-                    if let idx = self.pendingUploads.firstIndex(where: { $0.fileName == recording.fileName }) {
-                        self.pendingUploads.remove(at: idx)
-                        self.pendingSegments = self.pendingUploads.count
-                        self.savePendingUploads()
-                    }
-                }
+                statusUpdates.append((fileName: recording.fileName, status: .uploaded))
+                fileNamesToRemoveFromQueue.insert(recording.fileName)
                 synced += 1
                 LogManager.shared.info(.network, "VaultUploader: sync → \(recording.fileName) marked uploaded")
                 
             } else if !onServer && recording.uploadStatus == .uploaded {
-                // 本地标记为 uploaded 但服务端没有 → 重置为 pending 并重新入队
-                RecordingManager.shared.updateUploadStatus(fileName: recording.fileName, status: .pending)
-                let baseName = recording.baseName
-                let convId = "conv_\(baseName)"
-                await self.enqueueUpload(
-                    convId: convId,
+                statusUpdates.append((fileName: recording.fileName, status: .pending))
+                requeueItems.append(RequeueItem(
+                    convId: "conv_\(recording.baseName)",
                     segmentIndex: recording.segmentIndex,
                     fileName: recording.fileName,
                     recordedAt: recording.createdAt,
                     durationMs: Int(recording.duration) * 1000
-                )
+                ))
                 requeued += 1
                 LogManager.shared.info(.network, "VaultUploader: sync → \(recording.fileName) re-enqueued (missing on server)")
                 
             } else if !onServer && (recording.uploadStatus == .failed || recording.uploadStatus == .pending) {
-                // 未上传且状态为 failed/pending → 确保在队列中
-                let isInQueue = await MainActor.run {
-                    self.pendingUploads.contains { $0.fileName == recording.fileName }
-                }
-                if !isInQueue {
-                    let baseName = recording.baseName
-                    let convId = "conv_\(baseName)"
-                    RecordingManager.shared.updateUploadStatus(fileName: recording.fileName, status: .pending)
-                    await self.enqueueUpload(
-                        convId: convId,
+                if !currentPendingFileNames.contains(recording.fileName) {
+                    statusUpdates.append((fileName: recording.fileName, status: .pending))
+                    requeueItems.append(RequeueItem(
+                        convId: "conv_\(recording.baseName)",
                         segmentIndex: recording.segmentIndex,
                         fileName: recording.fileName,
                         recordedAt: recording.createdAt,
                         durationMs: Int(recording.duration) * 1000
-                    )
+                    ))
                     requeued += 1
                     LogManager.shared.info(.network, "VaultUploader: sync → \(recording.fileName) re-enqueued (not in queue)")
                 }
             }
+        }
+        
+        // 批量更新录音状态（一次保存）
+        if !statusUpdates.isEmpty {
+            RecordingManager.shared.batchUpdateUploadStatus(statusUpdates)
+        }
+        
+        // 批量清理 pending 队列
+        if !fileNamesToRemoveFromQueue.isEmpty {
+            await MainActor.run {
+                self.pendingUploads.removeAll { fileNamesToRemoveFromQueue.contains($0.fileName) }
+                self.pendingSegments = self.pendingUploads.count
+                self.savePendingUploads()
+            }
+        }
+        
+        // 批量入队（enqueueUpload 内部会逐个处理，但避免了循环中频繁 await）
+        for item in requeueItems {
+            await self.enqueueUpload(
+                convId: item.convId,
+                segmentIndex: item.segmentIndex,
+                fileName: item.fileName,
+                recordedAt: item.recordedAt,
+                durationMs: item.durationMs
+            )
         }
         
         LogManager.shared.info(.network, "VaultUploader: syncUploadStatus done — synced=\(synced), requeued=\(requeued)")
@@ -664,6 +689,7 @@ class VaultUploader: ObservableObject {
                 self.currentUploadFileName = nil
                 self.uploadProgress = 0
                 self.uploadSpeed = 0
+                self.uploadedSegments = 0  // 队列清空时重置计数，避免下次入队时进度失真
                 self.status = .idle
                 self.stopNetworkMonitoring()
             }
@@ -1052,6 +1078,7 @@ class VaultUploader: ObservableObject {
     
     // MARK: - 错误处理
     
+    @MainActor
     private func handleUploadError(_ error: UploadError, for upload: PendingUpload) {
         // 重置进度跟踪
         currentUploadFileName = nil

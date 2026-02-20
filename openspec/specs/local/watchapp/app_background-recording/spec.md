@@ -99,3 +99,24 @@ Watch App MUST 在启动时自动检测并恢复强制中断产生的临时录�
 - **WHEN** 检测到临时 `.m4a` 文件（历史遗留）
 - **THEN** MUST 使用 M4ARepairService 尝试修复（保留向后兼容）
 - **THEN** 新录音 MUST 使用 ADTS 格式，不再产生 M4A 临时文件
+
+### Requirement: 录音停止时避免 UI 阻塞
+录音停止流程 MUST 避免在主线程执行耗时操作，确保 UI 立即响应。
+
+#### Scenario: 立即重置录音状态
+- **WHEN** 用户停止录音（长按 2 秒或自动切分）
+- **THEN** MUST 在获取文件大小后立即调用 resetRecordingState()
+- **THEN** MUST 在主线程上立即清除 isRecording、elapsedSeconds 等状态
+- **THEN** UI MUST 在 100ms 内恢复响应
+
+#### Scenario: 后台计算 CRC32 校验和
+- **WHEN** 录音文件需要计算 CRC32 校验和
+- **THEN** MUST 在后台线程（Task.detached）中执行 CRC32.calculate()
+- **THEN** MUST NOT 在主线程同步读取整个文件
+- **THEN** 计算完成后通过 MainActor.run 回主线程更新 RecordingManager
+
+#### Scenario: 后台入队上传任务
+- **WHEN** 录音文件需要加入 Vault 上传队列
+- **THEN** MUST 在后台线程中调用 VaultUploader.enqueueUpload()
+- **THEN** MUST NOT 阻塞主线程等待入队完成
+- **THEN** 录音注册完成后通过 MainActor.run 更新 UI

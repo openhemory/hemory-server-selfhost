@@ -156,3 +156,31 @@ Watch App SHALL 将录音文件通过 HTTP multipart/form-data 上传到 Vault �
 - **WHEN** 离线队列变化
 - **THEN** MUST 发布待上传任务数量
 - **THEN** MUST 发布已上传任务数量
+
+### Requirement: 上传状态同步避免 UI 阻塞
+syncUploadStatus() MUST 使用批量操作避免频繁主线程 I/O，确保 UI 流畅。
+
+#### Scenario: 批量更新录音上传状态
+- **WHEN** syncUploadStatus() 需要更新多个录音的上传状态
+- **THEN** MUST 先收集所有状态变更到数组
+- **THEN** MUST 最后一次性调用 batchUpdateUploadStatus() 批量更新
+- **THEN** MUST NOT 在循环中逐个调用 updateUploadStatus()（每次都触发 saveRecordings）
+
+#### Scenario: 批量清理 pending 队列
+- **WHEN** syncUploadStatus() 需要从 pending 队列中移除已上传的文件
+- **THEN** MUST 先收集所有需要移除的文件名
+- **THEN** MUST 最后一次性在 MainActor 上批量移除并保存
+- **THEN** MUST NOT 在循环中逐个 await MainActor.run 切换
+
+#### Scenario: 一次性读取 pending 队列快照
+- **WHEN** syncUploadStatus() 需要检查文件是否在 pending 队列中
+- **THEN** MUST 在循环前一次性读取 pending 队列快照（Set<String>）
+- **THEN** MUST NOT 在循环中每次 await MainActor.run 查询
+
+### Requirement: @Published 属性必须在主线程更新
+VaultUploader 和 RecordingManager 的 @Published 属性 MUST 在主线程上更新，避免 SwiftUI 运行时警告。
+
+#### Scenario: 错误处理在主线程执行
+- **WHEN** 上传错误处理需要更新 status、pendingUploads 等 @Published 属性
+- **THEN** handleUploadError() MUST 标记为 @MainActor
+- **THEN** MUST NOT 在后台线程直接修改 @Published 属性

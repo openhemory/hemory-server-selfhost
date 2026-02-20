@@ -341,7 +341,7 @@ def create_app() -> FastAPI:
     ) -> IngestAudioResponse:
         """Receive audio file from Watch App and store it.
 
-        Audio files are stored flat under {user_id}/audio/{YYYYMM}/:
+        Audio files are stored flat under {user_id}/audio/{YYYYMMDD}/:
             - {baseName}.aac        (main, segment_index=0)
             - {baseName}_01.aac     (sub-segment)
             - {baseName}.json       (session metadata, watchapp-compatible)
@@ -841,9 +841,10 @@ def create_app() -> FastAPI:
     ) -> ListAudioSegmentsResponse:
         """List all uploaded audio segments for the authenticated user.
 
-        Scans {user_id}/audio/{YYYYMM}/*.aac (and *.m4a for backward compatibility)
-        and returns file names + sizes.
-        Used by Watch App to sync upload status with server.
+        Scans {user_id}/audio/ with backward-compatible layout support:
+          - New: {YYYY}/{MMDD}/*.aac
+          - Old: {YYYYMM}/*.aac
+        Returns file names + sizes. Used by Watch App to sync upload status.
         """
         user_id = _extract_auth_user_id(auth_user_id)
         if user_id is None:
@@ -866,25 +867,36 @@ def create_app() -> FastAPI:
         if not audio_root.exists():
             return ListAudioSegmentsResponse(segments=[], total=0)
 
-        for month_dir in sorted(audio_root.iterdir()):
-            if not month_dir.is_dir():
-                continue
-            for f in sorted(month_dir.iterdir()):
+        def _collect_audio_files(directory: Path) -> None:
+            """Scan a leaf directory for audio segment files."""
+            for f in sorted(directory.iterdir()):
                 if not f.is_file() or f.suffix not in (".aac", ".m4a"):
                     continue
-                name = f.stem  # e.g. "20260129_143000" or "20260129_143000_01"
-                # Parse base_name and segment_index from file name
-                seg_match = re.match(r"^(\d{8}_\d{6})(?:_(\d{2}))?$", name)
+                seg_match = re.match(r"^(\d{8}_\d{6})(?:_(\d{2}))?$", f.stem)
                 if not seg_match:
                     continue
-                base_name = seg_match.group(1)
-                seg_idx = int(seg_match.group(2)) if seg_match.group(2) else 0
                 segments.append(AudioSegmentInfo(
-                    base_name=base_name,
-                    segment_index=seg_idx,
+                    base_name=seg_match.group(1),
+                    segment_index=int(seg_match.group(2)) if seg_match.group(2) else 0,
                     file_name=f.name,
                     file_size=f.stat().st_size,
                 ))
+
+        # Compatible with both directory layouts:
+        #   New: audio/{YYYY}/{MMDD}/*.aac   (4-digit year → 4-digit date)
+        #   Old: audio/{YYYYMM}/*.aac        (6-digit year-month, flat)
+        for sub in sorted(audio_root.iterdir()):
+            if not sub.is_dir():
+                continue
+            name = sub.name
+            if re.fullmatch(r"\d{4}", name):
+                # New layout: year directory, descend into date subdirs
+                for date_dir in sorted(sub.iterdir()):
+                    if date_dir.is_dir():
+                        _collect_audio_files(date_dir)
+            elif re.fullmatch(r"\d{6}", name):
+                # Old layout: YYYYMM directory, files are directly inside
+                _collect_audio_files(sub)
 
         return ListAudioSegmentsResponse(segments=segments, total=len(segments))
 

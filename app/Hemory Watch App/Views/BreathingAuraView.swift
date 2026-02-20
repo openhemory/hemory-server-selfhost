@@ -81,10 +81,10 @@ struct BreathingAuraView: View {
                         .opacity(viewModel.isPreparingToStop ? 1 - viewModel.stopProgress : 1)
                 }
 
-                // Status dot at top
+                // Battery indicator at top
                 VStack {
-                    AuraStatusDot(isActive: isActive)
-                        .padding(.top, 30)
+                    BatteryIndicatorView(screenSize: screenSize)
+                        .padding(.top, 22)
                     Spacer()
                 }
 
@@ -136,14 +136,17 @@ struct BreathingAuraView: View {
                             Text(formatElapsedTime(viewModel.totalSessionElapsedSeconds))
                                 .font(.system(size: screenSize * 0.09, weight: .medium, design: .monospaced))
                                 .foregroundColor(.white.opacity(0.9))
+                                .animation(nil, value: viewModel.totalSessionElapsedSeconds)
                             Text("Part \(viewModel.currentSegmentIndex + 1): \(formatElapsedTime(viewModel.elapsedSeconds))")
                                 .font(.system(size: screenSize * 0.05, weight: .regular, design: .monospaced))
                                 .foregroundColor(AuraTheme.lavender.opacity(0.8))
+                                .animation(nil, value: viewModel.elapsedSeconds)
                         } else {
                             // First segment: just show elapsed time
                             Text(formatElapsedTime(viewModel.elapsedSeconds))
                                 .font(.system(size: screenSize * 0.09, weight: .medium, design: .monospaced))
                                 .foregroundColor(.white.opacity(0.9))
+                                .animation(nil, value: viewModel.elapsedSeconds)
                         }
                         // Show "Hold 2s to stop" hint when user tapped or holding to stop
                         if showStopHint || viewModel.isPreparingToStop {
@@ -163,6 +166,13 @@ struct BreathingAuraView: View {
                 .animation(.easeInOut(duration: 0.2), value: viewModel.isPreparingToStop)
                 .animation(.easeInOut(duration: 0.2), value: viewModel.showTooShortHint)
                 .animation(.easeInOut(duration: 0.2), value: viewModel.currentSegmentIndex)
+
+                // Upload indicator at bottom-center
+                VStack {
+                    Spacer()
+                    UploadIndicatorView(viewModel: viewModel)
+                        .padding(.bottom, 8)
+                }
 
                 // Sci-Fi Interruption Warning Overlay
                 if viewModel.showInterruptionWarning {
@@ -306,42 +316,6 @@ struct BreathingAuraView: View {
             return String(format: "%d:%02d:%02d", hours, minutes, secs)
         } else {
             return String(format: "%02d:%02d", minutes, secs)
-        }
-    }
-}
-
-// MARK: - Aura Status Dot
-struct AuraStatusDot: View {
-    let isActive: Bool
-    @State private var opacity: Double = 0.6
-
-    var body: some View {
-        Circle()
-            .fill(isActive ? AuraTheme.amber : AuraTheme.lavender.opacity(0.5))
-            .frame(width: 6, height: 6)
-            .shadow(color: isActive ? AuraTheme.amber.opacity(0.5) : .clear, radius: 5)
-            .opacity(opacity)
-            .animation(.easeInOut(duration: 0.3), value: isActive)
-            .onAppear {
-                if isActive {
-                    startPulse()
-                }
-            }
-            .onChange(of: isActive) { _, newValue in
-                if newValue {
-                    startPulse()
-                } else {
-                    opacity = 0.5
-                }
-            }
-    }
-
-    private func startPulse() {
-        withAnimation(
-            Animation.easeInOut(duration: 3)
-                .repeatForever(autoreverses: true)
-        ) {
-            opacity = 1.0
         }
     }
 }

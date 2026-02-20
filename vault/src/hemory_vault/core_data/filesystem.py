@@ -35,6 +35,7 @@ EMPTY_REGISTRY = {"voiceprints": [], "version": 1}
 CONV_ID_PATTERN = re.compile(r"^conv_(\d{8})_(\d{6})(?:_(\d{2}))?$")
 
 # Audio baseName pattern: YYYYMMDD_HHmmss (matches watchapp's fileName without extension)
+# Audio files are stored in two-level directory: {user_id}/audio/{YYYY}/{MMDD}/
 AUDIO_BASENAME_PATTERN = re.compile(r"^(\d{8})_(\d{6})$")
 
 
@@ -502,7 +503,7 @@ def parse_audio_base_name(base_name: str) -> Optional[dict[str, str]]:
         base_name: e.g. "20260129_143000"
 
     Returns:
-        Dict with keys: date (YYYYMMDD), time (HHmmss), month (YYYYMM).
+        Dict with keys: date (YYYYMMDD), time (HHmmss), year (YYYY), month (YYYYMM).
         None if format is invalid.
     """
     m = AUDIO_BASENAME_PATTERN.match(base_name)
@@ -512,22 +513,23 @@ def parse_audio_base_name(base_name: str) -> Optional[dict[str, str]]:
     return {
         "date": date_str,
         "time": time_str,
+        "year": date_str[:4],
         "month": date_str[:6],
     }
 
 
 def audio_dir_path(user_id: str, base_name: str) -> str:
-    """Get the month directory path for an audio session.
+    """Get the daily directory path for an audio session.
 
-    Audio files are stored flat under the month directory:
-        {user_id}/audio/{YYYYMM}/
+    Audio files are stored under a two-level year/date directory:
+        {user_id}/audio/{YYYY}/{MMDD}/
 
     Args:
         user_id: User identifier.
         base_name: Audio session baseName (YYYYMMDD_HHmmss).
 
     Returns:
-        Relative path: "{user_id}/audio/YYYYMM/"
+        Relative path: "{user_id}/audio/{YYYY}/{MMDD}/"
 
     Raises:
         ValueError: If base_name format is invalid.
@@ -535,7 +537,9 @@ def audio_dir_path(user_id: str, base_name: str) -> str:
     parsed = parse_audio_base_name(base_name)
     if not parsed:
         raise ValueError(f"Invalid audio baseName format: {base_name}")
-    return f"{user_id}/audio/{parsed['month']}"
+    year = parsed["year"]
+    mmdd = parsed["date"][4:]  # MMDD from YYYYMMDD
+    return f"{user_id}/audio/{year}/{mmdd}"
 
 
 def audio_file_path(user_id: str, base_name: str, segment_index: int) -> str:
@@ -547,7 +551,7 @@ def audio_file_path(user_id: str, base_name: str, segment_index: int) -> str:
         segment_index: 0 for main file, 1+ for sub-segments.
 
     Returns:
-        Relative path: "{user_id}/audio/YYYYMM/{baseName}[_{NN}].aac"
+        Relative path: "{user_id}/audio/{YYYY}/{MMDD}/{baseName}[_{NN}].aac"
 
     Raises:
         ValueError: If base_name format is invalid.
@@ -567,13 +571,39 @@ def audio_metadata_path(user_id: str, base_name: str) -> str:
         base_name: Audio session baseName (YYYYMMDD_HHmmss).
 
     Returns:
-        Relative path: "{user_id}/audio/YYYYMM/{baseName}.json"
+        Relative path: "{user_id}/audio/{YYYY}/{MMDD}/{baseName}.json"
 
     Raises:
         ValueError: If base_name format is invalid.
     """
     dir_path = audio_dir_path(user_id, base_name)
     return f"{dir_path}/{base_name}.json"
+
+
+def _legacy_audio_metadata_path(user_id: str, base_name: str) -> str:
+    """Get the legacy (pre-daily-folder) metadata path.
+
+    Old layout: {user_id}/audio/{YYYYMM}/{baseName}.json
+    """
+    parsed = parse_audio_base_name(base_name)
+    if not parsed:
+        raise ValueError(f"Invalid audio baseName format: {base_name}")
+    return f"{user_id}/audio/{parsed['month']}/{base_name}.json"
+
+
+def _read_legacy_audio_metadata(
+    backend: StorageBackend,
+    user_id: str,
+    base_name: str,
+) -> Optional[dict[str, Any]]:
+    """Try reading metadata from the legacy path.
+
+    Returns metadata dict if found at legacy path, None otherwise.
+    """
+    legacy_path = _legacy_audio_metadata_path(user_id, base_name)
+    if not backend.exists(legacy_path):
+        return None
+    return json.loads(backend.read_text(legacy_path))
 
 
 def write_audio_metadata(
@@ -660,9 +690,10 @@ def read_audio_metadata(
         Metadata dict, or None if not found.
     """
     path = audio_metadata_path(user_id, base_name)
-    if not backend.exists(path):
-        return None
-    return json.loads(backend.read_text(path))
+    if backend.exists(path):
+        return json.loads(backend.read_text(path))
+    # Fallback: try legacy path (audio/YYYYMM/{base}.json)
+    return _read_legacy_audio_metadata(backend, user_id, base_name)
 
 
 def update_audio_metadata_locked(
@@ -708,7 +739,11 @@ def update_audio_metadata_locked(
         try:
             f.seek(0)
             content = f.read()
-            existing = json.loads(content) if content.strip() else None
+            if content.strip():
+                existing = json.loads(content)
+            else:
+                # New-path file is empty/missing; try legacy path
+                existing = _read_legacy_audio_metadata(backend, user_id, base_name)
 
             new_data = updater(existing)
 

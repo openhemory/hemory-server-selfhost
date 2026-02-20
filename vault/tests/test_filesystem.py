@@ -8,6 +8,8 @@ from pathlib import Path
 
 from hemory_vault.shared.storage.local import LocalStorageBackend
 from hemory_vault.core_data.filesystem import (
+    _legacy_audio_metadata_path,
+    _read_legacy_audio_metadata,
     audio_dir_path,
     audio_file_path,
     audio_metadata_path,
@@ -20,6 +22,7 @@ from hemory_vault.core_data.filesystem import (
     read_audio_metadata,
     read_voiceprint_registry,
     register_voiceprint,
+    update_audio_metadata_locked,
     update_speaker,
     update_voiceprint_name,
     verify_user_space,
@@ -239,7 +242,7 @@ AUDIO_BASE_NAME = "20260211_100000"
 class TestParseAudioBaseName:
     def test_basic(self) -> None:
         result = parse_audio_base_name("20260211_100000")
-        assert result == {"date": "20260211", "time": "100000", "month": "202602"}
+        assert result == {"date": "20260211", "time": "100000", "year": "2026", "month": "202602"}
 
     def test_invalid(self) -> None:
         assert parse_audio_base_name("invalid") is None
@@ -251,7 +254,7 @@ class TestParseAudioBaseName:
 class TestAudioDirPath:
     def test_basic(self) -> None:
         path = audio_dir_path(USER_ID, AUDIO_BASE_NAME)
-        assert path == f"{USER_ID}/audio/202602"
+        assert path == f"{USER_ID}/audio/2026/0211"
 
     def test_invalid_raises(self) -> None:
         with pytest.raises(ValueError):
@@ -261,20 +264,61 @@ class TestAudioDirPath:
 class TestAudioFilePath:
     def test_main_file(self) -> None:
         path = audio_file_path(USER_ID, AUDIO_BASE_NAME, 0)
-        assert path == f"{USER_ID}/audio/202602/20260211_100000.aac"
+        assert path == f"{USER_ID}/audio/2026/0211/20260211_100000.aac"
 
     def test_segment_file(self) -> None:
         path = audio_file_path(USER_ID, AUDIO_BASE_NAME, 1)
-        assert path == f"{USER_ID}/audio/202602/20260211_100000_01.aac"
+        assert path == f"{USER_ID}/audio/2026/0211/20260211_100000_01.aac"
 
         path2 = audio_file_path(USER_ID, AUDIO_BASE_NAME, 12)
-        assert path2 == f"{USER_ID}/audio/202602/20260211_100000_12.aac"
+        assert path2 == f"{USER_ID}/audio/2026/0211/20260211_100000_12.aac"
 
 
 class TestAudioMetadataPath:
     def test_basic(self) -> None:
         path = audio_metadata_path(USER_ID, AUDIO_BASE_NAME)
-        assert path == f"{USER_ID}/audio/202602/20260211_100000.json"
+        assert path == f"{USER_ID}/audio/2026/0211/20260211_100000.json"
+
+
+class TestAudioDirPathBoundary:
+    def test_year_end(self) -> None:
+        """Dec 31 should be in YYYY/1231."""
+        path = audio_dir_path(USER_ID, "20251231_235959")
+        assert path == f"{USER_ID}/audio/2025/1231"
+
+    def test_year_start(self) -> None:
+        """Jan 1 should be in YYYY/0101."""
+        path = audio_dir_path(USER_ID, "20260101_000000")
+        assert path == f"{USER_ID}/audio/2026/0101"
+
+    def test_month_boundary(self) -> None:
+        """Last day of Jan and first day of Feb should be in different MMDD dirs."""
+        path_jan = audio_dir_path(USER_ID, "20260131_120000")
+        path_feb = audio_dir_path(USER_ID, "20260201_120000")
+        assert path_jan == f"{USER_ID}/audio/2026/0131"
+        assert path_feb == f"{USER_ID}/audio/2026/0201"
+
+    def test_same_day_different_times(self) -> None:
+        """Multiple recordings on the same day should be in the same directory."""
+        path1 = audio_dir_path(USER_ID, "20260211_090000")
+        path2 = audio_dir_path(USER_ID, "20260211_180000")
+        assert path1 == path2
+
+
+class TestAudioBaseNameValidation:
+    def test_invalid_format_raises(self) -> None:
+        """Invalid baseName formats should raise ValueError."""
+        with pytest.raises(ValueError, match="Invalid audio baseName format"):
+            audio_dir_path(USER_ID, "2026129_143000")  # Missing leading zero in month
+        
+        with pytest.raises(ValueError, match="Invalid audio baseName format"):
+            audio_dir_path(USER_ID, "20260211")  # Missing time part
+        
+        with pytest.raises(ValueError, match="Invalid audio baseName format"):
+            audio_file_path(USER_ID, "invalid_name", 0)
+        
+        with pytest.raises(ValueError, match="Invalid audio baseName format"):
+            audio_metadata_path(USER_ID, "20260211_100000_01")  # Segment suffix not allowed
 
 
 class TestAudioMetadata:
@@ -296,7 +340,7 @@ class TestAudioMetadata:
             ],
         }
         path = write_audio_metadata(backend, USER_ID, AUDIO_BASE_NAME, metadata)
-        assert "audio/202602/20260211_100000.json" in path
+        assert "audio/2026/0211/20260211_100000.json" in path
 
         result = read_audio_metadata(backend, USER_ID, AUDIO_BASE_NAME)
         assert result is not None
@@ -307,3 +351,125 @@ class TestAudioMetadata:
         init_user_space(backend, USER_ID)
         result = read_audio_metadata(backend, USER_ID, "20260101_000000")
         assert result is None
+
+
+class TestAudioMetadataLegacyFallback:
+    """Regression tests for legacy path (audio/YYYYMM/) fallback during migration."""
+
+    LEGACY_META = {
+        "schemaVersion": 1,
+        "sessionId": AUDIO_BASE_NAME,
+        "sessionStartTime": "2026-02-11T10:00:00Z",
+        "segments": [
+            {
+                "segmentIndex": 0,
+                "fileName": "20260211_100000.aac",
+                "duration": 900,
+                "status": "completed",
+            }
+        ],
+    }
+
+    def _write_legacy(self, backend: LocalStorageBackend, base_name: str, meta: dict) -> str:
+        """Write metadata to the legacy path (audio/YYYYMM/{base}.json)."""
+        legacy_path = _legacy_audio_metadata_path(USER_ID, base_name)
+        backend.makedirs("/".join(legacy_path.split("/")[:-1]))
+        backend.write_text(legacy_path, json.dumps(meta, indent=2, ensure_ascii=False))
+        return legacy_path
+
+    def test_legacy_path_format(self) -> None:
+        path = _legacy_audio_metadata_path(USER_ID, AUDIO_BASE_NAME)
+        assert path == f"{USER_ID}/audio/202602/20260211_100000.json"
+
+    def test_read_falls_back_to_legacy(self, backend: LocalStorageBackend) -> None:
+        """read_audio_metadata should find metadata at legacy path."""
+        init_user_space(backend, USER_ID)
+        self._write_legacy(backend, AUDIO_BASE_NAME, self.LEGACY_META)
+
+        # New path should NOT exist
+        new_path = audio_metadata_path(USER_ID, AUDIO_BASE_NAME)
+        assert not backend.exists(new_path)
+
+        # read_audio_metadata should still find it via legacy fallback
+        result = read_audio_metadata(backend, USER_ID, AUDIO_BASE_NAME)
+        assert result is not None
+        assert result["sessionId"] == AUDIO_BASE_NAME
+        assert len(result["segments"]) == 1
+
+    def test_new_path_takes_precedence(self, backend: LocalStorageBackend) -> None:
+        """When both paths exist, new path wins."""
+        init_user_space(backend, USER_ID)
+        self._write_legacy(backend, AUDIO_BASE_NAME, self.LEGACY_META)
+
+        new_meta = {**self.LEGACY_META, "segments": self.LEGACY_META["segments"] + [
+            {"segmentIndex": 1, "fileName": "20260211_100000_01.aac", "duration": 600, "status": "completed"}
+        ]}
+        write_audio_metadata(backend, USER_ID, AUDIO_BASE_NAME, new_meta)
+
+        result = read_audio_metadata(backend, USER_ID, AUDIO_BASE_NAME)
+        assert result is not None
+        assert len(result["segments"]) == 2  # new path has 2 segments
+
+    def test_update_locked_migrates_from_legacy(self, backend: LocalStorageBackend) -> None:
+        """update_audio_metadata_locked should read legacy data and write to new path."""
+        init_user_space(backend, USER_ID)
+        self._write_legacy(backend, AUDIO_BASE_NAME, self.LEGACY_META)
+
+        def add_segment(existing):
+            assert existing is not None, "Should have read legacy metadata"
+            existing["segments"].append({
+                "segmentIndex": 1,
+                "fileName": "20260211_100000_01.aac",
+                "duration": 600,
+                "status": "completed",
+            })
+            return existing
+
+        new_path = update_audio_metadata_locked(backend, USER_ID, AUDIO_BASE_NAME, add_segment)
+        assert "audio/2026/0211/" in new_path  # written to new path
+
+        # Verify new path has merged data
+        result = read_audio_metadata(backend, USER_ID, AUDIO_BASE_NAME)
+        assert result is not None
+        assert len(result["segments"]) == 2
+
+    def test_cross_migration_session_integrity(self, backend: LocalStorageBackend) -> None:
+        """Simulate a session that started on old code (legacy path) and continues
+        uploading segments after upgrade (new path). All segments must be preserved."""
+        init_user_space(backend, USER_ID)
+
+        # Phase 1: old code wrote segment 0 to legacy path
+        legacy_meta = {
+            "schemaVersion": 1,
+            "sessionId": AUDIO_BASE_NAME,
+            "sessionStartTime": "2026-02-11T10:00:00Z",
+            "segments": [
+                {"segmentIndex": 0, "fileName": "20260211_100000.aac", "duration": 900, "status": "completed"}
+            ],
+        }
+        self._write_legacy(backend, AUDIO_BASE_NAME, legacy_meta)
+
+        # Phase 2: new code uploads segment 1 via update_audio_metadata_locked
+        def add_seg1(existing):
+            existing["segments"].append(
+                {"segmentIndex": 1, "fileName": "20260211_100000_01.aac", "duration": 600, "status": "completed"}
+            )
+            return existing
+
+        update_audio_metadata_locked(backend, USER_ID, AUDIO_BASE_NAME, add_seg1)
+
+        # Phase 3: new code uploads segment 2
+        def add_seg2(existing):
+            existing["segments"].append(
+                {"segmentIndex": 2, "fileName": "20260211_100000_02.aac", "duration": 300, "status": "completed"}
+            )
+            return existing
+
+        update_audio_metadata_locked(backend, USER_ID, AUDIO_BASE_NAME, add_seg2)
+
+        # All 3 segments must be present
+        result = read_audio_metadata(backend, USER_ID, AUDIO_BASE_NAME)
+        assert result is not None
+        assert len(result["segments"]) == 3
+        indices = [s["segmentIndex"] for s in result["segments"]]
+        assert indices == [0, 1, 2]
