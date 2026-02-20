@@ -53,7 +53,9 @@
 | ID | 层级 | 说明 |
 |----|------|------|
 | `ui_aura` | ui | 录音界面、呼吸光环 |
-| `ui_playback` | ui | 播放控制、分段导航 |
+| `ui_playback` | ui | 播放控制、分段导航、子录音切换、上传状态 |
+| `ui_recording-display-logic` | ui | 录音列表聚合展示、子录音切换播放、上传状态指示 |
+| `ui_upload-status-display` | ui | 上传状态指示器、实时进度、手动重传 |
 | `app_background-recording` | app | 后台录音、30 分钟切分、ADTS 格式、强制中断恢复 |
 | `inf_file-management` | inf | 文件命名、目录结构 |
 | `inf_vault-audio-upload` | inf | Vault 音频上传、JWT 认证、离线队列、ADTS/M4A 兼容 |
@@ -121,7 +123,7 @@ sync.watch-phone-transfer
 | 端点 | Arch | Local | Domain |
 |------|------|-------|--------|
 | **iosapp** | iosapp | ui_conversation, app_task-queue, inf_local-first, int_calendar-link | transcription, sync, voiceprint, agent.*, auth |
-| **watchapp** | watchapp | ui_aura, ui_playback, app_background-recording, inf_file-management | sync |
+| **watchapp** | watchapp | ui_aura, ui_playback, ui_recording-display-logic, ui_upload-status-display, app_background-recording, inf_file-management | sync |
 | **router** | router | inf_token-management, inf_sas-generation, ops_health | transcription, voiceprint, agent.*, auth |
 | **worker** | worker | dom_preprocess, dom_transcribe, dom_voiceprint, app_batch | transcription, voiceprint |
 | **vault** | vault | inf_storage, dom_core-data, dom_voiceprint, dom_summarize, app_ingest | - |

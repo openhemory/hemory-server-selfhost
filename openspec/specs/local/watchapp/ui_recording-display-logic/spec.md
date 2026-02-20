@@ -1,6 +1,6 @@
 # Recording Display Logic
 
-> spec.local.watchapp.ui.recording-display-logic
+> spec.local.watchapp.ui_recording-display-logic
 
 ## Purpose
 
@@ -26,7 +26,7 @@
 录音详情页 MUST 提供上一个/下一个按钮以切换当前子录音，并且播放按钮 MUST 播放当前子录音。
 
 #### Scenario: 切换到上一个子录音并播放
-- **WHEN** 用户在详情页点击“上一个”切换到前一子录音后点击播放
+- **WHEN** 用户在详情页点击"上一个"切换到前一子录音后点击播放
 - **THEN** 系统播放被切换到的子录音文件
 
 ### Requirement: 子录音顺序一致且可确定
@@ -36,12 +36,15 @@
 - **WHEN** 某主录音有 3 个子录音并在详情页依次切换
 - **THEN** 详情页的子录音顺序与列表聚合所依据的顺序一致
 
-### Requirement: 录音列表不显示同步状态
-录音列表 MUST NOT 显示任何与 iPhone 同步相关的状态图标或文字。
+## MODIFIED Requirements
 
-#### Scenario: 列表条目无同步图标
+### Requirement: 录音列表不显示同步状态
+录音列表 MUST NOT 显示任何与 iPhone 同步相关的状态图标或文字，但 MUST 显示 Vault 上传状态指示器。
+
+#### Scenario: 列表条目无同步图标但有上传状态
 - **WHEN** 用户查看录音列表
-- **THEN** 每条录音仅显示时间、时长、子录音数量，MUST NOT 显示 checkmark 或 arrow 同步图标
+- **THEN** 每条录音显示时间、时长、子录音数量、上传状态指示器
+- **THEN** MUST NOT 显示与 iPhone 同步相关的 checkmark 或 arrow 图标
 
 ### Requirement: 播放详情页无同步功能
 播放详情页 MUST NOT 包含同步按钮、同步进度环或任何与 iPhone 同步相关的 UI 元素。

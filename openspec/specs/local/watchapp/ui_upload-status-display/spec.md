@@ -1,3 +1,11 @@
+# Upload Status Display
+
+> spec.local.watchapp.ui_upload-status-display
+
+## Purpose
+
+定义录音列表与播放详情页的 Vault 上传状态指示器显示逻辑，包括已上传、上传中、待上传三种状态的视觉表现与交互。
+
 ## ADDED Requirements
 
 ### Requirement: 录音列表显示上传状态指示器
