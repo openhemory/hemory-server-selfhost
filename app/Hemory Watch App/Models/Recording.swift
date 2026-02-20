@@ -3,8 +3,8 @@
 //  Hemory Watch App
 //
 //  录音数据模型
-//  - 文件命名: yyyyMMDD_HHmmss.m4a (主文件，不带后缀)
-//  - 分段命名: yyyyMMDD_HHmmss_01.m4a, yyyyMMDD_HHmmss_02.m4a (后续分段)
+//  - 文件命名: yyyyMMDD_HHmmss.aac (主文件，不带后缀)
+//  - 分段命名: yyyyMMDD_HHmmss_01.aac, yyyyMMDD_HHmmss_02.aac (后续分段)
 //  - 30分钟自动分段
 //  - 完整元数据支持
 //
@@ -20,14 +20,14 @@ let RecordingMetadataSchemaVersion: Int = 1
 struct Recording: Identifiable, Codable {
     // MARK: - 核心标识
     let id: UUID                    // recordingID - 唯一主键
-    let fileName: String            // 文件名: yyyyMMdd_HHmmss.m4a
+    let fileName: String            // 文件名: yyyyMMdd_HHmmss.aac
     let createdAt: Date             // 录音创建时间
     
     // MARK: - 音频属性
     let duration: TimeInterval      // 时长（秒）
     let sampleRate: Int             // 采样率 (16000)
     let bitRate: Int                // 码率 (48000 bps)
-    let codec: String               // 编码器 ("aac-lc" | "he-aac")
+    let codec: String               // 编码器 ("aac-lc-adts")
     let channels: Int               // 声道数 (1)
     
     // MARK: - 文件属性
@@ -71,10 +71,11 @@ struct Recording: Identifiable, Codable {
     }
     
     /// 基础文件名（不含分段后缀和扩展名）
-    /// e.g., "20260122_143000.m4a" -> "20260122_143000"
-    /// e.g., "20260122_143000_01.m4a" -> "20260122_143000"
+    /// e.g., "20260122_143000.aac" -> "20260122_143000"
+    /// e.g., "20260122_143000_01.aac" -> "20260122_143000"
     var baseName: String {
-        let nameWithoutExtension = fileName.replacingOccurrences(of: ".m4a", with: "")
+        let nameWithoutExtension = fileName.replacingOccurrences(of: ".aac", with: "")
+            .replacingOccurrences(of: ".m4a", with: "")  // 向后兼容旧文件
         let pattern = "_\\d{2}$"
         if let regex = try? NSRegularExpression(pattern: pattern),
            let match = regex.firstMatch(in: nameWithoutExtension, range: NSRange(nameWithoutExtension.startIndex..., in: nameWithoutExtension)) {
@@ -86,7 +87,8 @@ struct Recording: Identifiable, Codable {
     
     /// 是否为分段录音
     var isSegment: Bool {
-        let nameWithoutExtension = fileName.replacingOccurrences(of: ".m4a", with: "")
+        let nameWithoutExtension = fileName.replacingOccurrences(of: ".aac", with: "")
+            .replacingOccurrences(of: ".m4a", with: "")  // 向后兼容旧文件
         let pattern = "_\\d{2}$"
         if let regex = try? NSRegularExpression(pattern: pattern) {
             return regex.firstMatch(in: nameWithoutExtension, range: NSRange(nameWithoutExtension.startIndex..., in: nameWithoutExtension)) != nil
@@ -96,7 +98,8 @@ struct Recording: Identifiable, Codable {
     
     /// 分段索引 (0 = 主文件, 1+ = 分段)
     var segmentIndex: Int {
-        let nameWithoutExtension = fileName.replacingOccurrences(of: ".m4a", with: "")
+        let nameWithoutExtension = fileName.replacingOccurrences(of: ".aac", with: "")
+            .replacingOccurrences(of: ".m4a", with: "")  // 向后兼容旧文件
         let pattern = "_(\\d{2})$"
         if let regex = try? NSRegularExpression(pattern: pattern),
            let match = regex.firstMatch(in: nameWithoutExtension, range: NSRange(nameWithoutExtension.startIndex..., in: nameWithoutExtension)),
@@ -115,7 +118,7 @@ struct Recording: Identifiable, Codable {
         duration: TimeInterval,
         sampleRate: Int = 16000,
         bitRate: Int = 48000,
-        codec: String = "aac-lc",
+        codec: String = "aac-lc-adts",
         channels: Int = 1,
         fileSize: Int64,
         crc32: UInt32,
@@ -163,25 +166,25 @@ struct Recording: Identifiable, Codable {
     // MARK: - 静态方法
     
     /// 生成时间戳文件名
-    /// segmentIndex = 0: 主文件，不带后缀 (yyyyMMdd_HHmmss.m4a)
-    /// segmentIndex > 0: 分段文件，带 _01, _02 后缀 (yyyyMMdd_HHmmss_01.m4a)
+    /// segmentIndex = 0: 主文件，不带后缀 (yyyyMMdd_HHmmss.aac)
+    /// segmentIndex > 0: 分段文件，带 _01, _02 后缀 (yyyyMMdd_HHmmss_01.aac)
     static func generateFileName(from date: Date = Date(), segmentIndex: Int = 0) -> String {
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyyMMdd_HHmmss"
         let baseName = formatter.string(from: date)
         if segmentIndex == 0 {
-            return "\(baseName).m4a"
+            return "\(baseName).aac"
         } else {
-            return "\(baseName)_\(String(format: "%02d", segmentIndex)).m4a"
+            return "\(baseName)_\(String(format: "%02d", segmentIndex)).aac"
         }
     }
     
     /// 从基础文件名生成分段文件名
     static func generateSegmentFileName(baseName: String, segmentIndex: Int) -> String {
         if segmentIndex == 0 {
-            return "\(baseName).m4a"
+            return "\(baseName).aac"
         } else {
-            return "\(baseName)_\(String(format: "%02d", segmentIndex)).m4a"
+            return "\(baseName)_\(String(format: "%02d", segmentIndex)).aac"
         }
     }
 }

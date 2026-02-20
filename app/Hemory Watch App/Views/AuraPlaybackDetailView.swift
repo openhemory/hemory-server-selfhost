@@ -466,7 +466,7 @@ struct AuraDurationDisplay: View {
 #Preview {
     let recording = Recording(
         id: UUID(),
-        fileName: "rec_20260128_120000.m4a",
+        fileName: "rec_20260128_120000.aac",
         createdAt: Date(),
         duration: 924,
         sampleRate: 16000,

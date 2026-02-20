@@ -258,7 +258,7 @@ class WatchAudioService: NSObject, ObservableObject {
     private func generateRecordingURL() -> URL {
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyy-MM-dd_HH-mm-ss"
-        let filename = "watch_\(formatter.string(from: Date())).m4a"
+        let filename = "watch_\(formatter.string(from: Date())).aac"
         return getRecordingsDirectory().appendingPathComponent(filename)
     }
     

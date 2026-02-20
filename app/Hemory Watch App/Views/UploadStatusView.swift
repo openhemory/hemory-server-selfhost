@@ -278,7 +278,7 @@ struct UploadStatusView: View {
 #Preview {
     let recording = Recording(
         id: UUID(),
-        fileName: "20260217_120000.m4a",
+        fileName: "20260217_120000.aac",
         createdAt: Date(),
         duration: 300,
         sampleRate: 16000,

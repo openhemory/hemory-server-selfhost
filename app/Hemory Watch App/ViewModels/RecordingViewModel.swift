@@ -193,8 +193,8 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         let startTime = Date()
         
         // 生成时间戳文件名
-        // 新会话：主文件不带后缀 (yyyyMMdd_HHmmss.m4a)
-        // 分段：后续文件加 _01, _02 后缀 (yyyyMMdd_HHmmss_01.m4a)
+        // 新会话：主文件不带后缀 (yyyyMMdd_HHmmss.aac)
+        // 分段：后续文件加 _01, _02 后缀 (yyyyMMdd_HHmmss_01.aac)
         let fileName: String
         let isNewSession = sessionBaseFileName == nil
         if isNewSession {
@@ -206,11 +206,11 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
             sessionStartTime = startTime
             previousSegmentsDuration = 0
             // 主文件不带后缀
-            fileName = "\(sessionBaseFileName!).m4a"
+            fileName = "\(sessionBaseFileName!).aac"
         } else {
             // 分段录音 - 使用 _01, _02 后缀
             sessionSegmentIndex += 1
-            fileName = "\(sessionBaseFileName!)_\(String(format: "%02d", sessionSegmentIndex)).m4a"
+            fileName = "\(sessionBaseFileName!)_\(String(format: "%02d", sessionSegmentIndex)).aac"
         }
         
         pendingRecordingID = recordingID
@@ -256,7 +256,7 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
                 
                 startTimer()
                 startSafetyTimer()
-                startFileSizeTimer()  // 启动文件大小采样
+                // startFileSizeTimer() 已停用 - ADTS 不需要 sidecar
                 // 启动 ExtendedRuntimeSession 保持后台运行
                 extendedRuntimeManager.startSession()
                 WKInterfaceDevice.current().play(.start)
@@ -375,7 +375,7 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         isPaused = false
         stopTimer()
         stopSafetyTimer()
-        stopFileSizeTimer()  // 停止文件大小采样，保留 .idx 文件用于修复
+        // stopFileSizeTimer() 已停用 - ADTS 不需要 sidecar
         extendedRuntimeManager.stopSession()
         audioRecorder?.stop()
         
@@ -473,7 +473,7 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         cleanupFrameIndex(for: fileName)
         
         // 上传到 Vault
-        let baseName = sessionBaseFileName ?? fileName.replacingOccurrences(of: ".m4a", with: "")
+        let baseName = sessionBaseFileName ?? fileName.replacingOccurrences(of: ".aac", with: "")
         let convId = "conv_\(baseName)"
         let uploadRecordedAt = recordingStartTime ?? Date()
         let uploadDurationMs = elapsedSeconds * 1000
@@ -574,7 +574,7 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         updateMetadataSegmentCompleted(duration: elapsedSeconds, fileSize: fileSize)
         
         // 加入 Vault 上传队列
-        let baseName = sessionBaseFileName ?? fileName.replacingOccurrences(of: ".m4a", with: "")
+        let baseName = sessionBaseFileName ?? fileName.replacingOccurrences(of: ".aac", with: "")
         let convId = "conv_\(baseName)"
         let uploadRecordedAt = sessionStartTime ?? Date()
         let uploadDurationMs = elapsedSeconds * 1000
@@ -1111,7 +1111,7 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
                 
                 // 2. 预热 AAC 编码器 - 创建临时 recorder
                 let tempURL = FileManager.default.temporaryDirectory
-                    .appendingPathComponent("warmup_\(UUID().uuidString).m4a")
+                    .appendingPathComponent("warmup_\(UUID().uuidString).aac")
                 let settings: [String: Any] = [
                     AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
                     AVSampleRateKey: self.sampleRate,
@@ -1170,7 +1170,7 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
                 
                 // 临时文件以 _ 开头
                 let orphanedFiles = files.filter { 
-                    $0.pathExtension == "m4a" && $0.lastPathComponent.hasPrefix("_")
+                    $0.pathExtension == "aac" && $0.lastPathComponent.hasPrefix("_")
                 }
                 
                 for tempURL in orphanedFiles {
@@ -1187,25 +1187,12 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
                     print("   📊 Size: \(fileSize) bytes, Created: \(createdAt?.description ?? "unknown"), Modified: \(modifiedAt?.description ?? "unknown")")
                     print("   ⚠️ Possible cause: App was force-killed, system terminated, or device powered off during recording")
                     
-                    // 先检查文件是否可播放
-                    if M4ARepairService.isPlayable(tempURL) {
-                        // 文件完好，直接移动
-                        print("   ✅ File is playable, finalizing...")
-                        self.finalizeOrphanedFile(tempURL: tempURL, fileName: fileName)
-                    } else if M4ARepairService.needsRepair(tempURL) {
-                        // 文件损坏但可修复，尝试修复
-                        print("   🔧 File needs repair (missing moov atom), attempting...")
-                        if let repairedURL = M4ARepairService.repair(tempURL) {
-                            print("   ✅ Repair successful: \(tempFileName)")
-                            // 修复成功，文件已替换原位置，现在移动到正式目录
-                            self.finalizeOrphanedFile(tempURL: repairedURL, fileName: fileName)
-                        } else {
-                            print("   ❌ Repair failed, removing: \(tempFileName)")
-                            try? fileManager.removeItem(at: tempURL)
-                        }
+                    // ADTS 恢复：截断尾部不完整帧
+                    if let recoveredURL = ADTSVerificationService.recoverADTSFile(tempURL) {
+                        print("   ✅ ADTS recovery successful: \(tempFileName)")
+                        self.finalizeOrphanedFile(tempURL: recoveredURL, fileName: fileName)
                     } else {
-                        // 无法修复，删除
-                        print("   ❌ Cannot repair (no valid mdat), removing: \(tempFileName)")
+                        print("   ❌ ADTS recovery failed, removing: \(tempFileName)")
                         try? fileManager.removeItem(at: tempURL)
                     }
                 }
