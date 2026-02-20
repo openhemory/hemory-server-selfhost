@@ -64,6 +64,18 @@ struct HemoryWatchApp: App {
                                 recordingViewModel.startRecording()
                             }
                         }
+                        
+                        // 进入前台时自动触发上传同步（不在录音中时）
+                        if !recordingViewModel.isRecording {
+                            Task {
+                                guard await WatchAuthManager.shared.hasValidToken() else { return }
+                                LogManager.shared.info(.app, "Scene active: triggering sync upload")
+                                await VaultUploader.shared.syncUploadStatus()
+                                await MainActor.run {
+                                    VaultUploader.shared.forceRetryAll()
+                                }
+                            }
+                        }
                     }
                 }
                 .onAppear {

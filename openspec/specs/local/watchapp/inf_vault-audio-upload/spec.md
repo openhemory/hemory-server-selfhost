@@ -117,6 +117,27 @@ Watch App SHALL 将录音文件通过 HTTP multipart/form-data 上传到 Vault �
 - **THEN** MUST 延迟 2 秒后开始处理离线队列
 - **THEN** MUST 避免同时处理多个上传任务（串行上传）
 
+### Requirement: App 生命周期自动触发上传同步
+系统 MUST 在 App 进入前台时自动触发上传状态同步和队列处理，确保后台上传正常工作。
+
+#### Scenario: App 启动时自动触发同步
+- **WHEN** App 启动且 scenePhase 变为 .active
+- **THEN** MUST 检查是否有有效 JWT token
+- **THEN** MUST 检查是否正在录音（录音中不触发）
+- **THEN** MUST 调用 syncUploadStatus() 同步服务端状态
+- **THEN** MUST 调用 forceRetryAll() 触发上传队列处理
+
+#### Scenario: 从后台返回前台时自动触发同步
+- **WHEN** App 从后台返回前台且 scenePhase 变为 .active
+- **THEN** MUST 检查是否有有效 JWT token
+- **THEN** MUST 检查是否正在录音（录音中不触发）
+- **THEN** MUST 调用 syncUploadStatus() 同步服务端状态
+- **THEN** MUST 调用 forceRetryAll() 触发上传队列处理
+
+#### Scenario: 录音中不触发自动同步
+- **WHEN** scenePhase 变为 .active 但正在录音
+- **THEN** MUST NOT 触发上传同步，避免干扰录音
+
 ### Requirement: 上传进度反馈
 系统 SHOULD 提供上传进度反馈供 UI 展示。
 
