@@ -219,6 +219,12 @@ struct MemoriesListView: View {
                 )
             }
         }
+        .onAppear {
+            // 每次进入列表，如果没有在上传，尝试触发上传队列
+            if uploader.currentUploadFileName == nil && !uploader.pendingUploads.isEmpty {
+                VaultUploader.shared.forceRetryAll()
+            }
+        }
         .onChange(of: authState.hasValidToken) { _, hasToken in
             // 登录成功后自动同步状态，然后触发上传
             if hasToken && pendingSyncAfterLogin {
