@@ -64,6 +64,8 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
     private var audioRecorder: AVAudioRecorder?
     private var timer: Timer?
     private var safetyTimer: Timer?
+    private var fileSizeTimer: Timer?  // 文件大小采样 timer（用于帧索引 sidecar）
+    private var lastFileSizeSnapshot: Int64 = 0  // 上次采样的文件大小
     private var recordingStartTime: Date?
     private var pausedDuration: TimeInterval = 0
     private var pauseStartTime: Date?
@@ -254,6 +256,7 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
                 
                 startTimer()
                 startSafetyTimer()
+                startFileSizeTimer()  // 启动文件大小采样
                 // 启动 ExtendedRuntimeSession 保持后台运行
                 extendedRuntimeManager.startSession()
                 WKInterfaceDevice.current().play(.start)
@@ -338,6 +341,7 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         isPaused = false
         stopTimer()
         stopSafetyTimer()
+        stopFileSizeTimer()  // 停止文件大小采样
         
         // 停止 ExtendedRuntimeSession
         extendedRuntimeManager.stopSession()
@@ -371,6 +375,7 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         isPaused = false
         stopTimer()
         stopSafetyTimer()
+        stopFileSizeTimer()  // 停止文件大小采样，保留 .idx 文件用于修复
         extendedRuntimeManager.stopSession()
         audioRecorder?.stop()
         
@@ -438,6 +443,8 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
             try? FileManager.default.removeItem(at: tempURL)
             // 回滚已写入的会话元数据，避免脏数据残留
             rollbackMetadataForCurrentSegment()
+            // 清理帧索引文件
+            cleanupFrameIndex(for: fileName)
             showTooShortWarning()
             resetRecordingState()
             return
@@ -447,6 +454,7 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
             try storage.finalizeRecording(fileName: fileName)
         } catch {
             LogManager.shared.error(.recording, "Failed to finalize recording: \(error)")
+            cleanupFrameIndex(for: fileName)
             resetRecordingState()
             return
         }
@@ -456,9 +464,13 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         guard let fileSize = storage.fileSize(for: fileName),
               let crc32 = CRC32.calculate(at: finalURL) else {
             LogManager.shared.error(.recording, "Failed to get file size or CRC32")
+            cleanupFrameIndex(for: fileName)
             resetRecordingState()
             return
         }
+        
+        // 正常结束：清理帧索引文件（不需要修复）
+        cleanupFrameIndex(for: fileName)
         
         // 上传到 Vault
         let baseName = sessionBaseFileName ?? fileName.replacingOccurrences(of: ".m4a", with: "")
@@ -497,6 +509,12 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         updateMetadataSegmentCompleted(duration: elapsedSeconds, fileSize: fileSize)
         
         resetRecordingState()
+    }
+    
+    private func cleanupFrameIndex(for fileName: String) {
+        let finalURL = storage.recordingURL(for: fileName)
+        let indexURL = M4ARepairService.frameIndexURLFor(finalURL)
+        try? FileManager.default.removeItem(at: indexURL)
     }
     
     private func resetRecordingState() {
@@ -623,6 +641,38 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
     private func stopTimer() {
         timer?.invalidate()
         timer = nil
+    }
+    
+    private func startFileSizeTimer() {
+        guard let fileName = pendingFileName else { return }
+        let tempURL = storage.tempRecordingURL(for: fileName)
+        let indexURL = M4ARepairService.frameIndexURLFor(storage.recordingURL(for: fileName))
+        
+        lastFileSizeSnapshot = 0
+        
+        fileSizeTimer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
+            guard let self = self else { return }
+            
+            // 读取当前文件大小
+            guard let attrs = try? FileManager.default.attributesOfItem(atPath: tempURL.path),
+                  let currentSize = attrs[.size] as? Int64 else { return }
+            
+            // 计算增量
+            let delta = currentSize - self.lastFileSizeSnapshot
+            if delta > 0 && delta < 65536 {  // 合理范围：0 < delta < 64KB
+                // 写入增量到索引文件（UInt16，最大 65535 字节）
+                let frameSize = UInt16(min(delta, 65535))
+                M4ARepairService.appendFrameSize(frameSize, to: indexURL)
+            }
+            
+            self.lastFileSizeSnapshot = currentSize
+        }
+    }
+    
+    private func stopFileSizeTimer() {
+        fileSizeTimer?.invalidate()
+        fileSizeTimer = nil
+        lastFileSizeSnapshot = 0
     }
     
     private func startSafetyTimer() {
