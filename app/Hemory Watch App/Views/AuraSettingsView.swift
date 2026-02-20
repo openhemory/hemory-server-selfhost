@@ -18,6 +18,7 @@ struct AuraSettingsView: View {
     
     // Navigation state
     @State private var showLogViewer = false
+    @State private var showADTSGateTest = false
 
     var body: some View {
         ZStack {
@@ -78,6 +79,17 @@ struct AuraSettingsView: View {
                         ) {
                             showLogViewer = true
                         }
+                        
+                        // ADTS G0 Gate Test (开发调试用)
+                        #if DEBUG
+                        AuraSettingsButton(
+                            label: "ADTS G0 验证",
+                            sublabel: "验证 ADTS 录音可行性",
+                            icon: "waveform.badge.magnifyingglass"
+                        ) {
+                            showADTSGateTest = true
+                        }
+                        #endif
 
                         AuraSettingsItem(
                             label: "Version",
@@ -92,6 +104,9 @@ struct AuraSettingsView: View {
         .toolbar(.hidden)
         .fullScreenCover(isPresented: $showLogViewer) {
             LogViewerView()
+        }
+        .fullScreenCover(isPresented: $showADTSGateTest) {
+            ADTSGateTestView()
         }
     }
     

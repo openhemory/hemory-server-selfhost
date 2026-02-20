@@ -34,6 +34,8 @@ class WatchAuthState: ObservableObject {
     init() {
         Task {
             await refreshAuthStatus()
+            // 启动时如果有 refresh token，静默刷新 access token
+            await silentRefreshTokenIfNeeded()
         }
         
         // 监听 iPhone 同步 token 的通知
@@ -76,6 +78,25 @@ class WatchAuthState: ObservableObject {
         }
     }
     
+    /// 启动时静默刷新 token（如果有 refresh token 但 access token 过期）
+    private func silentRefreshTokenIfNeeded() async {
+        // 如果已有有效 token，无需刷新
+        if await WatchAuthManager.shared.hasValidToken() {
+            return
+        }
+        
+        // 如果有 refresh token，尝试静默刷新
+        if await WatchAuthManager.shared.isAuthenticated() {
+            do {
+                _ = try await WatchAuthManager.shared.ensureValidToken()
+                await refreshAuthStatus()
+                LogManager.shared.info(.app, "Silent token refresh succeeded on startup")
+            } catch {
+                LogManager.shared.warning(.app, "Silent token refresh failed on startup: \(error)")
+            }
+        }
+    }
+    
     // MARK: - Tier Checks
     
     /// Tier 2 检查：查看隐私数据前调用
@@ -88,6 +109,33 @@ class WatchAuthState: ObservableObject {
         authLocalOnly = true  // Tier 2: 仅本地验证
         showAuthSheet = true
         return false
+    }
+    
+    /// Tier 2 检查（带 token 刷新）：进入隐私界面时调用
+    /// 如果未建立用户身份，弹出登录 sheet；如果已登录，顺便刷新 token
+    /// - Returns: true 如果已建立身份，false 如果需要登录
+    func requireAppleLoginAndRefreshToken(prompt: String = "登录以查看您的录音") -> Bool {
+        if !isAppleLoggedIn {
+            authPromptText = prompt
+            authLocalOnly = true  // Tier 2: 仅本地验证
+            showAuthSheet = true
+            return false
+        }
+        
+        // 已登录，顺便刷新 token（静默，不阻塞 UI）
+        Task {
+            if await WatchAuthManager.shared.isAuthenticated() {
+                do {
+                    _ = try await WatchAuthManager.shared.ensureValidToken()
+                    await refreshAuthStatus()
+                    LogManager.shared.info(.app, "Token refreshed when entering privacy view")
+                } catch {
+                    LogManager.shared.warning(.app, "Token refresh failed when entering privacy view: \(error)")
+                }
+            }
+        }
+        
+        return true
     }
     
     /// Tier 3 检查：访问云端 API 前调用

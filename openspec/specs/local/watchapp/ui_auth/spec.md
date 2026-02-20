@@ -81,10 +81,17 @@ Watch App SHALL 根据认证状态决定功能可用性，实现三层权限控�
 - **THEN** App MUST 始终显示 `WatchMainView`（无论是否已认证）
 - **THEN** App MUST 允许录音功能（第一层：无需认证）
 
-#### Scenario: 访问本地隐私数据时检查 Apple 登录
-- **WHEN** 用户点击"录音列表"或其他本地隐私数据入口
-- **THEN** App MUST 检查是否已通过 Apple ID 登录（检查 Keychain 中是否有 user_data）
+#### Scenario: 启动时静默刷新 token
+- **WHEN** Watch App 启动且 Keychain 中有 refresh token 但 access token 已过期
+- **THEN** App MUST 静默使用 refresh token 刷新 access token（不弹登录页）
+- **THEN** 刷新成功后 MUST 更新 hasValidToken 状态
+- **THEN** 刷新失败时 MUST NOT 弹出登录页，仅记录日志
+
+#### Scenario: 进入隐私界面时 Apple 验证并刷新 token
+- **WHEN** 用户进入录音列表（隐私界面）
+- **THEN** App MUST 检查是否已通过 Apple ID 登录
 - **THEN** 如果未登录，App MUST 弹出 `WatchAuthView` 作为 modal sheet
+- **THEN** 如果已登录且有 refresh token，App MUST 在后台静默刷新 token（不阻塞 UI）
 - **THEN** 用户可以选择登录或取消返回录音界面
 
 #### Scenario: 访问云端 API 时检查 token

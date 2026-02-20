@@ -103,6 +103,8 @@
 		LOGO001001001001001001A1 /* HemoryLogoShape.swift in Sources */ = {isa = PBXBuildFile; fileRef = LOGO001001001001001001A2 /* HemoryLogoShape.swift */; };
 		LOGV001001001001001001A1 /* LogViewerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = LOGV001001001001001001A2 /* LogViewerView.swift */; };
 		M4AR001001001001001001A1 /* M4ARepairService.swift in Sources */ = {isa = PBXBuildFile; fileRef = M4AR001001001001001001A2 /* M4ARepairService.swift */; };
+		ADTS001001001001001001A1 /* ADTSVerificationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = ADTS001001001001001001A2 /* ADTSVerificationService.swift */; };
+		ADTG001001001001001001A1 /* ADTSGateTestView.swift in Sources */ = {isa = PBXBuildFile; fileRef = ADTG001001001001001001A2 /* ADTSGateTestView.swift */; };
 		SHA2001001001001001001A1 /* SHA256.swift in Sources */ = {isa = PBXBuildFile; fileRef = SHA2001001001001001001A2 /* SHA256.swift */; };
 
 		STRG001001001001001001A1 /* StorageManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = STRG001001001001001001A2 /* StorageManager.swift */; };
@@ -277,6 +279,8 @@
 		LOGO001001001001001001A2 /* HemoryLogoShape.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = HemoryLogoShape.swift; sourceTree = "<group>"; };
 		LOGV001001001001001001A2 /* LogViewerView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = LogViewerView.swift; path = Views/LogViewerView.swift; sourceTree = "<group>"; };
 		M4AR001001001001001001A2 /* M4ARepairService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = M4ARepairService.swift; path = Services/M4ARepairService.swift; sourceTree = "<group>"; };
+		ADTS001001001001001001A2 /* ADTSVerificationService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ADTSVerificationService.swift; path = Services/ADTSVerificationService.swift; sourceTree = "<group>"; };
+		ADTG001001001001001001A2 /* ADTSGateTestView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ADTSGateTestView.swift; path = Views/ADTSGateTestView.swift; sourceTree = "<group>"; };
 		SHA2001001001001001001A2 /* SHA256.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SHA256.swift; sourceTree = "<group>"; };
 
 		STRG001001001001001001A2 /* StorageManager.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = StorageManager.swift; path = Services/StorageManager.swift; sourceTree = "<group>"; };
@@ -354,6 +358,7 @@
 				F253838E6ED84A6CCD38B8DE /* AuraSettingsView.swift */,
 				LOGV001001001001001001A2 /* LogViewerView.swift */,
 				WAUTH004001001001001001A2 /* WatchAuthView.swift */,
+				ADTG001001001001001001A2 /* ADTSGateTestView.swift */,
 			);
 			name = Views;
 			sourceTree = "<group>";
@@ -676,6 +681,7 @@
 				LOGM001001001001001001A2 /* LogManager.swift */,
 				APLY001001001001001001A2 /* AuraAudioPlayer.swift */,
 				M4AR001001001001001001A2 /* M4ARepairService.swift */,
+				ADTS001001001001001001A2 /* ADTSVerificationService.swift */,
 				WAUTH001001001001001001A2 /* WatchAuthManager.swift */,
 				WAUTH002001001001001001A2 /* WatchAuthState.swift */,
 				WAUTH003001001001001001A2 /* WatchKeychainService.swift */,
@@ -968,6 +974,8 @@
 				CRC3001001001001001001A1 /* CRC32.swift in Sources */,
 				APLY001001001001001001A1 /* AuraAudioPlayer.swift in Sources */,
 				M4AR001001001001001001A1 /* M4ARepairService.swift in Sources */,
+				ADTS001001001001001001A1 /* ADTSVerificationService.swift in Sources */,
+				ADTG001001001001001001A1 /* ADTSGateTestView.swift in Sources */,
 				9AF6C0022909D2A140179C7C /* RecordingViewModel.swift in Sources */,
 				082C7C37B0B69DCCFFE03755 /* BreathingAuraView.swift in Sources */,
 				CLKF001001001001001001A1 /* ClockFaceView.swift in Sources */,

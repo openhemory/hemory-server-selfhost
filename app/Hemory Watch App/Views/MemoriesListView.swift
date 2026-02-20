@@ -208,6 +208,9 @@ struct MemoriesListView: View {
             }
         }
         .onAppear {
+            // 进入隐私界面时做 Apple 验证，同时顺便刷新 token
+            _ = authState.requireAppleLoginAndRefreshToken(prompt: "登录以查看您的录音")
+            
             // 每次进入列表，如果没有在上传，尝试触发上传队列
             if uploader.currentUploadFileName == nil && !uploader.pendingUploads.isEmpty {
                 triggerSync()
