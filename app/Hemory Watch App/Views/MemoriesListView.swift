@@ -57,19 +57,7 @@ struct MemoriesListView: View {
                 ScrollView {
                     VStack(spacing: 8) {
                         // Refresh button - 刷新前先登录（Tier 3）
-                        Button(action: {
-                            if authState.requireValidToken(prompt: "登录以同步上传状态") {
-                                Task {
-                                    await viewModel.syncUploadStatus()
-                                    // 同步完状态后，触发队列上传
-                                    await MainActor.run {
-                                        VaultUploader.shared.forceRetryAll()
-                                    }
-                                }
-                            } else {
-                                pendingSyncAfterLogin = true
-                            }
-                        }) {
+                        Button(action: triggerSync) {
                             HStack(spacing: 6) {
                                 if viewModel.isSyncingUploadStatus {
                                     ProgressView()
@@ -222,7 +210,7 @@ struct MemoriesListView: View {
         .onAppear {
             // 每次进入列表，如果没有在上传，尝试触发上传队列
             if uploader.currentUploadFileName == nil && !uploader.pendingUploads.isEmpty {
-                VaultUploader.shared.forceRetryAll()
+                triggerSync()
             }
         }
         .onChange(of: authState.hasValidToken) { _, hasToken in
@@ -240,6 +228,20 @@ struct MemoriesListView: View {
     }
     
     // MARK: - Helpers
+    
+    private func triggerSync() {
+        if authState.requireValidToken(prompt: "登录以同步上传状态") {
+            Task {
+                await viewModel.syncUploadStatus()
+                // 同步完状态后，触发队列上传
+                await MainActor.run {
+                    VaultUploader.shared.forceRetryAll()
+                }
+            }
+        } else {
+            pendingSyncAfterLogin = true
+        }
+    }
     
     private func formatUploadSpeed(_ bytesPerSec: Double) -> String {
         if bytesPerSec < 1024 {
