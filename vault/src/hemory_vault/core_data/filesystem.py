@@ -547,16 +547,16 @@ def audio_file_path(user_id: str, base_name: str, segment_index: int) -> str:
         segment_index: 0 for main file, 1+ for sub-segments.
 
     Returns:
-        Relative path: "{user_id}/audio/YYYYMM/{baseName}[_{NN}].m4a"
+        Relative path: "{user_id}/audio/YYYYMM/{baseName}[_{NN}].aac"
 
     Raises:
         ValueError: If base_name format is invalid.
     """
     dir_path = audio_dir_path(user_id, base_name)
     if segment_index == 0:
-        return f"{dir_path}/{base_name}.m4a"
+        return f"{dir_path}/{base_name}.aac"
     else:
-        return f"{dir_path}/{base_name}_{segment_index:02d}.m4a"
+        return f"{dir_path}/{base_name}_{segment_index:02d}.aac"
 
 
 def audio_metadata_path(user_id: str, base_name: str) -> str:

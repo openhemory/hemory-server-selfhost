@@ -261,14 +261,14 @@ class TestAudioDirPath:
 class TestAudioFilePath:
     def test_main_file(self) -> None:
         path = audio_file_path(USER_ID, AUDIO_BASE_NAME, 0)
-        assert path == f"{USER_ID}/audio/202602/20260211_100000.m4a"
+        assert path == f"{USER_ID}/audio/202602/20260211_100000.aac"
 
     def test_segment_file(self) -> None:
         path = audio_file_path(USER_ID, AUDIO_BASE_NAME, 1)
-        assert path == f"{USER_ID}/audio/202602/20260211_100000_01.m4a"
+        assert path == f"{USER_ID}/audio/202602/20260211_100000_01.aac"
 
         path2 = audio_file_path(USER_ID, AUDIO_BASE_NAME, 12)
-        assert path2 == f"{USER_ID}/audio/202602/20260211_100000_12.m4a"
+        assert path2 == f"{USER_ID}/audio/202602/20260211_100000_12.aac"
 
 
 class TestAudioMetadataPath:
@@ -287,7 +287,7 @@ class TestAudioMetadata:
             "segments": [
                 {
                     "segmentIndex": 0,
-                    "fileName": "20260211_100000.m4a",
+                    "fileName": "20260211_100000.aac",
                     "createdAt": "2026-02-11T10:00:00Z",
                     "duration": 1800,
                     "fileSize": 1024,

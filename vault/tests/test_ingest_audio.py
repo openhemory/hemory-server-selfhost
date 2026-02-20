@@ -58,7 +58,7 @@ class TestIngestAudio:
                 "duration_ms": "1800000",
                 "source": "watch",
             },
-            files={"file": ("20260211_100000.m4a", BytesIO(audio_data), "audio/mp4")},
+            files={"file": ("20260211_100000.aac", BytesIO(audio_data), "audio/aac")},
         )
         assert resp.status_code == 201
         body = resp.json()
@@ -77,7 +77,7 @@ class TestIngestAudio:
             "recorded_at": "2026-02-11T10:00:00Z",
             "duration_ms": "1800000",
         }
-        files = {"file": ("20260211_100000.m4a", BytesIO(audio_data), "audio/mp4")}
+        files = {"file": ("20260211_100000.aac", BytesIO(audio_data), "audio/aac")}
 
         # First upload
         resp1 = client.post("/ingest/audio", data=form, files=files)
@@ -85,7 +85,7 @@ class TestIngestAudio:
         assert resp1.json()["status"] == "uploaded"
 
         # Second upload (idempotent)
-        files2 = {"file": ("20260211_100000.m4a", BytesIO(audio_data), "audio/mp4")}
+        files2 = {"file": ("20260211_100000.aac", BytesIO(audio_data), "audio/aac")}
         resp2 = client.post("/ingest/audio", data=form, files=files2)
         assert resp2.status_code == 201
         assert resp2.json()["status"] == "replaced"
@@ -100,7 +100,7 @@ class TestIngestAudio:
                 "segment_index": "0",
                 "recorded_at": "2026-02-11T10:00:00Z",
             },
-            files={"file": ("empty.m4a", BytesIO(b""), "audio/mp4")},
+            files={"file": ("empty.aac", BytesIO(b""), "audio/aac")},
         )
         assert resp.status_code == 422
 
@@ -114,7 +114,7 @@ class TestIngestAudio:
                 "segment_index": "0",
                 "recorded_at": "2026-02-11T10:00:00Z",
             },
-            files={"file": ("seg.m4a", BytesIO(b"\x00" * 100), "audio/mp4")},
+            files={"file": ("seg.aac", BytesIO(b"\x00" * 100), "audio/aac")},
         )
         assert resp.status_code == 422
 
@@ -130,15 +130,15 @@ class TestIngestAudio:
                     "recorded_at": "2026-02-11T10:00:00Z",
                     "duration_ms": "1800000",
                 },
-                files={"file": (f"seg_{i}.m4a", BytesIO(b"\x00" * 512), "audio/mp4")},
+                files={"file": (f"seg_{i}.aac", BytesIO(b"\x00" * 512), "audio/aac")},
             )
             assert resp.status_code == 201
             assert resp.json()["segment_index"] == i
 
-        # Verify paths: main=baseName.m4a, sub=baseName_01.m4a, baseName_02.m4a
-        # segment 0 -> 20260211_100000.m4a
-        # segment 1 -> 20260211_100000_01.m4a
-        # segment 2 -> 20260211_100000_02.m4a
+        # Verify paths: main=baseName.aac, sub=baseName_01.aac, baseName_02.aac
+        # segment 0 -> 20260211_100000.aac
+        # segment 1 -> 20260211_100000_01.aac
+        # segment 2 -> 20260211_100000_02.aac
 
     def test_upload_negative_segment_index(self, client):
         """Negative segment_index should be rejected."""
@@ -151,7 +151,7 @@ class TestIngestAudio:
                 "recorded_at": "2026-02-11T10:00:00Z",
                 "duration_ms": "1800000",
             },
-            files={"file": ("test.m4a", BytesIO(b"\x00" * 512), "audio/mp4")},
+            files={"file": ("test.aac", BytesIO(b"\x00" * 512), "audio/aac")},
         )
         assert resp.status_code == 422
         assert "segment_index" in resp.json()["detail"]

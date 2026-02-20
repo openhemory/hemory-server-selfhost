@@ -330,7 +330,7 @@ def create_app() -> FastAPI:
         status_code=201,
     )
     async def ingest_audio(
-        file: UploadFile = File(..., description="Audio file (m4a)"),
+        file: UploadFile = File(..., description="Audio file (aac)"),
         user_id: str = Form(..., description="User identifier (hash)"),
         base_name: str = Form(..., description="Audio session baseName (YYYYMMDD_HHmmss)"),
         segment_index: int = Form(..., description="Segment index (0=main, 1+=sub)"),
@@ -342,8 +342,8 @@ def create_app() -> FastAPI:
         """Receive audio file from Watch App and store it.
 
         Audio files are stored flat under {user_id}/audio/{YYYYMM}/:
-            - {baseName}.m4a        (main, segment_index=0)
-            - {baseName}_01.m4a     (sub-segment)
+            - {baseName}.aac        (main, segment_index=0)
+            - {baseName}_01.aac     (sub-segment)
             - {baseName}.json       (session metadata, watchapp-compatible)
         """
         user_id = _enforce_user_id(auth_user_id, user_id)
@@ -401,7 +401,7 @@ def create_app() -> FastAPI:
                 dir=resolved_path.parent,
                 delete=False,
                 prefix='.tmp_',
-                suffix='.m4a',
+                suffix='.aac',
             ) as tmp_file:
                 tmp_path = Path(tmp_file.name)
                 while True:
@@ -841,7 +841,8 @@ def create_app() -> FastAPI:
     ) -> ListAudioSegmentsResponse:
         """List all uploaded audio segments for the authenticated user.
 
-        Scans {user_id}/audio/{YYYYMM}/*.m4a and returns file names + sizes.
+        Scans {user_id}/audio/{YYYYMM}/*.aac (and *.m4a for backward compatibility)
+        and returns file names + sizes.
         Used by Watch App to sync upload status with server.
         """
         user_id = _extract_auth_user_id(auth_user_id)
@@ -869,7 +870,7 @@ def create_app() -> FastAPI:
             if not month_dir.is_dir():
                 continue
             for f in sorted(month_dir.iterdir()):
-                if not f.is_file() or f.suffix != ".m4a":
+                if not f.is_file() or f.suffix not in (".aac", ".m4a"):
                     continue
                 name = f.stem  # e.g. "20260129_143000" or "20260129_143000_01"
                 # Parse base_name and segment_index from file name
