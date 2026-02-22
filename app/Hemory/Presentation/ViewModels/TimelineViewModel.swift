@@ -84,34 +84,43 @@ class TimelineViewModel: ObservableObject {
         let myGeneration = loadGeneration
         
         logger.info("🔄 [loadTimeline] START: date=\(self.dateString) gen=\(myGeneration)")
-        isLoading = true
         
+        // Phase 1: 立即从本地缓存渲染，避免白屏等待
+        let cached = TimelineService.shared.getCachedTimeline(for: dateString)
+        if let cached {
+            timeline = cached
+            isOffline = true
+            logger.info("🔄 [loadTimeline] 📦 cache-first render: segments=\(cached.segments.count)")
+        } else {
+            isLoading = true
+        }
+        
+        // Phase 2: 异步从服务端刷新，叠加最新数据
         do {
-            let result = try await TimelineService.shared.getTimeline(for: dateString)
+            let result = try await TimelineService.shared.refreshTimeline(for: dateString)
             guard myGeneration == loadGeneration else {
                 logger.info("🔄 [loadTimeline] STALE gen=\(myGeneration), discarding")
                 return
             }
-            timeline = result
+            if let result {
+                timeline = result
+            }
             isOffline = false
             isLoading = false
-            logger.info("🔄 [loadTimeline] ✅ loaded from service, segments=\(self.segments.count)")
+            logger.info("🔄 [loadTimeline] ✅ server refresh: segments=\(self.segments.count)")
         } catch {
             guard myGeneration == loadGeneration else {
                 logger.info("🔄 [loadTimeline] STALE gen=\(myGeneration), discarding error path")
                 return
             }
-            logger.warning("🔄 [loadTimeline] ⚠️ service failed: \(error.localizedDescription)")
-            // 尝试从缓存加载
-            let cached = await TimelineService.shared.getCachedTimeline(for: dateString)
-            guard myGeneration == loadGeneration else { return }
-            timeline = cached
-            isOffline = cached != nil
+            logger.warning("🔄 [loadTimeline] ⚠️ server failed: \(error.localizedDescription)")
+            // 缓存已在 Phase 1 加载，保持当前状态
+            isOffline = timeline != nil
             isLoading = false
-            if isOffline {
-                logger.info("🔄 [loadTimeline] 📦 using cache (offline mode)")
+            if timeline != nil {
+                logger.info("🔄 [loadTimeline] 📦 keeping cache (offline mode)")
             } else {
-                logger.warning("🔄 [loadTimeline] ❌ no cache available")
+                logger.warning("🔄 [loadTimeline] ❌ no data available")
             }
         }
     }
