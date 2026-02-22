@@ -2,11 +2,18 @@
 //  WatchSessionManager.swift
 //  Hemory Watch App
 //
-//  精简版：仅保留 WCSession 激活 + Auth Token 接收 + Intent 消息
+//  WCSession 激活 + Auth Token 接收 + Intent 消息 + 日志传输
 //
 
 import Foundation
 import WatchConnectivity
+
+// MARK: - Log Transfer Status
+
+enum LogTransferStatus {
+    case queued
+    case failed(reason: String)
+}
 
 class WatchSessionManager: NSObject, ObservableObject {
     static let shared = WatchSessionManager()
@@ -38,6 +45,39 @@ class WatchSessionManager: NSObject, ObservableObject {
         #endif
         guard let session = session else { setupSession(); return }
         if session.activationState != .activated { session.activate() }
+    }
+    
+    // MARK: - Log Transfer
+    
+    private let dateFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "yyyyMMdd"
+        return f
+    }()
+    
+    func transferLogFile(for date: Date) -> LogTransferStatus {
+        guard let session = session, session.activationState == .activated else {
+            LogManager.shared.error(.sync, "WCSession not available for log transfer")
+            return .failed(reason: "WCSession 未激活")
+        }
+        
+        guard let fileURL = LogManager.shared.getLogFileURL(for: date) else {
+            let dateStr = dateFormatter.string(from: date)
+            LogManager.shared.warning(.sync, "No log file for date: \(dateStr)")
+            return .failed(reason: "该日期无日志文件")
+        }
+        
+        let dateStr = dateFormatter.string(from: date)
+        let filename = fileURL.lastPathComponent
+        let metadata: [String: Any] = [
+            "type": "watchLog",
+            "date": dateStr,
+            "filename": filename
+        ]
+        
+        session.transferFile(fileURL, metadata: metadata)
+        LogManager.shared.info(.sync, "Log file queued for transfer: \(filename)")
+        return .queued
     }
 }
 

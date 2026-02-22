@@ -71,6 +71,8 @@
 		A10000010000000000000052 /* Components.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000052 /* Components.swift */; };
 		A10000010000000000000053 /* TopicView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000053 /* TopicView.swift */; };
 		A10000010000000000000054 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000054 /* SettingsView.swift */; };
+		WLOG001001001001001001A1 /* WatchLogListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = WLOG001001001001001001A2 /* WatchLogListView.swift */; };
+		WLOG002001001001001001A1 /* WatchLogDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = WLOG002001001001001001A2 /* WatchLogDetailView.swift */; };
 		A10000010000000000000055 /* GlobalStatusBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000055 /* GlobalStatusBar.swift */; };
 		A10000010000000000000060 /* TaskQueue.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000060 /* TaskQueue.swift */; };
 		A10000010000000000000061 /* BackgroundTaskManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000061 /* BackgroundTaskManager.swift */; };
@@ -250,6 +252,8 @@
 		A20000010000000000000052 /* Components.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Components.swift; sourceTree = "<group>"; };
 		A20000010000000000000053 /* TopicView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TopicView.swift; sourceTree = "<group>"; };
 		A20000010000000000000054 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
+		WLOG001001001001001001A2 /* WatchLogListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchLogListView.swift; sourceTree = "<group>"; };
+		WLOG002001001001001001A2 /* WatchLogDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchLogDetailView.swift; sourceTree = "<group>"; };
 		A20000010000000000000055 /* GlobalStatusBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlobalStatusBar.swift; sourceTree = "<group>"; };
 		A20000010000000000000060 /* TaskQueue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskQueue.swift; sourceTree = "<group>"; };
 		A20000010000000000000061 /* BackgroundTaskManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundTaskManager.swift; sourceTree = "<group>"; };
@@ -590,6 +594,8 @@
 				A20000010000000000000050 /* DetailView.swift */,
 				A20000010000000000000053 /* TopicView.swift */,
 				A20000010000000000000054 /* SettingsView.swift */,
+				WLOG001001001001001001A2 /* WatchLogListView.swift */,
+				WLOG002001001001001001A2 /* WatchLogDetailView.swift */,
 				A20000010000000000000070 /* RecordingCardSettingsView.swift */,
 				A20000010000000000000072 /* RecordingCardFilesView.swift */,
 				A20000010000000000000063 /* TaskQueueDebugView.swift */,
@@ -932,6 +938,8 @@
 				A10000010000000000000052 /* Components.swift in Sources */,
 				A10000010000000000000053 /* TopicView.swift in Sources */,
 				A10000010000000000000054 /* SettingsView.swift in Sources */,
+				WLOG001001001001001001A1 /* WatchLogListView.swift in Sources */,
+				WLOG002001001001001001A1 /* WatchLogDetailView.swift in Sources */,
 				A10000010000000000000070 /* RecordingCardSettingsView.swift in Sources */,
 				A10000010000000000000072 /* RecordingCardFilesView.swift in Sources */,
 				A10000010000000000000074 /* DevicePriorityService.swift in Sources */,

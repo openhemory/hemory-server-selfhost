@@ -8,10 +8,15 @@
 import SwiftUI
 
 struct LogViewerView: View {
+    enum SendStatus {
+        case idle, sending, success, failed
+    }
+    
     @Environment(\.dismiss) private var dismiss
     @State private var selectedDate = Date()
     @State private var logContent: String = ""
     @State private var availableDates: [Date] = []
+    @State private var sendStatus: SendStatus = .idle
     
     private let logManager = LogManager.shared
     private let displayDateFormatter: DateFormatter = {
@@ -34,6 +39,11 @@ struct LogViewerView: View {
                 
                 // Log content
                 logContentView
+                
+                // Send button
+                if !logContent.isEmpty {
+                    sendButtonView
+                }
             }
         }
         .toolbar(.hidden)
@@ -138,6 +148,63 @@ struct LogViewerView: View {
             .foregroundColor(isError ? .red.opacity(0.9) : (isWarning ? .orange.opacity(0.9) : .white.opacity(0.7)))
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.vertical, 2)
+    }
+    
+    // MARK: - Send Button
+    
+    private var sendButtonView: some View {
+        Button {
+            sendLogToiPhone()
+        } label: {
+            HStack(spacing: 6) {
+                switch sendStatus {
+                case .sending:
+                    ProgressView()
+                        .tint(.white)
+                case .success:
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 11, weight: .bold))
+                    Text("已发送")
+                        .font(.system(size: 11, weight: .medium))
+                case .failed:
+                    Image(systemName: "xmark")
+                        .font(.system(size: 11, weight: .bold))
+                    Text("发送失败")
+                        .font(.system(size: 11, weight: .medium))
+                default:
+                    Image(systemName: "square.and.arrow.up")
+                        .font(.system(size: 11, weight: .bold))
+                    Text("发送到 iPhone")
+                        .font(.system(size: 11, weight: .medium))
+                }
+            }
+            .foregroundColor(.white)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 8)
+            .background(
+                sendStatus == .success ? Color.green.opacity(0.4) :
+                sendStatus == .failed ? Color.red.opacity(0.4) :
+                AuraTheme.lavender.opacity(0.3)
+            )
+            .cornerRadius(8)
+        }
+        .disabled(sendStatus == .sending || sendStatus == .success)
+        .padding(.horizontal, 12)
+        .padding(.bottom, 8)
+    }
+    
+    private func sendLogToiPhone() {
+        sendStatus = .sending
+        let result = WatchSessionManager.shared.transferLogFile(for: selectedDate)
+        switch result {
+        case .queued:
+            sendStatus = .success
+        case .failed:
+            sendStatus = .failed
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+            sendStatus = .idle
+        }
     }
     
     // MARK: - Helpers

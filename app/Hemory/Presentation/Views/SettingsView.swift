@@ -14,6 +14,7 @@ struct SettingsView: View {
     var conflictCount: Int = 0
     
     @State private var showRecordingCardSettings = false
+    @State private var showWatchLogs = false
     
     enum SyncStatus {
         case synced, syncing, conflict, error
@@ -168,12 +169,41 @@ struct SettingsView: View {
                         title: "iPhone",
                         subtitle: "本机录音"
                     )
+                    
+                    Divider().background(Color.hemoryGray800).padding(.horizontal, HemorySpacing.md)
+                    
+                    Button {
+                        showWatchLogs = true
+                    } label: {
+                        SettingsRow(
+                            icon: "doc.text.magnifyingglass",
+                            iconColor: .hemoryPurple,
+                            title: "Watch 日志",
+                            subtitle: watchLogSubtitle
+                        )
+                    }
                 }
             }
         }
         .fullScreenCover(isPresented: $showRecordingCardSettings) {
             RecordingCardSettingsView(isPresented: $showRecordingCardSettings, safeAreaTop: safeAreaTop)
         }
+        .sheet(isPresented: $showWatchLogs) {
+            NavigationStack {
+                WatchLogListView()
+            }
+        }
+    }
+    
+    private var watchLogSubtitle: String {
+        let fm = FileManager.default
+        let logsDir = fm.urls(for: .documentDirectory, in: .userDomainMask).first!
+            .appendingPathComponent("watch-logs", isDirectory: true)
+        guard let files = try? fm.contentsOfDirectory(at: logsDir, includingPropertiesForKeys: nil)
+            .filter({ $0.pathExtension == "log" }) else {
+            return "暂无日志"
+        }
+        return files.isEmpty ? "暂无日志" : "\(files.count) 份日志"
     }
     
     // MARK: - Data Section (P0 重点)

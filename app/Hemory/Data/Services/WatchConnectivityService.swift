@@ -2,7 +2,7 @@
 //  WatchConnectivityService.swift
 //  Hemory
 //
-//  精简版：仅保留 WCSession 激活 + Auth Token 推送到 Watch
+//  WCSession 激活 + Auth Token 推送到 Watch + Watch 日志接收
 //
 
 import Foundation
@@ -136,6 +136,102 @@ class WatchConnectivityService: NSObject, ObservableObject {
             vaultEndpoint: pending.vaultEndpoint
         )
     }
+    
+    // MARK: - Watch Log Storage
+    
+    private var watchLogsDirectory: URL {
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
+        return docs.appendingPathComponent("watch-logs", isDirectory: true)
+    }
+    
+    private func ensureWatchLogsDirectory() {
+        let fm = FileManager.default
+        if !fm.fileExists(atPath: watchLogsDirectory.path) {
+            try? fm.createDirectory(at: watchLogsDirectory, withIntermediateDirectories: true)
+        }
+    }
+    
+    /// 校验并清理文件名，防止路径穿越和非法字符
+    private nonisolated func sanitizedLogFilename(_ raw: String) -> String? {
+        // 取最后一段路径，防止 "../" 穿越
+        let basename = (raw as NSString).lastPathComponent
+        // 只允许字母、数字、下划线、连字符、点号
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "_-."))
+        let cleaned = String(basename.unicodeScalars.filter { allowed.contains($0) })
+        // 必须非空且以 .log 结尾
+        guard !cleaned.isEmpty, cleaned.hasSuffix(".log") else { return nil }
+        return cleaned
+    }
+    
+    private nonisolated func handleReceivedWatchLog(file: WCSessionFile) {
+        guard let metadata = file.metadata,
+              let type = metadata["type"] as? String, type == "watchLog",
+              let rawFilename = metadata["filename"] as? String else {
+            return
+        }
+        
+        // P1: 文件名校验，防止路径穿越 / 越界写入
+        guard let filename = sanitizedLogFilename(rawFilename) else {
+            print("[WatchSync] Rejected invalid watch log filename: \(rawFilename)")
+            return
+        }
+        
+        let fm = FileManager.default
+        let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first!
+        let logsDir = docs.appendingPathComponent("watch-logs", isDirectory: true)
+        
+        if !fm.fileExists(atPath: logsDir.path) {
+            try? fm.createDirectory(at: logsDir, withIntermediateDirectories: true)
+        }
+        
+        let destURL = logsDir.appendingPathComponent(filename)
+        
+        // P1: 二次确认目标路径仍在 logsDir 内（防御性检查）
+        guard destURL.standardizedFileURL.path.hasPrefix(logsDir.standardizedFileURL.path) else {
+            print("[WatchSync] Rejected path escape attempt: \(destURL.path)")
+            return
+        }
+        
+        do {
+            // P1: 使用 replaceItemAt 原子替换，避免先删后移导致旧日志丢失
+            if fm.fileExists(atPath: destURL.path) {
+                _ = try fm.replaceItemAt(destURL, withItemAt: file.fileURL)
+            } else {
+                try fm.moveItem(at: file.fileURL, to: destURL)
+            }
+            print("[WatchSync] Watch log saved: \(filename)")
+            
+            // 清理超过 30 天的旧日志
+            cleanupOldWatchLogs(in: logsDir)
+            
+            // 发送通知
+            let dateStr = metadata["date"] as? String ?? ""
+            DispatchQueue.main.async {
+                NotificationCenter.default.post(
+                    name: .watchLogReceived,
+                    object: nil,
+                    userInfo: ["filename": filename, "date": dateStr]
+                )
+            }
+        } catch {
+            print("[WatchSync] Failed to save watch log: \(error.localizedDescription)")
+        }
+    }
+    
+    private nonisolated func cleanupOldWatchLogs(in directory: URL) {
+        let fm = FileManager.default
+        let cutoff = Calendar.current.date(byAdding: .day, value: -30, to: Date())!
+        
+        guard let files = try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.creationDateKey]) else { return }
+        
+        for file in files {
+            if let attrs = try? fm.attributesOfItem(atPath: file.path),
+               let created = attrs[.creationDate] as? Date,
+               created < cutoff {
+                try? fm.removeItem(at: file)
+            }
+        }
+    }
 }
 
 // MARK: - WCSessionDelegate
@@ -212,6 +308,10 @@ extension WatchConnectivityService: WCSessionDelegate {
         }
     }
     
+    nonisolated func session(_ session: WCSession, didReceive file: WCSessionFile) {
+        handleReceivedWatchLog(file: file)
+    }
+    
     @MainActor
     @discardableResult
     private func handleMessage(_ message: [String: Any]) -> [String: Any] {
@@ -247,4 +347,5 @@ extension Notification.Name {
     static let watchRecordingStarted = Notification.Name("watchRecordingStarted")
     static let watchRecordingStopped = Notification.Name("watchRecordingStopped")
     static let watchUploadCompleted = Notification.Name("watchUploadCompleted")
+    static let watchLogReceived = Notification.Name("watchLogReceived")
 }
