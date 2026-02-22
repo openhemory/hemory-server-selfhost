@@ -38,17 +38,16 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
     // Interruption type for warning display
     @Published var interruptionType: InterruptionType = .audioInterrupted(reason: .unknown)
     
-    // Auto-resume setting
+    // Auto-resume setting: controls both mic detection and actual resume
     var autoResumeAfterInterruption: Bool {
         get { UserDefaults.standard.object(forKey: "autoResumeAfterInterruption") as? Bool ?? true }
         set { UserDefaults.standard.set(newValue, forKey: "autoResumeAfterInterruption") }
     }
     
-    // Auto-resume when mic becomes available (after interruption)
-    var autoResumeOnMicAvailable: Bool {
-        get { UserDefaults.standard.object(forKey: "autoResumeOnMicAvailable") as? Bool ?? true }
-        set { UserDefaults.standard.set(newValue, forKey: "autoResumeOnMicAvailable") }
-    }
+    // Auto-resume retry counter: tracks retry attempts during auto-resume after interruption
+    // When retry count reaches autoResumeMaxRetries (30), a notification is sent to user
+    private var autoResumeRetryCount: Int = 0
+    private let autoResumeMaxRetries: Int = 30
     
     private var micCheckTimer: Timer?
     private var micIdleStartTime: Date?  // 麦克风开始空闲的时间
@@ -272,37 +271,57 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
             let nsError = error as NSError
             LogManager.shared.error(.recording, "Start recording failed: \(nsError.domain) code=\(nsError.code) - \(error.localizedDescription)")
             
-            // 如果是会话激活失败且重试次数未超限，延迟重试
-            let maxRetries = 3
-            if nsError.code == 560557684 && retryCount < maxRetries {
-                LogManager.shared.warning(.recording, "Session activation failed, will retry in 1s (attempt \(retryCount + 1)/\(maxRetries))")
+            // 如果是从中断恢复，使用增强的重试机制
+            if wasInterrupted {
+                autoResumeRetryCount += 1
+                LogManager.shared.warning(.recording, "Auto-resume retry \(autoResumeRetryCount)/\(autoResumeMaxRetries)")
                 isPreparing = false
+                
                 // 回滚会话状态，避免索引跳跃
                 if isNewSession {
-                    // 新会话首次失败：完全回滚，让重试重新走新会话分支
                     sessionBaseFileName = nil
                     sessionSegmentIndex = 0
                     sessionStartTime = nil
                     previousSegmentsDuration = 0
                     LogManager.shared.debug(.recording, "Rolled back new session state for retry")
                 } else {
-                    // 分段失败：回滚索引
                     sessionSegmentIndex -= 1
                     LogManager.shared.debug(.recording, "Rolled back segment index to \(sessionSegmentIndex) for retry")
                 }
-                // 重试
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
-                    self?.startRecording(retryCount: retryCount + 1)
+                
+                if autoResumeRetryCount >= autoResumeMaxRetries {
+                    // 超过阈值，发送通知让用户手动恢复
+                    print("🔔 [StartRec] Auto-resume failed after \(autoResumeRetryCount) retries, sending notification")
+                    print("🔔 [StartRec] Session preserved: base=\(sessionBaseFileName ?? "nil"), segment=\(sessionSegmentIndex)")
+                    LogManager.shared.warning(.recording, "Auto-resume exhausted \(autoResumeMaxRetries) retries, sending notification")
+                    NotificationHelper.sendResumeNotification()
+                    stopMicAvailabilityCheck()
+                    // 保留会话状态，用户点击通知后仍可作为子录音恢复
+                } else {
+                    // 继续重试
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+                        self?.startRecording(retryCount: retryCount + 1)
+                    }
                 }
             } else {
-                // 如果是从中断恢复失败，发送通知让用户手动恢复
-                // 注意：保留会话状态，用户点击通知后仍可作为子录音恢复
-                if nsError.code == 560557684 && wasInterrupted {
-                    print("🔔 [StartRec] Auto-resume failed after \(maxRetries) retries, sending notification")
-                    print("🔔 [StartRec] Session preserved: base=\(sessionBaseFileName ?? "nil"), segment=\(sessionSegmentIndex)")
-                    NotificationHelper.sendResumeNotification()
-                    // 不重置 wasInterrupted，等用户点击通知后再重置
+                // 非中断恢复场景：使用原有的 3 次重试逻辑
+                let maxRetries = 3
+                if nsError.code == 560557684 && retryCount < maxRetries {
+                    LogManager.shared.warning(.recording, "Session activation failed, will retry in 1s (attempt \(retryCount + 1)/\(maxRetries))")
                     isPreparing = false
+                    if isNewSession {
+                        sessionBaseFileName = nil
+                        sessionSegmentIndex = 0
+                        sessionStartTime = nil
+                        previousSegmentsDuration = 0
+                        LogManager.shared.debug(.recording, "Rolled back new session state for retry")
+                    } else {
+                        sessionSegmentIndex -= 1
+                        LogManager.shared.debug(.recording, "Rolled back segment index to \(sessionSegmentIndex) for retry")
+                    }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+                        self?.startRecording(retryCount: retryCount + 1)
+                    }
                 } else {
                     showRecordingError(error.localizedDescription)
                     resetRecordingState()
@@ -757,21 +776,27 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
             
             print("⚠️ [Interrupt] Final type: \(interruptionType.title)")
             print("⚠️ [Interrupt] canAutoResume: \(interruptionType.canAutoResume)")
-            print("⚠️ [Interrupt] autoResumeOnMicAvailable setting: \(autoResumeOnMicAvailable)")
+            print("⚠️ [Interrupt] autoResumeAfterInterruption setting: \(autoResumeAfterInterruption)")
             
             showInterruptionWarning = true
             
             // 根据是否可自动恢复决定如何停止
-            if autoResumeOnMicAvailable && interruptionType.canAutoResume {
+            if autoResumeAfterInterruption && interruptionType.canAutoResume {
                 // 可恢复的中断：保留会话状态，恢复时作为子录音
+                // 自动恢复流程：
+                // 1. 停止录音并保存文件（stopRecordingForInterruption）
+                // 2. 启动麦克风可用性检测（startMicAvailabilityCheck）
+                // 3. 麦克风空闲 5 秒后自动调用 dismissWarningAndResume()
+                // 4. dismissWarningAndResume() 自动触发 startRecording() 恢复录音
                 stopRecordingForInterruption()
                 print("⚠️ [Interrupt] Will start mic availability check")
                 wasInterrupted = true  // 标记为中断恢复
+                autoResumeRetryCount = 0  // 重置重试计数器
                 startMicAvailabilityCheck()
             } else {
                 // 不可恢复的中断：完全停止
                 stopRecording()
-                print("⚠️ [Interrupt] Will NOT start mic check (autoResume=\(autoResumeOnMicAvailable), canAutoResume=\(interruptionType.canAutoResume))")
+                print("⚠️ [Interrupt] Will NOT start mic check (autoResume=\(autoResumeAfterInterruption), canAutoResume=\(interruptionType.canAutoResume))")
             }
             print("⚠️ ========== INTERRUPTION HANDLING DONE ==========")
             
@@ -817,6 +842,7 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         sessionStartTime = nil
         previousSegmentsDuration = 0
         wasInterrupted = false
+        autoResumeRetryCount = 0
         NotificationHelper.cancelResumeNotification()
         showInterruptionWarning = false
         interruptionMessage = ""
@@ -827,7 +853,6 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         print("🔄 [Resume] autoResumeAfterInterruption=\(autoResumeAfterInterruption)")
         print("🔄 [Resume] interruptionType.canAutoResume=\(interruptionType.canAutoResume)")
         
-        stopMicAvailabilityCheck()
         wasInterrupted = true  // 标记为中断恢复（用于发送通知）
         NotificationHelper.cancelResumeNotification()  // 取消已发送的通知
         
@@ -838,13 +863,19 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         print("🔄 [Resume] shouldResume=\(shouldResume)")
         
         if shouldResume {
-            print("🔄 [Resume] Will call startRecording in 0.5s")
+            // 只停 Timer，保持 ExtendedRuntimeSession 运行直到 startRecording() 接管
+            stopMicCheckTimerOnly()
+            print("🔄 [Resume] Will call startRecording in 0.5s (ExtendedRuntimeSession kept alive)")
+            LogManager.shared.info(.recording, "Auto-resume: will restart recording in 0.5s")
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
                 print("🔄 [Resume] Now calling startRecording")
                 self?.startRecording()
             }
         } else {
+            // 不恢复，完全停止
+            stopMicAvailabilityCheck()
             print("🔄 [Resume] Not resuming")
+            LogManager.shared.warning(.recording, "Auto-resume skipped: shouldResume=false")
         }
         print("🔄 ========== DISMISS DONE ==========")
     }
@@ -887,6 +918,22 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
                 print("🎤 [MicCheck] Not recording, stopping ExtendedRuntimeSession")
                 self.extendedRuntimeManager.stopSession()
             }
+        }
+    }
+    
+    /// 只停止麦克风检测 Timer，但保持 ExtendedRuntimeSession 运行
+    /// 用于自动恢复场景：需要 session 保活直到 startRecording() 接管
+    private func stopMicCheckTimerOnly() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            
+            let wasRunning = self.micCheckTimer != nil
+            print("🎤 [MicCheck] stopMicCheckTimerOnly called, wasRunning=\(wasRunning)")
+            
+            self.micCheckTimer?.invalidate()
+            self.micCheckTimer = nil
+            self.micIdleStartTime = nil
+            // 不停止 ExtendedRuntimeSession，让 startRecording() 接管
         }
     }
     
@@ -935,6 +982,7 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
             print("🎤 [MicCheck] setActive(false) succeeded")
             
             print("✅ [MicCheck] Mic confirmed available after \(Int(micIdleRequiredSeconds))s idle")
+            LogManager.shared.info(.recording, "Mic available after \(Int(micIdleRequiredSeconds))s idle, triggering auto-resume")
             DispatchQueue.main.async { [weak self] in
                 self?.handleMicBecameAvailable()
             }
@@ -949,7 +997,7 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         print("🎤 ========== HANDLE MIC BECAME AVAILABLE ==========")
         print("🎤 [MicAvail] micCheckTimer running: \(micCheckTimer != nil)")
         print("🎤 [MicAvail] showInterruptionWarning: \(showInterruptionWarning)")
-        print("🎤 [MicAvail] autoResumeOnMicAvailable: \(autoResumeOnMicAvailable)")
+        print("🎤 [MicAvail] autoResumeAfterInterruption: \(autoResumeAfterInterruption)")
         print("🎤 [MicAvail] interruptionType.canAutoResume: \(interruptionType.canAutoResume)")
         
         // 防止重复调用：检查 timer 是否还在运行
@@ -958,16 +1006,21 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
             return
         }
         
-        stopMicAvailabilityCheck()
+        // 只停 Timer，保持 ExtendedRuntimeSession 运行
+        // 确保后台场景下 startRecording() 能成功启动
+        stopMicCheckTimerOnly()
         
         guard showInterruptionWarning,
-              autoResumeOnMicAvailable,
+              autoResumeAfterInterruption,
               interruptionType.canAutoResume else {
             print("🎤 [MicAvail] Conditions not met, not resuming")
+            // 条件不满足时才完全停止 session
+            extendedRuntimeManager.stopSession()
             return
         }
         
         print("🎤 [MicAvail] All conditions met, calling dismissWarningAndResume")
+        LogManager.shared.info(.recording, "Auto-resume conditions met, automatically triggering resume button")
         dismissWarningAndResume()
         print("🎤 ========== MIC AVAILABLE HANDLING DONE ==========")
     }

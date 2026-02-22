@@ -13,9 +13,6 @@ struct AuraSettingsView: View {
     // Auto resume setting
     @AppStorage("autoResumeAfterInterruption") private var autoResume = true
     
-    // Auto resume when mic becomes available
-    @AppStorage("autoResumeOnMicAvailable") private var autoResumeOnMic = true
-    
     // Navigation state
     @State private var showLogViewer = false
     @State private var showADTSGateTest = false
@@ -45,15 +42,8 @@ struct AuraSettingsView: View {
                         // Auto Resume Toggle
                         AuraSettingsToggle(
                             label: "Auto Resume",
-                            sublabel: "Continue recording after interruption",
+                            sublabel: "Auto-detect mic and resume after interruption",
                             isOn: $autoResume
-                        )
-                        
-                        // Auto Resume on Mic Available Toggle
-                        AuraSettingsToggle(
-                            label: "Auto Resume on Mic",
-                            sublabel: "Resume when mic becomes available",
-                            isOn: $autoResumeOnMic
                         )
 
                         AuraSettingsItem(
