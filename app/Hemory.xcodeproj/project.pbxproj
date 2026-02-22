@@ -123,7 +123,13 @@
 		LFT1000100010001000100A1 /* FileSystemServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = LFT1000100010001000100A2 /* FileSystemServiceTests.swift */; };
 		LFT2000100010001000100A1 /* MetadataServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = LFT2000100010001000100A2 /* MetadataServiceTests.swift */; };
 		LFT3000100010001000100A1 /* OfflineIntegrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = LFT3000100010001000100A2 /* OfflineIntegrationTests.swift */; };
-/* End PBXBuildFile section */
+		TL01000100010001000100A3 /* Timeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = TL01000100010001000100A2 /* Timeline.swift */; };
+		TL02000100010001000100A3 /* TimelineRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = TL02000100010001000100A2 /* TimelineRepository.swift */; };
+		TL03000100010001000100A3 /* TimelineService.swift in Sources */ = {isa = PBXBuildFile; fileRef = TL03000100010001000100A2 /* TimelineService.swift */; };
+		TL04000100010001000100A3 /* TimelineViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = TL04000100010001000100A2 /* TimelineViewModel.swift */; };
+		TL05000100010001000100A3 /* TimelineView.swift in Sources */ = {isa = PBXBuildFile; fileRef = TL05000100010001000100A2 /* TimelineView.swift */; };
+		TL06000100010001000100A3 /* HomeViewPreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = TL06000100010001000100A2 /* HomeViewPreview.swift */; };
+		/* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
 		32395FAF2F2278BC00FAF738 /* PBXContainerItemProxy */ = {
@@ -302,7 +308,13 @@
 		LFT2000100010001000100A2 /* MetadataServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetadataServiceTests.swift; sourceTree = "<group>"; };
 		LFT3000100010001000100A2 /* OfflineIntegrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OfflineIntegrationTests.swift; sourceTree = "<group>"; };
 		C20000010000000000000000 /* HemoryTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = HemoryTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
-/* End PBXFileReference section */
+		TL01000100010001000100A2 /* Timeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Timeline.swift; sourceTree = "<group>"; };
+		TL02000100010001000100A2 /* TimelineRepository.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimelineRepository.swift; sourceTree = "<group>"; };
+		TL03000100010001000100A2 /* TimelineService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimelineService.swift; sourceTree = "<group>"; };
+		TL04000100010001000100A2 /* TimelineViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimelineViewModel.swift; sourceTree = "<group>"; };
+		TL05000100010001000100A2 /* TimelineView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimelineView.swift; sourceTree = "<group>"; };
+		TL06000100010001000100A2 /* HomeViewPreview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeViewPreview.swift; sourceTree = "<group>"; };
+		/* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
 		902F250849FF7756B3A3573C /* Frameworks */ = {
@@ -473,6 +485,7 @@
 			isa = PBXGroup;
 			children = (
 				A40000010000000000000010 /* Entities */,
+				TL07000100010001000100A2 /* Repositories */,
 			);
 			path = Domain;
 			sourceTree = "<group>";
@@ -540,7 +553,8 @@
 				LF06000100010001000100A2 /* SyncQueueService.swift */,
 				LF07000100010001000100A2 /* ConflictResolutionService.swift */,
 				LF08000100010001000100A2 /* DirectoryMigrationService.swift */,
-			);
+			
+				TL03000100010001000100A2 /* TimelineService.swift */,);
 			path = Services;
 			sourceTree = "<group>";
 		};
@@ -551,8 +565,17 @@
 				A20000010000000000000010 /* Conversation.swift */,
 				A20000010000000000000011 /* VoiceprintProfile.swift */,
 				LF09000100010001000100A2 /* SessionMetadata.swift */,
-			);
+			
+				TL01000100010001000100A2 /* Timeline.swift */,);
 			path = Entities;
+			sourceTree = "<group>";
+		};
+		TL07000100010001000100A2 /* Repositories */ = {
+			isa = PBXGroup;
+			children = (
+				TL02000100010001000100A2 /* TimelineRepository.swift */,
+			);
+			path = Repositories;
 			sourceTree = "<group>";
 		};
 		A40000010000000000000011 /* Views */ = {
@@ -573,7 +596,9 @@
 				7585FE0CC0C6D8A0171A1ECF /* TopicDetailView.swift */,
 				44EE3093FB586088788D1DBE /* CalendarView.swift */,
 				LF10000100010001000100A2 /* SyncStatusIndicator.swift */,
-			);
+			
+				TL05000100010001000100A2 /* TimelineView.swift */,
+				TL06000100010001000100A2 /* HomeViewPreview.swift */,);
 			path = Views;
 			sourceTree = "<group>";
 		};
@@ -612,7 +637,8 @@
 			isa = PBXGroup;
 			children = (
 				A20000010000000000000071 /* RecordingCardSettingsViewModel.swift */,
-			);
+			
+				TL04000100010001000100A2 /* TimelineViewModel.swift */,);
 			path = ViewModels;
 			sourceTree = "<group>";
 		};
@@ -962,7 +988,13 @@
 				LF08000100010001000100A1 /* DirectoryMigrationService.swift in Sources */,
 				LF09000100010001000100A1 /* SessionMetadata.swift in Sources */,
 				LF10000100010001000100A1 /* SyncStatusIndicator.swift in Sources */,
-			);
+			
+				TL01000100010001000100A3 /* Timeline.swift in Sources */,
+				TL02000100010001000100A3 /* TimelineRepository.swift in Sources */,
+				TL03000100010001000100A3 /* TimelineService.swift in Sources */,
+				TL04000100010001000100A3 /* TimelineViewModel.swift in Sources */,
+				TL05000100010001000100A3 /* TimelineView.swift in Sources */,
+				TL06000100010001000100A3 /* HomeViewPreview.swift in Sources */,);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		B60000010000000000000001 /* Sources */ = {

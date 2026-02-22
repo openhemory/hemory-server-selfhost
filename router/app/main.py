@@ -8,9 +8,13 @@ from fastapi.responses import JSONResponse
 from fastapi.exceptions import RequestValidationError
 from dotenv import load_dotenv
 import os
+import time
 
 # 加载 .env 文件（必须在导入 config 之前）
 load_dotenv()
+
+# 记录启动时间
+APP_START_TIME = time.time()
 
 from app.auth.api import router as auth_router
 from app.transcription.api import router as transcription_router
@@ -19,6 +23,7 @@ from app.voiceprint.api import router as voiceprint_router
 from app.summary.api import router as summary_router
 from app.health.api import router as health_router
 from app.vault.api import router as vault_router
+from app.status.api import router as status_router
 from app.shared.config import load_config
 from app.shared.logger import setup_logger
 
@@ -51,6 +56,7 @@ app.include_router(voiceprint_router, prefix="/api/v1/voiceprint")
 app.include_router(summary_router, prefix="/api/v1")
 app.include_router(vault_router, prefix="/api/v1")
 app.include_router(health_router)
+app.include_router(status_router)
 
 
 @app.exception_handler(RequestValidationError)

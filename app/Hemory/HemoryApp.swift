@@ -273,6 +273,8 @@ class AppState: ObservableObject {
         CalendarSyncManager.shared.reinitialize()
         await TaskQueueService.shared.reinitialize()
         await SyncQueueService.shared.reinitialize()
+        // TODO: daily-timeline change 完成后启用
+        // await TimelineService.shared.cleanExpiredCache()
     }
     
     // MARK: - Network Monitoring (for offline mode recovery prompt)

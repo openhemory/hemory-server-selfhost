@@ -1035,6 +1035,35 @@ class VaultUploader: ObservableObject {
         }
         
         LogManager.shared.info(.network, "VaultUploader: [5/5] Chunked upload SUCCESS ✅ (\(totalChunks) chunks, crc32=\(fileCRC32Hex))")
+        
+        // Step 4: Finalize upload to transition task to pending state
+        LogManager.shared.info(.network, "VaultUploader: [6/6] Finalizing upload...")
+        
+        let (finalizeData, finalizeResponse) = try await jsonRequest(
+            url: "\(vaultURL)/ingest/audio/\(user.appleUserId)/\(upload.baseName)/finalize",
+            method: "POST",
+            body: [:],
+            token: token
+        )
+        
+        let finalizeStatus = (finalizeResponse as? HTTPURLResponse)?.statusCode ?? 0
+        
+        if finalizeStatus == 401 {
+            token = try await WatchAuthManager.shared.ensureValidToken(forceRefresh: true)
+            let (retryData, retryResp) = try await jsonRequest(
+                url: "\(vaultURL)/ingest/audio/\(user.appleUserId)/\(upload.baseName)/finalize",
+                method: "POST",
+                body: [:],
+                token: token
+            )
+            let retryStatus = (retryResp as? HTTPURLResponse)?.statusCode ?? 0
+            if retryStatus == 401 { throw UploadError.authError }
+            try handleHTTPStatus(retryStatus, data: retryData)
+        } else {
+            try handleHTTPStatus(finalizeStatus, data: finalizeData)
+        }
+        
+        LogManager.shared.info(.network, "VaultUploader: [6/6] Upload finalized, task ready for Worker ✅")
     }
     
     // MARK: - HTTP Helpers

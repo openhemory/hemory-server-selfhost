@@ -78,6 +78,11 @@ class Config(BaseSettings):
     # 显式开关：允许 Vault 注册跳过 SERVICE_TOKEN 校验（仅本地开发用）
     vault_register_no_auth: bool = False
     
+    # Status Dashboard 配置
+    vault_health_url: str = "http://localhost:8034/health"
+    worker_health_url: str = "http://localhost:8035/health"
+    status_check_timeout: int = 3  # 秒
+    
     @property
     def apple_bundle_ids(self) -> list[str]:
         """返回所有允许的 Apple Bundle ID 列表"""
@@ -252,6 +257,11 @@ def load_config() -> Config:
             else yaml_kwargs.get("vault_register_no_auth", False)
         )
 
+        # Status Dashboard 配置
+        vault_health_url = env("VAULT_HEALTH_URL", "http://localhost:8034/health")
+        worker_health_url = env("WORKER_HEALTH_URL", "http://localhost:8035/health")
+        status_check_timeout = int(env("STATUS_CHECK_TIMEOUT", 3))
+
         # ── 嵌套配置：env var > yaml > default ──
 
         # Redis
@@ -326,6 +336,9 @@ def load_config() -> Config:
             router_public_url=router_public_url,
             service_token=service_token,
             vault_register_no_auth=vault_register_no_auth,
+            vault_health_url=vault_health_url,
+            worker_health_url=worker_health_url,
+            status_check_timeout=status_check_timeout,
             redis=redis,
             azure=azure,
             supabase=supabase,

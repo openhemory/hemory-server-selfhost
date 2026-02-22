@@ -163,3 +163,99 @@ class HealthResponse(BaseModel):
     voiceprint_model_loaded: bool
     conversation_count: Optional[int] = None
     version: str
+
+
+# --- Task Management Models ---
+
+TaskProcessingStatus = Literal["uploading", "pending", "processing", "completed", "failed"]
+
+
+class TaskProcessingInfo(BaseModel):
+    """Processing state embedded in audio metadata JSON."""
+
+    status: TaskProcessingStatus = "pending"
+    worker_id: Optional[str] = None
+    claimed_at: Optional[str] = None
+    last_heartbeat: Optional[str] = None
+    completed_at: Optional[str] = None
+    error: Optional[str] = None
+
+
+class TaskInfo(BaseModel):
+    """A single task returned by GET /ingest/tasks."""
+
+    task_id: str = Field(..., description="Task identifier: {user_id}/{base_name}")
+    user_id: str
+    base_name: str
+    session_start_time: Optional[str] = None
+    total_duration_ms: int = 0
+    segment_count: int = 0
+    processing: TaskProcessingInfo
+
+
+class ListTasksResponse(BaseModel):
+    """GET /ingest/tasks response body."""
+
+    tasks: list[TaskInfo]
+    total: int
+
+
+class ClaimTaskRequest(BaseModel):
+    """POST /ingest/tasks/{task_id}/claim request body."""
+
+    worker_id: str = Field(..., description="Worker unique identifier")
+
+
+class ClaimTaskResponse(BaseModel):
+    """POST /ingest/tasks/{task_id}/claim response body."""
+
+    task_id: str
+    user_id: str
+    base_name: str
+    audio_dir: str
+    segments: list[dict]
+    processing: TaskProcessingInfo
+    message: str
+
+
+class HeartbeatRequest(BaseModel):
+    """POST /ingest/tasks/{task_id}/heartbeat request body."""
+
+    worker_id: str = Field(..., description="Worker unique identifier")
+
+
+class HeartbeatResponse(BaseModel):
+    """POST /ingest/tasks/{task_id}/heartbeat response body."""
+
+    task_id: str
+    last_heartbeat: str
+    message: str
+
+
+class CompleteTaskRequest(BaseModel):
+    """POST /ingest/tasks/{task_id}/complete request body."""
+
+    worker_id: str = Field(..., description="Worker unique identifier")
+
+
+class CompleteTaskResponse(BaseModel):
+    """POST /ingest/tasks/{task_id}/complete response body."""
+
+    task_id: str
+    status: str
+    message: str
+
+
+class FailTaskRequest(BaseModel):
+    """POST /ingest/tasks/{task_id}/fail request body."""
+
+    worker_id: str = Field(..., description="Worker unique identifier")
+    error: str = Field(..., description="Error message describing the failure")
+
+
+class FailTaskResponse(BaseModel):
+    """POST /ingest/tasks/{task_id}/fail response body."""
+
+    task_id: str
+    status: str
+    message: str

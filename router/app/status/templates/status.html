@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Hemory 服务状态</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            background: #f5f5f7;
+            padding: 20px;
+            color: #1d1d1f;
+        }
+        .container { max-width: 1200px; margin: 0 auto; }
+        h1 {
+            font-size: 32px;
+            font-weight: 600;
+            margin-bottom: 10px;
+        }
+        .overall {
+            display: inline-block;
+            padding: 8px 16px;
+            border-radius: 20px;
+            font-weight: 500;
+            font-size: 14px;
+            margin-bottom: 20px;
+        }
+        .overall.healthy { background: #d1f4e0; color: #0d7a3f; }
+        .overall.degraded { background: #fff3cd; color: #856404; }
+        .overall.unhealthy { background: #f8d7da; color: #721c24; }
+        .timestamp {
+            font-size: 14px;
+            color: #6e6e73;
+            margin-bottom: 30px;
+        }
+        .services {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(350px, 1fr));
+            gap: 20px;
+        }
+        .card {
+            background: white;
+            border-radius: 12px;
+            padding: 24px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.08);
+        }
+        .card-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 16px;
+        }
+        .service-name {
+            font-size: 20px;
+            font-weight: 600;
+        }
+        .status-badge {
+            padding: 4px 12px;
+            border-radius: 12px;
+            font-size: 12px;
+            font-weight: 500;
+        }
+        .status-badge.healthy { background: #d1f4e0; color: #0d7a3f; }
+        .status-badge.degraded { background: #fff3cd; color: #856404; }
+        .status-badge.unhealthy { background: #f8d7da; color: #721c24; }
+        .meta {
+            font-size: 13px;
+            color: #6e6e73;
+            margin-bottom: 16px;
+        }
+        .checks {
+            border-top: 1px solid #e5e5e7;
+            padding-top: 16px;
+        }
+        .check-item {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 8px 0;
+        }
+        .check-name {
+            font-size: 14px;
+            color: #1d1d1f;
+        }
+        .check-status {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            font-size: 13px;
+        }
+        .check-icon {
+            width: 16px;
+            height: 16px;
+            border-radius: 50%;
+        }
+        .check-icon.healthy { background: #34c759; }
+        .check-icon.unhealthy { background: #ff3b30; }
+        .check-latency {
+            color: #6e6e73;
+        }
+        .check-error {
+            color: #ff3b30;
+            font-size: 12px;
+        }
+        .errors-section {
+            margin-top: 30px;
+            background: white;
+            border-radius: 12px;
+            padding: 24px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.08);
+        }
+        .errors-section h2 {
+            font-size: 20px;
+            font-weight: 600;
+            margin-bottom: 16px;
+            color: #ff3b30;
+        }
+        .error-item {
+            padding: 12px;
+            background: #fff3f3;
+            border-left: 3px solid #ff3b30;
+            margin-bottom: 8px;
+            border-radius: 4px;
+            font-size: 14px;
+        }
+        .error-item strong { color: #1d1d1f; }
+        .auto-refresh {
+            text-align: center;
+            margin-top: 20px;
+            font-size: 13px;
+            color: #6e6e73;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>Hemory 服务状态</h1>
+        <div id="overall-status"></div>
+        <div id="timestamp" class="timestamp"></div>
+        <div id="services" class="services"></div>
+        <div id="errors-section"></div>
+        <div class="auto-refresh">自动刷新：每 15 秒</div>
+    </div>
+
+    <script>
+        let statusData = {{ data_json }};
+
+        // Allowed CSS class values (whitelist to prevent class injection)
+        const ALLOWED_STATUSES = new Set(['healthy', 'degraded', 'unhealthy']);
+
+        function safeStatus(val) {
+            return ALLOWED_STATUSES.has(val) ? val : 'unhealthy';
+        }
+
+        function el(tag, className, textContent) {
+            const e = document.createElement(tag);
+            if (className) e.className = className;
+            if (textContent) e.textContent = textContent;
+            return e;
+        }
+
+        function render() {
+            // Overall status
+            const overallEl = document.getElementById('overall-status');
+            overallEl.textContent = '';
+            const overallSpan = el('span', `overall ${safeStatus(statusData.overall)}`, statusData.overall.toUpperCase());
+            overallEl.appendChild(overallSpan);
+
+            // Timestamp
+            const tsEl = document.getElementById('timestamp');
+            const ts = new Date(statusData.timestamp);
+            tsEl.textContent = `最后更新: ${ts.toLocaleString('zh-CN')}`;
+
+            // Services
+            const servicesEl = document.getElementById('services');
+            servicesEl.textContent = '';
+            for (const [key, svc] of Object.entries(statusData.services)) {
+                const card = el('div', 'card');
+
+                // Header
+                const header = el('div', 'card-header');
+                header.appendChild(el('div', 'service-name', svc.service));
+                header.appendChild(el('span', `status-badge ${safeStatus(svc.status)}`, svc.status));
+                card.appendChild(header);
+
+                // Meta
+                const uptime = svc.uptime_seconds ? `运行时间: ${Math.floor(svc.uptime_seconds / 60)} 分钟` : '';
+                const version = svc.version ? `版本: ${svc.version}` : '';
+                const metaText = [uptime, version].filter(Boolean).join(' | ');
+                if (metaText) {
+                    card.appendChild(el('div', 'meta', metaText));
+                }
+
+                // Checks
+                const checksDiv = el('div', 'checks');
+                for (const [checkName, check] of Object.entries(svc.checks)) {
+                    const item = el('div', 'check-item');
+                    item.appendChild(el('span', 'check-name', checkName));
+
+                    const statusDiv = el('div', 'check-status');
+                    statusDiv.appendChild(el('span', `check-icon ${safeStatus(check.status)}`));
+                    if (check.latency_ms) {
+                        statusDiv.appendChild(el('span', 'check-latency', `${check.latency_ms}ms`));
+                    }
+                    item.appendChild(statusDiv);
+
+                    if (check.error) {
+                        item.appendChild(el('div', 'check-error', `错误: ${check.error}`));
+                    }
+                    checksDiv.appendChild(item);
+                }
+                card.appendChild(checksDiv);
+                servicesEl.appendChild(card);
+            }
+
+            // Errors
+            const errorsEl = document.getElementById('errors-section');
+            errorsEl.textContent = '';
+            if (statusData.errors && statusData.errors.length > 0) {
+                const section = el('div', 'errors-section');
+                section.appendChild(el('h2', null, '错误汇总'));
+                for (const err of statusData.errors) {
+                    const item = el('div', 'error-item');
+                    const strong = el('strong', null, err.service);
+                    item.appendChild(strong);
+                    item.appendChild(document.createTextNode(` / ${err.check}: ${err.error}`));
+                    section.appendChild(item);
+                }
+                errorsEl.appendChild(section);
+            }
+        }
+
+        async function refresh() {
+            try {
+                const resp = await fetch('/status?format=json');
+                statusData = await resp.json();
+                render();
+            } catch (e) {
+                console.error('刷新失败:', e);
+            }
+        }
+
+        render();
+        setInterval(refresh, 15000);
+    </script>
+</body>
+</html>

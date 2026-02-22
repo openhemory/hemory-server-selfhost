@@ -230,6 +230,11 @@ extension WatchConnectivityService: WCSessionDelegate {
             NotificationCenter.default.post(name: .watchRecordingStopped, object: message["duration"])
             return ["status": "ok"]
             
+        case "uploadComplete":
+            logger.info("Watch upload completed")
+            NotificationCenter.default.post(name: .watchUploadCompleted, object: nil)
+            return ["status": "ok"]
+            
         default:
             return ["status": "unknown action"]
         }
@@ -241,4 +246,5 @@ extension WatchConnectivityService: WCSessionDelegate {
 extension Notification.Name {
     static let watchRecordingStarted = Notification.Name("watchRecordingStarted")
     static let watchRecordingStopped = Notification.Name("watchRecordingStopped")
+    static let watchUploadCompleted = Notification.Name("watchUploadCompleted")
 }

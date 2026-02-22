@@ -25,8 +25,9 @@ logger = logging.getLogger(__name__)
 STEP_VOICEPRINT = "voiceprint"
 STEP_SUMMARY = "summary"
 STEP_CONTEXT = "context"
+STEP_TIMELINE = "timeline"
 
-ALL_STEPS = [STEP_VOICEPRINT, STEP_SUMMARY, STEP_CONTEXT]
+ALL_STEPS = [STEP_VOICEPRINT, STEP_SUMMARY, STEP_CONTEXT, STEP_TIMELINE]
 
 
 class ProcessingChain:
@@ -117,7 +118,7 @@ class ProcessingChain:
     async def run_chain(self, user_id: str, conv_id: str) -> None:
         """Run the full post-processing chain asynchronously.
 
-        Steps execute in order: voiceprint → summary → context.
+        Steps execute in order: voiceprint → summary → context → timeline.
         Each step is independent — failure doesn't block subsequent steps.
 
         Args:
@@ -144,6 +145,9 @@ class ProcessingChain:
             # Step 3: Context generation
             await self._run_context(user_id, conv_id)
 
+            # Step 4: Timeline enhancement
+            await self._run_timeline(user_id, conv_id)
+
             # Update final status
             overall = self.get_overall_status(user_id, conv_id)
             final_db_status = "complete" if overall == "complete" else "partial_failure"
@@ -163,7 +167,7 @@ class ProcessingChain:
         Args:
             user_id: User identifier.
             conv_id: Conversation ID.
-            step: Step name (voiceprint/summary/context).
+            step: Step name (voiceprint/summary/context/timeline).
 
         Raises:
             ValueError: If step name is invalid.
@@ -181,6 +185,8 @@ class ProcessingChain:
                 await self._run_summary(user_id, conv_id)
             elif step == STEP_CONTEXT:
                 await self._run_context(user_id, conv_id)
+            elif step == STEP_TIMELINE:
+                await self._run_timeline(user_id, conv_id)
             conn.commit()
         finally:
             conn.close()
@@ -243,3 +249,59 @@ class ProcessingChain:
         except Exception as e:
             self._set_step_status(user_id, conv_id, STEP_CONTEXT, "failed", str(e))
             logger.error(f"[{conv_id}] Context generation failed: {e}")
+
+    async def _run_timeline(self, user_id: str, conv_id: str) -> None:
+        """Execute the timeline enhancement step.
+
+        Reads SRT and speakers data to compute enhancement fields,
+        then updates the timeline segment.
+        """
+        self._set_step_status(user_id, conv_id, STEP_TIMELINE, "processing")
+        try:
+            from hemory_vault.core_data.filesystem import conv_dir_path
+            from hemory_vault.shared.storage.local import LocalStorageBackend
+            from hemory_vault.timeline.enhancer import (
+                compute_effective_duration_from_srt,
+                enhance_timeline_segment,
+                read_speakers_list,
+            )
+
+            backend = LocalStorageBackend(self._config.vault_data_path)
+
+            # Extract base_name from conv_id (conv_YYYYMMDD_HHmmss -> YYYYMMDD_HHmmss)
+            base_name = conv_id.replace("conv_", "", 1)
+
+            # Read SRT content
+            srt_path = f"{conv_dir_path(user_id, conv_id)}/conv.srt"
+            if not backend.exists(srt_path):
+                self._set_step_status(user_id, conv_id, STEP_TIMELINE, "skipped")
+                logger.info(f"[{conv_id}] Timeline enhancement skipped (no SRT)")
+                return
+
+            srt_content = backend.read_text(srt_path)
+            effective_duration_ms, silence_ratio = compute_effective_duration_from_srt(srt_content)
+
+            # Read speakers
+            speakers = read_speakers_list(backend, user_id, conv_id)
+
+            # Enhance timeline
+            result = enhance_timeline_segment(
+                backend=backend,
+                user_id=user_id,
+                base_name=base_name,
+                conv_id=conv_id,
+                effective_duration_ms=effective_duration_ms,
+                silence_ratio=silence_ratio,
+                speaker_count=len(speakers),
+                speakers=speakers,
+            )
+
+            if result:
+                self._set_step_status(user_id, conv_id, STEP_TIMELINE, "completed")
+                logger.info(f"[{conv_id}] Timeline enhancement completed")
+            else:
+                self._set_step_status(user_id, conv_id, STEP_TIMELINE, "failed", "Segment not found in timeline")
+                logger.warning(f"[{conv_id}] Timeline enhancement failed: segment not found")
+        except Exception as e:
+            self._set_step_status(user_id, conv_id, STEP_TIMELINE, "failed", str(e))
+            logger.error(f"[{conv_id}] Timeline enhancement failed: {e}")

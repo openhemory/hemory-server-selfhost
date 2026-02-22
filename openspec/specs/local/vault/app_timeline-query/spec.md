@@ -1,0 +1,98 @@
+# spec.local.vault.app_timeline-query
+
+> Vault 提供时间线查询 API（按日期、按日期范围）
+
+## Dependencies
+
+- `spec.domain.sync.timeline-data-model`
+- `spec.local.vault.inf_storage`
+
+## ADDED Requirements
+
+### Requirement: 按日期查询时间线
+Vault SHALL 提供 API 查询指定日期的时间线数据。
+
+#### Scenario: 查询某日时间线
+- **WHEN** GET `/timeline/{date}`（date 格式 YYYY-MM-DD），已认证用户
+- **THEN** MUST 读取 `{user_id}/timeline/{YYYY}/{MMDD}.json` 并返回完整内容
+- **THEN** 响应 MUST 包含 `date`、`version`、`updated_at`、`segments` 字段
+
+#### Scenario: 条件请求（版本比较）
+- **WHEN** GET `/timeline/{date}` 携带 `If-None-Match: {version}` 请求头
+- **THEN** 若服务端 version 与请求一致，MUST 返回 304 Not Modified
+- **THEN** 若 version 不一致，MUST 返回 200 和完整数据
+
+#### Scenario: 查询无数据的日期
+- **WHEN** 指定日期没有时间线文件
+- **THEN** MUST 返回 200，body 为 `{"date": "YYYY-MM-DD", "version": 0, "updated_at": null, "segments": []}`
+
+#### Scenario: 日期格式校验
+- **WHEN** date 参数格式不合法
+- **THEN** MUST 返回 422
+
+### Requirement: 按日期范围查询时间线
+Vault SHALL 提供 API 查询日期范围内的时间线摘要。
+
+#### Scenario: 查询日期范围
+- **WHEN** GET `/timeline/range?start={date}&end={date}`，已认证用户
+- **THEN** MUST 返回范围内每天的时间线摘要（不含完整 segments 详情）
+- **THEN** 每天的摘要 MUST 包含：`date`、`version`、`segment_count`（该日录音会话数）、`total_duration_ms`（该日总录音时长）
+
+#### Scenario: 范围内无数据的日期
+- **WHEN** 范围内某些日期没有时间线文件
+- **THEN** 这些日期 MUST NOT 出现在返回结果中（只返回有数据的日期）
+
+#### Scenario: 范围校验
+- **WHEN** start > end 或范围超过 365 天
+- **THEN** MUST 返回 422
+
+#### Scenario: 默认范围
+- **WHEN** 未提供 start 和 end 参数
+- **THEN** MUST 默认返回最近 30 天的时间线摘要
+
+### Requirement: 时间线查询认证
+时间线查询 API SHALL 仅返回已认证用户自己的数据。
+
+#### Scenario: JWT 认证用户
+- **WHEN** JWT 认证的用户请求时间线
+- **THEN** MUST 仅返回该用户（token 中 sub 字段）的时间线数据
+
+#### Scenario: Worker 认证（共享密钥）
+- **WHEN** Worker 通过共享密钥认证请求时间线
+- **THEN** MUST 允许查询任意 user_id 的时间线（通过 query parameter 指定）
+
+#### Scenario: 未认证请求
+- **WHEN** 请求未携带有效认证信息
+- **THEN** MUST 返回 401
+
+### Requirement: 时间线重建 API
+Vault SHALL 提供内部 API 接收时间线重建请求。
+
+#### Scenario: 重建某日时间线
+- **WHEN** POST `/timeline/rebuild`，body 包含 `user_id` 和 `date`（YYYY-MM-DD）
+- **THEN** Vault MUST 扫描该日的 audio metadata（`{user_id}/audio/{YYYY}/{MMDD}/` 下所有 .json）和 conversations（匹配该日 conv_id 的目录），重新生成时间线文件
+- **THEN** 返回 202 Accepted
+
+#### Scenario: 重建全部时间线
+- **WHEN** POST `/timeline/rebuild`，body 包含 `user_id`，不含 `date`
+- **THEN** Vault MUST 扫描该用户全部 audio 和 conversations 目录，重建所有时间线文件
+- **THEN** 返回 202 Accepted
+
+#### Scenario: 重建认证
+- **WHEN** 调用重建 API
+- **THEN** MUST 仅接受 Worker 认证（共享密钥）或管理员认证
+
+### Requirement: 时间线增强 API
+Vault SHALL 提供内部 API 接收 Worker 的时间线增强数据。
+
+#### Scenario: 接收增强数据
+- **WHEN** POST `/internal/timeline/enhance`，body 包含 `user_id`、`base_name`、`conv_id`、`effective_duration_ms`、`silence_ratio`、`speaker_count`、`speakers`
+- **THEN** Vault MUST 找到对应日期的时间线文件，更新匹配 base_name 的 segment 的增强字段，status 更新为 `processed`，递增 version
+
+#### Scenario: segment 不存在
+- **WHEN** 时间线文件中找不到匹配 base_name 的 segment
+- **THEN** MUST 返回 404
+
+#### Scenario: 时间线文件不存在
+- **WHEN** 对应日期的时间线文件不存在
+- **THEN** MUST 返回 404，Worker 可通过 rebuild 修复

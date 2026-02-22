@@ -75,5 +75,17 @@
 
 
 
+
+
+
+
+
+
+
+
+
+
+
+
 # OpenSpec Desktop notify hook
 notify = ["bash", "/Users/bruce/git/hemorydesign/.codex/notify.sh"]

@@ -181,4 +181,19 @@ def load_config() -> VaultConfig:
             "HEMORY_VAULT_INGEST_SECRET for production."
         )
     
+    # Safety check: JWT mode requires ingest_secret for internal/worker endpoints
+    if config.jwt_auth_enabled and not config.ingest_secret:
+        env = os.environ.get("HEMORY_ENV", "development")
+        if env in ("production", "staging"):
+            raise RuntimeError(
+                "FATAL: jwt_auth_enabled=true but ingest_secret is not set. "
+                "Internal endpoints (/internal/*) and Worker task endpoints "
+                "require HEMORY_VAULT_INGEST_SECRET for service-to-service auth."
+            )
+        logger.warning(
+            "⚠️  JWT auth enabled but ingest_secret is not set. "
+            "Internal endpoints and Worker task endpoints will have NO authentication. "
+            "Set HEMORY_VAULT_INGEST_SECRET for production."
+        )
+    
     return config

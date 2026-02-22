@@ -6,6 +6,7 @@ Referenced by cli.py as "hemory_vault.api.app:create_app".
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 import tempfile
@@ -19,9 +20,10 @@ from pathlib import Path
 from typing import Optional
 
 from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.responses import FileResponse
 
 from hemory_vault import __version__
-from hemory_vault.ingest.auth import create_auth_dependency
+from hemory_vault.ingest.auth import create_auth_dependency, create_dual_auth_dependency
 from hemory_vault.ingest.chain import ProcessingChain
 from hemory_vault.shared.auth_middleware import verify_jwt_token, AuthInfo
 from hemory_vault.shared.jwt_verifier import init_jwt_verifier
@@ -32,8 +34,16 @@ from hemory_vault.ingest.models import (
     AgentResultRequest,
     AgentResultResponse,
     AudioSegmentInfo,
+    ClaimTaskRequest,
+    ClaimTaskResponse,
     CompleteChunkedUploadRequest,
     CompleteChunkedUploadResponse,
+    CompleteTaskRequest,
+    CompleteTaskResponse,
+    FailTaskRequest,
+    FailTaskResponse,
+    HeartbeatRequest,
+    HeartbeatResponse,
     HealthResponse,
     IngestAudioResponse,
     IngestStatusResponse,
@@ -42,6 +52,9 @@ from hemory_vault.ingest.models import (
     InitChunkedUploadRequest,
     InitChunkedUploadResponse,
     ListAudioSegmentsResponse,
+    ListTasksResponse,
+    TaskInfo,
+    TaskProcessingInfo,
     UploadChunkResponse,
 )
 from hemory_vault.config import load_config
@@ -54,10 +67,12 @@ from hemory_vault.core_data.filesystem import (
     CONV_ID_PATTERN,
     audio_dir_path,
     audio_file_path,
+    audio_metadata_path,
     conv_dir_path,
     create_conversation_dir,
     init_user_space,
     parse_speakers_from_srt,
+    read_audio_metadata,
     write_meta,
     write_speakers,
     write_srt,
@@ -94,12 +109,12 @@ def create_app() -> FastAPI:
     summarize_engine = SummarizeEngine(backend, config)
     processing_chain = ProcessingChain(config, voiceprint_mgr, summarize_engine)
 
-    # Auth dependency: JWT-based or legacy shared secret
+    # Auth dependency: dual (JWT + shared-secret) or legacy shared secret only
     if config.jwt_auth_enabled:
         init_jwt_verifier(config.router_jwks_url)
-        auth = verify_jwt_token
+        auth = create_dual_auth_dependency(config.ingest_secret)
     else:
-        auth = create_auth_dependency(config.ingest_secret)
+        auth = create_auth_dependency(config.ingest_secret, allow_anonymous=True)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -129,9 +144,41 @@ def create_app() -> FastAPI:
         else:
             logger.info("Vault endpoint registration disabled")
 
+        # --- Background task cleanup ---
+        import asyncio
+        cleanup_task = None
+        cleanup_running = True
+
+        async def cleanup_stale_tasks():
+            """Periodically reset tasks with expired heartbeats (24h timeout)."""
+            while cleanup_running:
+                try:
+                    await asyncio.sleep(3600)  # Run every hour
+                    if not cleanup_running:
+                        break
+                    
+                    logger.info("Running stale task cleanup...")
+                    # Run blocking I/O in thread to avoid blocking event loop
+                    reset_count = await asyncio.to_thread(
+                        _reset_stale_tasks, backend, config.vault_data_path
+                    )
+                    if reset_count > 0:
+                        logger.warning(f"Reset {reset_count} stale tasks to pending")
+                except Exception as e:
+                    logger.error(f"Stale task cleanup failed: {e}")
+
+        cleanup_task = asyncio.create_task(cleanup_stale_tasks())
+
         yield
 
         # Shutdown
+        cleanup_running = False
+        if cleanup_task:
+            cleanup_task.cancel()
+            try:
+                await cleanup_task
+            except asyncio.CancelledError:
+                pass
         if registrar is not None:
             await registrar.stop()
         voiceprint_mgr.unload_model()
@@ -438,7 +485,7 @@ def create_app() -> FastAPI:
 
         # Write/update audio metadata JSON (Watch RecordingSessionMetadata format)
         # Uses file locking to prevent concurrent segment uploads from losing data
-        from hemory_vault.core_data.filesystem import update_audio_metadata_locked
+        from hemory_vault.core_data.filesystem import update_audio_metadata_locked_async
         
         # Sanitize fileName: use server-side canonical name, not client-provided
         canonical_file_name = audio_file_path(user_id, base_name, segment_index).rsplit("/", 1)[-1]
@@ -454,12 +501,22 @@ def create_app() -> FastAPI:
             }
             
             if existing_meta is None:
-                return {
+                # New metadata: start as uploading, wait for finalize to set pending
+                meta = {
                     "schemaVersion": 1,
                     "sessionId": base_name,
                     "sessionStartTime": recorded_at,
                     "segments": [new_segment],
+                    "processing": {
+                        "status": "uploading",
+                        "worker_id": None,
+                        "claimed_at": None,
+                        "last_heartbeat": None,
+                        "completed_at": None,
+                        "error": None,
+                    },
                 }
+                return meta
             
             segments = existing_meta.get("segments", [])
             existing_idx = next(
@@ -471,9 +528,23 @@ def create_app() -> FastAPI:
             else:
                 segments.append(new_segment)
             existing_meta["segments"] = segments
+            
+            # Backward compatibility: old metadata without processing field
+            if "processing" not in existing_meta:
+                all_completed = all(s.get("status") == "completed" for s in segments)
+                if all_completed:
+                    existing_meta["processing"] = {
+                        "status": "pending",
+                        "worker_id": None,
+                        "claimed_at": None,
+                        "last_heartbeat": None,
+                        "completed_at": None,
+                        "error": None,
+                    }
+            
             return existing_meta
         
-        update_audio_metadata_locked(backend, user_id, base_name, _update_metadata)
+        await update_audio_metadata_locked_async(backend, user_id, base_name, _update_metadata)
         logger.info(f"Audio metadata updated: {base_name}.json (segment {segment_index})")
 
         return IngestAudioResponse(
@@ -779,7 +850,7 @@ def create_app() -> FastAPI:
             )
             
             # Update audio metadata
-            from hemory_vault.core_data.filesystem import update_audio_metadata_locked
+            from hemory_vault.core_data.filesystem import update_audio_metadata_locked_async
             
             canonical_file_name = audio_file_path(user_id, base_name, segment_index).rsplit("/", 1)[-1]
             
@@ -794,12 +865,22 @@ def create_app() -> FastAPI:
                 }
                 
                 if existing_meta is None:
-                    return {
+                    # New metadata: start as uploading, wait for finalize to set pending
+                    meta = {
                         "schemaVersion": 1,
                         "sessionId": base_name,
                         "sessionStartTime": upload_meta["recorded_at"],
                         "segments": [new_segment],
+                        "processing": {
+                            "status": "uploading",
+                            "worker_id": None,
+                            "claimed_at": None,
+                            "last_heartbeat": None,
+                            "completed_at": None,
+                            "error": None,
+                        },
                     }
+                    return meta
                 
                 segments = existing_meta.get("segments", [])
                 existing_idx = next(
@@ -811,9 +892,23 @@ def create_app() -> FastAPI:
                 else:
                     segments.append(new_segment)
                 existing_meta["segments"] = segments
+                
+                # Backward compatibility: old metadata without processing field
+                if "processing" not in existing_meta:
+                    all_completed = all(s.get("status") == "completed" for s in segments)
+                    if all_completed:
+                        existing_meta["processing"] = {
+                            "status": "pending",
+                            "worker_id": None,
+                            "claimed_at": None,
+                            "last_heartbeat": None,
+                            "completed_at": None,
+                            "error": None,
+                        }
+                
                 return existing_meta
             
-            update_audio_metadata_locked(backend, user_id, base_name, _update_metadata)
+            await update_audio_metadata_locked_async(backend, user_id, base_name, _update_metadata)
             
             return CompleteChunkedUploadResponse(
                 base_name=base_name,
@@ -899,6 +994,845 @@ def create_app() -> FastAPI:
                 _collect_audio_files(sub)
 
         return ListAudioSegmentsResponse(segments=segments, total=len(segments))
+
+    # --- POST /ingest/audio/{user_id}/{base_name}/finalize ---
+
+    @app.post(
+        "/ingest/audio/{user_id}/{base_name}/finalize",
+    )
+    async def finalize_audio_upload(
+        user_id: str,
+        base_name: str,
+        auth_user_id: Optional[str] | AuthInfo = Depends(auth),
+    ) -> dict[str, str]:
+        """Mark audio upload as complete and ready for processing.
+        
+        Sets processing.status=pending so workers can claim the task.
+        Should be called after all segments are uploaded.
+        """
+        user_id = _enforce_user_id(auth_user_id, user_id)
+        
+        # Session validation for write operations
+        await _enforce_valid_session(auth_user_id)
+        
+        # Validate base_name format
+        if not AUDIO_BASENAME_PATTERN.match(base_name):
+            raise HTTPException(
+                status_code=422,
+                detail=f"Invalid base_name format: {base_name}",
+            )
+        
+        from hemory_vault.core_data.filesystem import update_audio_metadata_locked_async
+        
+        def _finalize_updater(existing_meta: dict | None) -> dict:
+            if existing_meta is None:
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"Audio metadata not found for {base_name}",
+                )
+            
+            # Check if already has processing field
+            if "processing" in existing_meta:
+                current_status = existing_meta["processing"].get("status")
+                if current_status == "uploading":
+                    # Validate all segments are completed before transitioning to pending
+                    segments = existing_meta.get("segments", [])
+                    if not segments:
+                        raise HTTPException(
+                            status_code=400,
+                            detail="Cannot finalize: no segments uploaded"
+                        )
+                    
+                    incomplete_segments = [
+                        s for s in segments 
+                        if s.get("status") != "completed"
+                    ]
+                    if incomplete_segments:
+                        raise HTTPException(
+                            status_code=400,
+                            detail=f"Cannot finalize: {len(incomplete_segments)} segment(s) not completed"
+                        )
+                    
+                    # All segments completed, transition to pending
+                    existing_meta["processing"]["status"] = "pending"
+                    return existing_meta
+                elif current_status == "pending":
+                    # Already finalized, idempotent
+                    return existing_meta
+                elif current_status in ("completed", "failed"):
+                    raise HTTPException(
+                        status_code=409,
+                        detail=f"Task already finalized with status: {current_status}",
+                    )
+                elif current_status == "processing":
+                    raise HTTPException(
+                        status_code=409,
+                        detail="Task is already being processed",
+                    )
+            
+            # Old metadata without processing field: initialize as pending
+            existing_meta["processing"] = {
+                "status": "pending",
+                "worker_id": None,
+                "claimed_at": None,
+                "last_heartbeat": None,
+                "completed_at": None,
+                "error": None,
+            }
+            return existing_meta
+        
+        try:
+            await update_audio_metadata_locked_async(backend, user_id, base_name, _finalize_updater)
+        except HTTPException:
+            raise
+        except Exception as e:
+            logger.error(f"Finalize failed for {user_id}/{base_name}: {e}")
+            raise HTTPException(status_code=500, detail="Finalize failed")
+        
+        # Generate base timeline (non-blocking, failure doesn't affect finalize)
+        try:
+            from hemory_vault.timeline.generator import (
+                generate_base_timeline_segment,
+                upsert_timeline_segment,
+            )
+            segment = generate_base_timeline_segment(backend, user_id, base_name)
+            if segment:
+                # Archive by local date from base_name (user's local calendar date)
+                date_str = f"{base_name[:4]}-{base_name[4:6]}-{base_name[6:8]}"
+                upsert_timeline_segment(backend, user_id, date_str, segment)
+                logger.info(f"Base timeline generated for {user_id}/{base_name}")
+        except Exception as e:
+            logger.warning(f"Timeline generation failed for {user_id}/{base_name}: {e}")
+
+        return {"message": f"Audio upload finalized for {base_name}"}
+
+    # --- GET /ingest/tasks ---
+
+    @app.get(
+        "/ingest/tasks",
+        response_model=ListTasksResponse,
+    )
+    async def list_tasks(
+        status: str = "pending",
+        limit: int = 10,
+        user_id: Optional[str] = None,
+        auth_user_id: Optional[str] | AuthInfo = Depends(auth),
+    ) -> ListTasksResponse:
+        """List pending audio processing tasks.
+
+        For JWT-authenticated requests: only returns tasks for the authenticated user.
+        For Worker (shared-secret auth): can query all users or filter by user_id param.
+        """
+        if not isinstance(backend, LocalStorageBackend):
+            raise HTTPException(
+                status_code=500,
+                detail="List tasks requires LocalStorageBackend",
+            )
+
+        # Determine which users to scan
+        auth_user = _extract_auth_user_id(auth_user_id)
+        if auth_user is not None:
+            # JWT auth: only allow querying own tasks
+            if user_id is not None and user_id != auth_user:
+                raise HTTPException(
+                    status_code=403,
+                    detail="Cannot query tasks for other users",
+                )
+            user_ids_to_scan = [auth_user]
+        else:
+            # Worker auth: allow querying all users or specific user_id
+            if user_id is not None:
+                user_ids_to_scan = [user_id]
+            else:
+                # Scan all users
+                vault_root = config.vault_data_path
+                if not vault_root.exists():
+                    return ListTasksResponse(tasks=[], total=0)
+                user_ids_to_scan = [
+                    d.name for d in sorted(vault_root.iterdir())
+                    if d.is_dir() and not d.name.startswith(".")
+                ]
+
+        tasks: list[TaskInfo] = []
+        vault_root = config.vault_data_path
+
+        if not vault_root.exists():
+            return ListTasksResponse(tasks=[], total=0)
+
+        # Scan specified user directories
+        for user_id_scan in user_ids_to_scan:
+            audio_base = f"{user_id_scan}/audio"
+            if not backend.exists(audio_base):
+                continue
+
+            audio_root = backend.resolve_path(audio_base)
+            if not audio_root.exists():
+                continue
+
+            # Scan year/date directories for metadata JSON files
+            for year_dir in sorted(audio_root.iterdir()):
+                if not year_dir.is_dir():
+                    continue
+                if re.fullmatch(r"\d{4}", year_dir.name):
+                    # New layout: audio/{YYYY}/{MMDD}/
+                    for date_dir in sorted(year_dir.iterdir()):
+                        if not date_dir.is_dir():
+                            continue
+                        for json_file in date_dir.glob("*.json"):
+                            _process_task_metadata(json_file, user_id_scan, status, tasks)
+                elif re.fullmatch(r"\d{6}", year_dir.name):
+                    # Old layout: audio/{YYYYMM}/
+                    for json_file in year_dir.glob("*.json"):
+                        _process_task_metadata(json_file, user_id_scan, status, tasks)
+
+        # Sort by priority: payment tier (higher first), then upload time (earlier first)
+        # TODO: Implement actual payment tier lookup from user_id
+        def _get_priority_key(task: TaskInfo) -> tuple:
+            # Default tier is 0 (free), paid users would have higher values
+            # TODO: Replace with actual tier lookup: tier = get_user_payment_tier(task.user_id)
+            tier = 0
+            upload_time = task.session_start_time or ""
+            return (-tier, upload_time)  # Negative tier for descending order
+        
+        tasks.sort(key=_get_priority_key)
+
+        # Total matched before pagination
+        total_matched = len(tasks)
+
+        # Apply limit
+        limited_tasks = tasks[:limit]
+
+        return ListTasksResponse(tasks=limited_tasks, total=total_matched)
+
+    def _process_task_metadata(
+        json_file: Path,
+        user_id: str,
+        status_filter: str,
+        tasks: list[TaskInfo],
+    ) -> None:
+        """Process a single audio metadata JSON file."""
+        try:
+            base_name = json_file.stem
+            metadata = json.loads(json_file.read_text(encoding="utf-8"))
+
+            # Extract processing info (backward compatibility: treat missing as pending)
+            processing_data = metadata.get("processing")
+            if processing_data is None:
+                # Backward compatibility: old metadata without processing field
+                # Check if all segments are completed, treat as pending
+                segments = metadata.get("segments", [])
+                all_completed = all(s.get("status") == "completed" for s in segments)
+                if not all_completed:
+                    # Segments still uploading, not ready
+                    return
+                # Treat as pending task
+                processing_data = {
+                    "status": "pending",
+                    "worker_id": None,
+                    "claimed_at": None,
+                    "last_heartbeat": None,
+                    "completed_at": None,
+                    "error": None,
+                }
+            
+            processing_status = processing_data.get("status", "pending")
+
+            # Filter by status (with heartbeat timeout logic for pending)
+            if status_filter == "pending":
+                # Include actual pending tasks AND processing tasks with heartbeat timeout
+                if processing_status == "pending":
+                    pass  # Include
+                elif processing_status == "processing":
+                    # Check heartbeat timeout (20 minutes)
+                    from datetime import datetime, timezone, timedelta
+                    timeout_threshold = timedelta(minutes=20)
+                    last_heartbeat = processing_data.get("last_heartbeat")
+                    
+                    is_timeout = False
+                    if not last_heartbeat:
+                        is_timeout = True
+                    else:
+                        try:
+                            last_hb_time = datetime.fromisoformat(last_heartbeat.replace("Z", "+00:00"))
+                            now = datetime.now(timezone.utc)
+                            if now - last_hb_time > timeout_threshold:
+                                is_timeout = True
+                        except Exception:
+                            is_timeout = True
+                    
+                    if not is_timeout:
+                        return  # Skip: processing task with valid heartbeat
+                else:
+                    return  # Skip: completed/failed tasks
+            else:
+                # For other status filters, exact match only
+                if processing_status != status_filter:
+                    return
+
+            # Calculate total duration
+            segments = metadata.get("segments", [])
+            total_duration_ms = sum(
+                (s.get("duration") or 0) * 1000 for s in segments
+            )
+
+            # Build TaskInfo
+            task_info = TaskInfo(
+                task_id=f"{user_id}/{base_name}",
+                user_id=user_id,
+                base_name=base_name,
+                session_start_time=metadata.get("sessionStartTime"),
+                total_duration_ms=total_duration_ms,
+                segment_count=len(segments),
+                processing=TaskProcessingInfo(**processing_data),
+            )
+            tasks.append(task_info)
+        except Exception as e:
+            logger.warning(f"Failed to process task metadata {json_file}: {e}")
+
+    # --- GET /ingest/audio/{user_id}/{base_name}/{segment_index}/download ---
+
+    @app.get("/ingest/audio/{user_id}/{base_name}/{segment_index}/download")
+    async def download_audio_segment(
+        user_id: str,
+        base_name: str,
+        segment_index: int,
+        auth_user_id: Optional[str] | AuthInfo = Depends(auth),
+    ) -> FileResponse:
+        """Download an audio segment file for processing.
+        
+        Used by Worker to download audio files after claiming a task.
+        JWT users can only download their own audio; shared-secret auth
+        (Worker) can download any user's audio.
+        """
+        # Enforce user_id match for JWT auth (shared-secret bypasses)
+        user_id = _enforce_user_id(auth_user_id, user_id)
+        # Validate base_name format
+        if not AUDIO_BASENAME_PATTERN.match(base_name):
+            raise HTTPException(
+                status_code=422,
+                detail=f"Invalid base_name format: {base_name}",
+            )
+        
+        # Build file path
+        file_path = audio_file_path(user_id, base_name, segment_index)
+        
+        # Check if file exists
+        if not backend.exists(file_path):
+            raise HTTPException(
+                status_code=404,
+                detail=f"Audio file not found: {file_path}",
+            )
+        
+        # Resolve to local filesystem path
+        from hemory_vault.shared.storage.local import LocalStorageBackend
+        if not isinstance(backend, LocalStorageBackend):
+            raise HTTPException(
+                status_code=501,
+                detail="Download only supported for local storage backend",
+            )
+        
+        local_path = backend.resolve_path(file_path)
+        if not local_path.exists():
+            raise HTTPException(
+                status_code=404,
+                detail=f"Audio file not found on disk: {local_path}",
+            )
+        
+        # Determine media type from extension
+        media_type = "audio/aac" if local_path.suffix == ".aac" else "application/octet-stream"
+        
+        return FileResponse(
+            path=str(local_path),
+            media_type=media_type,
+            filename=local_path.name,
+        )
+
+    # --- POST /ingest/tasks/{task_id}/claim ---
+
+    @app.post(
+        "/ingest/tasks/{task_id:path}/claim",
+        response_model=ClaimTaskResponse,
+    )
+    async def claim_task(
+        task_id: str,
+        req: ClaimTaskRequest,
+        auth_user_id: Optional[str] | AuthInfo = Depends(auth),
+    ) -> ClaimTaskResponse:
+        """Claim a task for processing.
+
+        Updates task status to 'processing' and records worker_id.
+        Returns 409 if task is already claimed by another worker.
+        Allows takeover if heartbeat timeout exceeded (20 minutes).
+        """
+        # Session validation for write operations
+        await _enforce_valid_session(auth_user_id)
+        
+        # Parse task_id: {user_id}/{base_name}
+        parts = task_id.split("/", 1)
+        if len(parts) != 2:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Invalid task_id format: {task_id}. Expected user_id/base_name",
+            )
+        user_id, base_name = parts
+
+        # Validate base_name format
+        if not AUDIO_BASENAME_PATTERN.match(base_name):
+            raise HTTPException(
+                status_code=422,
+                detail=f"Invalid base_name format: {base_name}. Expected YYYYMMDD_HHmmss",
+            )
+
+        # JWT auth: verify user can only claim their own tasks
+        auth_user = _extract_auth_user_id(auth_user_id)
+        if auth_user is not None and user_id != auth_user:
+            raise HTTPException(
+                status_code=403,
+                detail="Cannot claim tasks for other users",
+            )
+
+        # Update metadata with file lock (move all logic inside to prevent race condition)
+        from hemory_vault.core_data.filesystem import update_audio_metadata_locked_async
+        from datetime import datetime, timezone, timedelta
+
+        now_iso = datetime.now(timezone.utc).isoformat()
+        timeout_threshold = timedelta(minutes=20)
+
+        def _claim_updater(existing_meta: dict | None) -> dict:
+            if existing_meta is None:
+                raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
+            
+            # Check current processing status inside lock (backward compatibility)
+            processing = existing_meta.get("processing")
+            if processing is None:
+                # Backward compatibility: old metadata without processing field
+                # Check if all segments are completed, treat as pending
+                segments = existing_meta.get("segments", [])
+                all_completed = all(s.get("status") == "completed" for s in segments)
+                if not all_completed:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Task {task_id} has no processing field (segments still uploading?)"
+                    )
+                # Initialize as pending and allow claim
+                processing = {
+                    "status": "pending",
+                    "worker_id": None,
+                    "claimed_at": None,
+                    "last_heartbeat": None,
+                    "completed_at": None,
+                    "error": None,
+                }
+            
+            current_status = processing.get("status", "pending")
+            current_worker = processing.get("worker_id")
+            last_heartbeat = processing.get("last_heartbeat")
+
+            # Determine if task can be claimed
+            can_claim = False
+            if current_status == "pending":
+                can_claim = True
+            elif current_status == "processing":
+                # Check heartbeat timeout (20 minutes)
+                # Missing or unparseable heartbeat → treat as expired (allow takeover)
+                if not last_heartbeat:
+                    can_claim = True
+                    logger.warning(
+                        f"Task {task_id} has no heartbeat (worker={current_worker}), "
+                        f"allowing takeover by {req.worker_id}"
+                    )
+                else:
+                    try:
+                        last_hb_time = datetime.fromisoformat(last_heartbeat.replace("Z", "+00:00"))
+                        now = datetime.now(timezone.utc)
+                        if now - last_hb_time > timeout_threshold:
+                            can_claim = True
+                            logger.warning(
+                                f"Task {task_id} heartbeat timeout (worker={current_worker}), "
+                                f"allowing takeover by {req.worker_id}"
+                            )
+                    except Exception as e:
+                        can_claim = True
+                        logger.warning(
+                            f"Task {task_id} heartbeat unparseable ({e}), "
+                            f"allowing takeover by {req.worker_id}"
+                        )
+
+            if not can_claim:
+                conflict_detail = {
+                    "error": "Task already claimed",
+                    "task_id": task_id,
+                    "current_worker_id": current_worker,
+                    "last_heartbeat": last_heartbeat,
+                }
+                raise HTTPException(
+                    status_code=409,
+                    detail=conflict_detail,
+                )
+            
+            # Claim the task
+            existing_meta["processing"] = {
+                "status": "processing",
+                "worker_id": req.worker_id,
+                "claimed_at": now_iso,
+                "last_heartbeat": now_iso,
+                "completed_at": None,
+                "error": None,
+            }
+            return existing_meta
+
+        await update_audio_metadata_locked_async(backend, user_id, base_name, _claim_updater)
+
+        # Read updated metadata
+        updated_metadata = read_audio_metadata(backend, user_id, base_name)
+        if updated_metadata is None:
+            raise HTTPException(status_code=500, detail="Failed to read updated metadata")
+
+        # Build response
+        audio_dir = audio_dir_path(user_id, base_name)
+        segments = updated_metadata.get("segments", [])
+        processing_info = TaskProcessingInfo(**updated_metadata.get("processing", {}))
+
+        return ClaimTaskResponse(
+            task_id=task_id,
+            user_id=user_id,
+            base_name=base_name,
+            audio_dir=audio_dir,
+            segments=segments,
+            processing=processing_info,
+            message=f"Task claimed by worker {req.worker_id}",
+        )
+
+    # --- POST /ingest/tasks/{task_id}/heartbeat ---
+
+    @app.post(
+        "/ingest/tasks/{task_id:path}/heartbeat",
+        response_model=HeartbeatResponse,
+    )
+    async def heartbeat_task(
+        task_id: str,
+        req: HeartbeatRequest,
+        auth_user_id: Optional[str] | AuthInfo = Depends(auth),
+    ) -> HeartbeatResponse:
+        """Update task heartbeat timestamp.
+
+        Returns 403 if worker_id doesn't match.
+        Returns 404 if task not found.
+        """
+        # Session validation for write operations
+        await _enforce_valid_session(auth_user_id)
+        
+        # Parse task_id
+        parts = task_id.split("/", 1)
+        if len(parts) != 2:
+            raise HTTPException(status_code=400, detail=f"Invalid task_id: {task_id}")
+        user_id, base_name = parts
+
+        # Validate base_name format
+        if not AUDIO_BASENAME_PATTERN.match(base_name):
+            raise HTTPException(
+                status_code=422,
+                detail=f"Invalid base_name format: {base_name}. Expected YYYYMMDD_HHmmss",
+            )
+
+        # JWT auth: verify user can only update their own tasks
+        auth_user = _extract_auth_user_id(auth_user_id)
+        if auth_user is not None and user_id != auth_user:
+            raise HTTPException(
+                status_code=403,
+                detail="Cannot update tasks for other users",
+            )
+
+        # Update heartbeat with file lock
+        from hemory_vault.core_data.filesystem import update_audio_metadata_locked_async
+        from datetime import datetime, timezone
+
+        now_iso = datetime.now(timezone.utc).isoformat()
+
+        def _heartbeat_updater(existing_meta: dict | None) -> dict:
+            if existing_meta is None:
+                raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
+            
+            processing = existing_meta.get("processing", {})
+            current_status = processing.get("status")
+            current_worker = processing.get("worker_id")
+            
+            # Only allow heartbeat for tasks in "processing" state
+            if current_status != "processing":
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Cannot heartbeat task in '{current_status}' state, expected 'processing'",
+                )
+            
+            if current_worker != req.worker_id:
+                raise HTTPException(
+                    status_code=403,
+                    detail=f"Worker ID mismatch: task owned by {current_worker}",
+                )
+            
+            processing["last_heartbeat"] = now_iso
+            existing_meta["processing"] = processing
+            return existing_meta
+
+        try:
+            await update_audio_metadata_locked_async(backend, user_id, base_name, _heartbeat_updater)
+        except HTTPException:
+            raise
+        except Exception as e:
+            logger.error(f"Heartbeat update failed for {task_id}: {e}")
+            raise HTTPException(status_code=500, detail="Heartbeat update failed")
+
+        return HeartbeatResponse(
+            task_id=task_id,
+            last_heartbeat=now_iso,
+            message="Heartbeat updated",
+        )
+
+    # --- POST /ingest/tasks/{task_id}/complete ---
+
+    @app.post(
+        "/ingest/tasks/{task_id:path}/complete",
+        response_model=CompleteTaskResponse,
+    )
+    async def complete_task(
+        task_id: str,
+        req: CompleteTaskRequest,
+        auth_user_id: Optional[str] | AuthInfo = Depends(auth),
+    ) -> CompleteTaskResponse:
+        """Mark task as completed.
+
+        Idempotent: returns 200 if already completed.
+        Returns 403 if worker_id doesn't match.
+        """
+        # Session validation for write operations
+        await _enforce_valid_session(auth_user_id)
+        
+        # Parse task_id
+        parts = task_id.split("/", 1)
+        if len(parts) != 2:
+            raise HTTPException(status_code=400, detail=f"Invalid task_id: {task_id}")
+        user_id, base_name = parts
+
+        # Validate base_name format
+        if not AUDIO_BASENAME_PATTERN.match(base_name):
+            raise HTTPException(
+                status_code=422,
+                detail=f"Invalid base_name format: {base_name}. Expected YYYYMMDD_HHmmss",
+            )
+
+        # JWT auth: verify user can only complete their own tasks
+        auth_user = _extract_auth_user_id(auth_user_id)
+        if auth_user is not None and user_id != auth_user:
+            raise HTTPException(
+                status_code=403,
+                detail="Cannot complete tasks for other users",
+            )
+
+        # Update status with file lock
+        from hemory_vault.core_data.filesystem import update_audio_metadata_locked_async
+        from datetime import datetime, timezone
+
+        now_iso = datetime.now(timezone.utc).isoformat()
+
+        def _complete_updater(existing_meta: dict | None) -> dict:
+            if existing_meta is None:
+                raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
+            
+            processing = existing_meta.get("processing", {})
+            current_status = processing.get("status")
+            current_worker = processing.get("worker_id")
+            
+            # Idempotent: allow if already completed
+            if current_status == "completed":
+                return existing_meta
+            
+            # Only allow completing tasks in "processing" state
+            if current_status != "processing":
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Cannot complete task in '{current_status}' state, expected 'processing'",
+                )
+            
+            if current_worker != req.worker_id:
+                raise HTTPException(
+                    status_code=403,
+                    detail=f"Worker ID mismatch: task owned by {current_worker}",
+                )
+            
+            processing["status"] = "completed"
+            processing["completed_at"] = now_iso
+            existing_meta["processing"] = processing
+            return existing_meta
+
+        try:
+            await update_audio_metadata_locked_async(backend, user_id, base_name, _complete_updater)
+        except HTTPException:
+            raise
+        except Exception as e:
+            logger.error(f"Complete update failed for {task_id}: {e}")
+            raise HTTPException(status_code=500, detail="Complete update failed")
+
+        return CompleteTaskResponse(
+            task_id=task_id,
+            status="completed",
+            message="Task marked as completed",
+        )
+
+    # --- POST /ingest/tasks/{task_id}/fail ---
+
+    @app.post(
+        "/ingest/tasks/{task_id:path}/fail",
+        response_model=FailTaskResponse,
+    )
+    async def fail_task(
+        task_id: str,
+        req: FailTaskRequest,
+        auth_user_id: Optional[str] | AuthInfo = Depends(auth),
+    ) -> FailTaskResponse:
+        """Mark task as failed with error message.
+
+        Returns 403 if worker_id doesn't match.
+        """
+        # Session validation for write operations
+        await _enforce_valid_session(auth_user_id)
+        
+        # Parse task_id
+        parts = task_id.split("/", 1)
+        if len(parts) != 2:
+            raise HTTPException(status_code=400, detail=f"Invalid task_id: {task_id}")
+        user_id, base_name = parts
+
+        # Validate base_name format
+        if not AUDIO_BASENAME_PATTERN.match(base_name):
+            raise HTTPException(
+                status_code=422,
+                detail=f"Invalid base_name format: {base_name}. Expected YYYYMMDD_HHmmss",
+            )
+
+        # JWT auth: verify user can only fail their own tasks
+        auth_user = _extract_auth_user_id(auth_user_id)
+        if auth_user is not None and user_id != auth_user:
+            raise HTTPException(
+                status_code=403,
+                detail="Cannot fail tasks for other users",
+            )
+
+        # Update status with file lock
+        from hemory_vault.core_data.filesystem import update_audio_metadata_locked_async
+        from datetime import datetime, timezone
+
+        now_iso = datetime.now(timezone.utc).isoformat()
+
+        def _fail_updater(existing_meta: dict | None) -> dict:
+            if existing_meta is None:
+                raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
+            
+            processing = existing_meta.get("processing", {})
+            current_status = processing.get("status")
+            current_worker = processing.get("worker_id")
+            
+            # Only allow failing tasks in "processing" state
+            if current_status != "processing":
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Cannot fail task in '{current_status}' state, expected 'processing'",
+                )
+            
+            if current_worker != req.worker_id:
+                raise HTTPException(
+                    status_code=403,
+                    detail=f"Worker ID mismatch: task owned by {current_worker}",
+                )
+            
+            processing["status"] = "failed"
+            processing["completed_at"] = now_iso
+            processing["error"] = req.error
+            existing_meta["processing"] = processing
+            return existing_meta
+
+        try:
+            await update_audio_metadata_locked_async(backend, user_id, base_name, _fail_updater)
+        except HTTPException:
+            raise
+        except Exception as e:
+            logger.error(f"Fail update failed for {task_id}: {e}")
+            raise HTTPException(status_code=500, detail="Fail update failed")
+
+        return FailTaskResponse(
+            task_id=task_id,
+            status="failed",
+            message=f"Task marked as failed: {req.error}",
+        )
+
+    # --- POST /ingest/tasks/{task_id}/release ---
+
+    @app.post("/ingest/tasks/{task_id:path}/release")
+    async def release_task(
+        task_id: str,
+        req: ClaimTaskRequest,
+        auth_user_id: Optional[str] | AuthInfo = Depends(auth),
+    ) -> dict[str, str]:
+        """Release a claimed task back to pending state.
+
+        Used when a worker claims a task but cannot process it
+        (e.g. queue full). Transitions processing → pending.
+        Returns 403 if worker_id doesn't match.
+        """
+        await _enforce_valid_session(auth_user_id)
+
+        parts = task_id.split("/", 1)
+        if len(parts) != 2:
+            raise HTTPException(status_code=400, detail=f"Invalid task_id: {task_id}")
+        user_id, base_name = parts
+
+        if not AUDIO_BASENAME_PATTERN.match(base_name):
+            raise HTTPException(
+                status_code=422,
+                detail=f"Invalid base_name format: {base_name}",
+            )
+
+        auth_user = _extract_auth_user_id(auth_user_id)
+        if auth_user is not None and user_id != auth_user:
+            raise HTTPException(status_code=403, detail="Cannot release tasks for other users")
+
+        from hemory_vault.core_data.filesystem import update_audio_metadata_locked_async
+
+        def _release_updater(existing_meta: dict | None) -> dict:
+            if existing_meta is None:
+                raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
+
+            processing = existing_meta.get("processing", {})
+            current_status = processing.get("status")
+            current_worker = processing.get("worker_id")
+
+            if current_status != "processing":
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Cannot release task in '{current_status}' state",
+                )
+            if current_worker != req.worker_id:
+                raise HTTPException(
+                    status_code=403,
+                    detail=f"Worker ID mismatch: task owned by {current_worker}",
+                )
+
+            processing["status"] = "pending"
+            processing["worker_id"] = None
+            processing["claimed_at"] = None
+            processing["last_heartbeat"] = None
+            processing["error"] = None
+            existing_meta["processing"] = processing
+            return existing_meta
+
+        try:
+            await update_audio_metadata_locked_async(backend, user_id, base_name, _release_updater)
+        except HTTPException:
+            raise
+        except Exception as e:
+            logger.error(f"Release failed for {task_id}: {e}")
+            raise HTTPException(status_code=500, detail="Release failed")
+
+        return {"task_id": task_id, "status": "pending", "message": "Task released back to pending"}
 
     # --- GET /ingest/status/{conv_id} ---
 
@@ -1011,22 +1945,63 @@ def create_app() -> FastAPI:
 
     # --- GET /health ---
 
-    @app.get("/health", response_model=HealthResponse)
-    async def health_check() -> HealthResponse:
-        """Health check endpoint."""
-        # Check storage writable
-        storage_writable = True
+    # Record startup time for uptime calculation
+    import time as _time
+    _vault_start_time = _time.time()
+
+    @app.get("/health")
+    async def health_check() -> dict:
+        """Health check endpoint — unified format with deep dependency checks."""
+        import shutil
+        from datetime import datetime, timezone
+
+        checks: dict[str, dict] = {}
+
+        # 1. Storage check (critical)
         try:
             test_path = ".health_check"
             backend.write_text(test_path, "ok")
             backend.delete(test_path)
-        except Exception:
-            storage_writable = False
+            storage_check: dict = {"status": "healthy"}
+            # Add disk_free_gb
+            try:
+                usage = shutil.disk_usage(config.vault_data_path)
+                storage_check["disk_free_gb"] = round(usage.free / (1024 ** 3), 2)
+            except Exception:
+                pass
+            checks["storage"] = storage_check
+        except Exception as e:
+            checks["storage"] = {"status": "unhealthy", "error": str(type(e).__name__)}
 
-        # Count conversations (best effort)
+        # 2. Voiceprint model check (non-critical)
+        try:
+            if not config.voiceprint_enabled:
+                checks["voiceprint_model"] = {"status": "healthy", "details": {"note": "disabled"}}
+            elif voiceprint_mgr.model_loaded:
+                checks["voiceprint_model"] = {"status": "healthy"}
+            else:
+                checks["voiceprint_model"] = {"status": "unhealthy", "error": "model not loaded"}
+        except Exception as e:
+            checks["voiceprint_model"] = {"status": "unhealthy", "error": str(type(e).__name__)}
+
+        # 3. JWT verifier check (non-critical)
+        try:
+            if not config.jwt_auth_enabled:
+                checks["jwt_verifier"] = {"status": "healthy", "details": {"note": "disabled"}}
+            else:
+                import httpx
+                start = _time.monotonic()
+                async with httpx.AsyncClient(timeout=2.0) as http_client:
+                    resp = await http_client.get(config.router_jwks_url)
+                    resp.raise_for_status()
+                latency = (_time.monotonic() - start) * 1000
+                checks["jwt_verifier"] = {"status": "healthy", "latency_ms": round(latency, 1)}
+        except Exception as e:
+            checks["jwt_verifier"] = {"status": "unhealthy", "error": str(type(e).__name__)}
+
+        # Count conversations (best effort, informational)
         conv_count = None
         try:
-            # Scan all user dirs for index.db
             total = 0
             root = config.vault_data_path
             if root.exists():
@@ -1043,15 +2018,49 @@ def create_app() -> FastAPI:
         except Exception:
             pass
 
-        status = "healthy" if storage_writable else "degraded"
-
-        return HealthResponse(
-            status=status,
-            storage_writable=storage_writable,
-            voiceprint_model_loaded=voiceprint_mgr.model_loaded,
-            conversation_count=conv_count,
-            version=__version__,
+        # Determine overall status
+        critical_checks = {"storage"}
+        has_critical_failure = any(
+            checks.get(n, {}).get("status") == "unhealthy" for n in critical_checks
         )
+        has_any_failure = any(c.get("status") == "unhealthy" for c in checks.values())
+
+        if has_critical_failure:
+            status = "unhealthy"
+        elif has_any_failure:
+            status = "degraded"
+        else:
+            status = "healthy"
+
+        result = {
+            "status": status,
+            "service": "hemory-vault",
+            "version": __version__,
+            "uptime_seconds": round(_time.time() - _vault_start_time, 1),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "checks": checks,
+        }
+        if conv_count is not None:
+            result["conversation_count"] = conv_count
+
+        return result
+
+    # --- Timeline API ---
+    from hemory_vault.timeline.api import create_internal_timeline_router, create_timeline_router
+    
+    # User-facing timeline endpoints: use JWT or shared-secret auth
+    timeline_router = create_timeline_router(backend, auth, _extract_auth_user_id)
+    app.include_router(timeline_router)
+    
+    # Internal timeline endpoints: always use shared-secret auth (for Worker communication)
+    # fail-close: when jwt_auth_enabled=true, reject if ingest_secret is missing
+    # allow_anonymous only in legacy no-auth dev mode (jwt_auth_enabled=false, ingest_secret=None)
+    internal_auth = create_auth_dependency(
+        config.ingest_secret,
+        allow_anonymous=not config.jwt_auth_enabled,
+    )
+    internal_timeline_router = create_internal_timeline_router(backend, internal_auth, _extract_auth_user_id)
+    app.include_router(internal_timeline_router)
 
     return app
 
@@ -1089,3 +2098,129 @@ def _find_user_for_conv(vault_data_path: Path, conv_id: str) -> str | None:
             return user_dir.name
 
     return None
+
+
+def _reset_stale_tasks(backend: StorageBackend, vault_data_path: Path) -> int:
+    """Reset tasks with expired heartbeats (24h timeout) back to pending.
+
+    Scans all users' audio directories for tasks with status=processing
+    and last_heartbeat older than 24 hours.
+
+    Returns:
+        Number of tasks reset.
+    """
+    from datetime import datetime, timezone, timedelta
+    from hemory_vault.core_data.filesystem import update_audio_metadata_locked
+
+    reset_count = 0
+    timeout_threshold = timedelta(hours=24)
+    now = datetime.now(timezone.utc)
+
+    if not vault_data_path.exists():
+        return 0
+
+    for user_dir in vault_data_path.iterdir():
+        if not user_dir.is_dir() or user_dir.name.startswith("."):
+            continue
+        user_id = user_dir.name
+        audio_root = user_dir / "audio"
+        if not audio_root.exists():
+            continue
+
+        # Scan for metadata JSON files
+        for json_file in audio_root.rglob("*.json"):
+            try:
+                metadata = json.loads(json_file.read_text(encoding="utf-8"))
+                processing = metadata.get("processing", {})
+
+                if processing.get("status") != "processing":
+                    continue
+
+                last_heartbeat = processing.get("last_heartbeat")
+                stale = False
+                if not last_heartbeat:
+                    # Missing heartbeat on a processing task → treat as stale
+                    stale = True
+                else:
+                    try:
+                        last_hb_time = datetime.fromisoformat(
+                            last_heartbeat.replace("Z", "+00:00")
+                        )
+                        if now - last_hb_time > timeout_threshold:
+                            stale = True
+                    except Exception:
+                        # Unparseable heartbeat → treat as stale
+                        stale = True
+
+                if not stale:
+                    continue
+
+                # Reset to pending with lock-internal validation
+                base_name = json_file.stem
+                old_worker = processing.get("worker_id", "unknown")
+
+                def _reset_updater(existing_meta: dict | None) -> dict:
+                    if existing_meta is None:
+                        raise ValueError(f"Metadata not found for {user_id}/{base_name}")
+                    
+                    # Re-check inside lock to prevent race conditions
+                    proc = existing_meta.get("processing", {})
+                    if proc.get("status") != "processing":
+                        return existing_meta
+                    
+                    last_hb = proc.get("last_heartbeat")
+                    if not last_hb:
+                        # Missing heartbeat → stale, reset
+                        existing_meta["processing"] = {
+                            "status": "pending",
+                            "worker_id": None,
+                            "claimed_at": None,
+                            "last_heartbeat": None,
+                            "completed_at": None,
+                            "error": None,
+                        }
+                        return existing_meta
+                    
+                    try:
+                        last_hb_time = datetime.fromisoformat(
+                            last_hb.replace("Z", "+00:00")
+                        )
+                    except Exception:
+                        # Unparseable heartbeat → stale, reset
+                        existing_meta["processing"] = {
+                            "status": "pending",
+                            "worker_id": None,
+                            "claimed_at": None,
+                            "last_heartbeat": None,
+                            "completed_at": None,
+                            "error": None,
+                        }
+                        return existing_meta
+                    
+                    if now - last_hb_time <= timeout_threshold:
+                        # Heartbeat updated between check and lock, skip reset
+                        return existing_meta
+                    
+                    # Still expired, safe to reset
+                    existing_meta["processing"] = {
+                        "status": "pending",
+                        "worker_id": None,
+                        "claimed_at": None,
+                        "last_heartbeat": None,
+                        "completed_at": None,
+                        "error": None,
+                    }
+                    return existing_meta
+
+                update_audio_metadata_locked(
+                    backend, user_id, base_name, _reset_updater
+                )
+                reset_count += 1
+                logger.warning(
+                    f"Task {user_id}/{base_name} reset to pending due to "
+                    f"heartbeat timeout (worker_id={old_worker})"
+                )
+            except Exception as e:
+                logger.error(f"Failed to check stale task {json_file}: {e}")
+
+    return reset_count

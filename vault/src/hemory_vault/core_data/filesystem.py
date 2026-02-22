@@ -50,6 +50,7 @@ def init_user_space(backend: StorageBackend, user_id: str) -> None:
         {user_id}/conversations/
         {user_id}/audio/
         {user_id}/voiceprints/registry.json
+        {user_id}/timeline/
 
     Args:
         backend: Storage backend instance.
@@ -66,6 +67,7 @@ def init_user_space(backend: StorageBackend, user_id: str) -> None:
     backend.makedirs(backend.join(base, "conversations"))
     backend.makedirs(backend.join(base, "audio"))
     backend.makedirs(backend.join(base, "voiceprints"))
+    backend.makedirs(backend.join(base, "timeline"))
 
     # Voiceprint registry
     registry_path = backend.join(base, "voiceprints", "registry.json")
@@ -90,6 +92,7 @@ def verify_user_space(backend: StorageBackend, user_id: str) -> list[str]:
         backend.join(base, "conversations"),
         backend.join(base, "audio"),
         backend.join(base, "voiceprints"),
+        backend.join(base, "timeline"),
     ]
     for d in required_dirs:
         if not backend.exists(d):
@@ -734,6 +737,186 @@ def update_audio_metadata_locked(
     abs_path = backend.resolve_path(path)
     abs_path.parent.mkdir(parents=True, exist_ok=True)
 
+    file_existed = abs_path.exists()
+    
+    try:
+        with open(abs_path, "a+", encoding="utf-8") as f:
+            # Try to acquire lock with timeout
+            import time
+            lock_timeout = 5.0
+            start_time = time.time()
+            
+            while True:
+                try:
+                    fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if time.time() - start_time > lock_timeout:
+                        from fastapi import HTTPException
+                        raise HTTPException(
+                            status_code=503,
+                            detail="Lock timeout: resource busy, please retry"
+                        )
+                    time.sleep(0.1)
+            
+            try:
+                f.seek(0)
+                content = f.read()
+                if content.strip():
+                    existing = json.loads(content)
+                else:
+                    # New-path file is empty/missing; try legacy path
+                    existing = _read_legacy_audio_metadata(backend, user_id, base_name)
+
+                new_data = updater(existing)
+
+                f.seek(0)
+                f.truncate()
+                json.dump(new_data, f, indent=2, ensure_ascii=False)
+                f.flush()
+            finally:
+                fcntl.flock(f.fileno(), fcntl.LOCK_UN)
+    except Exception:
+        # If file was newly created and updater failed, clean up empty file
+        if not file_existed and abs_path.exists():
+            try:
+                if abs_path.stat().st_size == 0:
+                    abs_path.unlink(missing_ok=True)
+            except Exception:
+                pass  # Best effort cleanup
+        raise
+
+    return path
+
+
+async def update_audio_metadata_locked_async(
+    backend: StorageBackend,
+    user_id: str,
+    base_name: str,
+    updater: Any,
+) -> str:
+    """Async wrapper for update_audio_metadata_locked.
+    
+    Runs the synchronous file locking operation in a thread pool to avoid
+    blocking the event loop during lock acquisition and file I/O.
+    
+    Args:
+        backend: Storage backend instance.
+        user_id: User identifier.
+        base_name: Audio session baseName (YYYYMMDD_HHmmss).
+        updater: Callable[[Optional[dict]], dict] — receives existing
+                 metadata and returns updated metadata.
+
+    Returns:
+        Relative path of the written file.
+    """
+    import asyncio
+    return await asyncio.to_thread(
+        update_audio_metadata_locked,
+        backend,
+        user_id,
+        base_name,
+        updater
+    )
+
+
+# --- Timeline Directory Management ---
+
+
+def timeline_dir_path(user_id: str, date_str: str) -> str:
+    """Get the directory path for a timeline date.
+
+    Args:
+        user_id: User identifier.
+        date_str: Date string in YYYY-MM-DD format.
+
+    Returns:
+        Relative path: "{user_id}/timeline/{YYYY}/"
+
+    Raises:
+        ValueError: If date_str format is invalid.
+    """
+    if not re.match(r"^\d{4}-\d{2}-\d{2}$", date_str):
+        raise ValueError(f"Invalid date format: {date_str}. Expected YYYY-MM-DD")
+    year = date_str[:4]
+    return f"{user_id}/timeline/{year}"
+
+
+def timeline_file_path(user_id: str, date_str: str) -> str:
+    """Get the file path for a timeline date.
+
+    Args:
+        user_id: User identifier.
+        date_str: Date string in YYYY-MM-DD format.
+
+    Returns:
+        Relative path: "{user_id}/timeline/{YYYY}/{MMDD}.json"
+
+    Raises:
+        ValueError: If date_str format is invalid.
+    """
+    if not re.match(r"^\d{4}-\d{2}-\d{2}$", date_str):
+        raise ValueError(f"Invalid date format: {date_str}. Expected YYYY-MM-DD")
+    year = date_str[:4]
+    mmdd = date_str[5:7] + date_str[8:10]  # Extract MMDD from YYYY-MM-DD
+    return f"{user_id}/timeline/{year}/{mmdd}.json"
+
+
+def read_timeline(
+    backend: StorageBackend,
+    user_id: str,
+    date_str: str,
+) -> Optional[dict[str, Any]]:
+    """Read a daily timeline JSON file.
+
+    Args:
+        backend: Storage backend instance.
+        user_id: User identifier.
+        date_str: Date string in YYYY-MM-DD format.
+
+    Returns:
+        Timeline dict, or None if not found.
+    """
+    path = timeline_file_path(user_id, date_str)
+    if not backend.exists(path):
+        return None
+    return json.loads(backend.read_text(path))
+
+
+def write_timeline_locked(
+    backend: StorageBackend,
+    user_id: str,
+    date_str: str,
+    updater: Any,
+) -> str:
+    """Atomically read-modify-write a daily timeline JSON under an exclusive file lock.
+
+    Args:
+        backend: Storage backend instance.
+        user_id: User identifier.
+        date_str: Date string in YYYY-MM-DD format.
+        updater: Callable[[Optional[dict]], dict] — receives existing
+                 timeline data (or None) and returns updated data.
+
+    Returns:
+        Relative path of the written file.
+    """
+    from hemory_vault.shared.storage.local import LocalStorageBackend
+
+    path = timeline_file_path(user_id, date_str)
+    dir_path = timeline_dir_path(user_id, date_str)
+    backend.makedirs(dir_path)
+
+    if not isinstance(backend, LocalStorageBackend):
+        # Fallback: no locking for non-local backends
+        existing = read_timeline(backend, user_id, date_str)
+        new_data = updater(existing)
+        backend.write_text(path, json.dumps(new_data, indent=2, ensure_ascii=False))
+        return path
+
+    abs_path = backend.resolve_path(path)
+    abs_path.parent.mkdir(parents=True, exist_ok=True)
+
     with open(abs_path, "a+", encoding="utf-8") as f:
         fcntl.flock(f.fileno(), fcntl.LOCK_EX)
         try:
@@ -742,8 +925,7 @@ def update_audio_metadata_locked(
             if content.strip():
                 existing = json.loads(content)
             else:
-                # New-path file is empty/missing; try legacy path
-                existing = _read_legacy_audio_metadata(backend, user_id, base_name)
+                existing = None
 
             new_data = updater(existing)
 
@@ -755,3 +937,25 @@ def update_audio_metadata_locked(
             fcntl.flock(f.fileno(), fcntl.LOCK_UN)
 
     return path
+
+
+def delete_timeline(
+    backend: StorageBackend,
+    user_id: str,
+    date_str: str,
+) -> bool:
+    """Delete a daily timeline JSON file.
+
+    Args:
+        backend: Storage backend instance.
+        user_id: User identifier.
+        date_str: Date string in YYYY-MM-DD format.
+
+    Returns:
+        True if file existed and was deleted, False if not found.
+    """
+    path = timeline_file_path(user_id, date_str)
+    if not backend.exists(path):
+        return False
+    backend.delete(path)
+    return True

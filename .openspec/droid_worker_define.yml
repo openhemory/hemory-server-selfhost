@@ -52,7 +52,7 @@ modes:
         - label: "Archive"
           prompt_template: "/opsx-archive 并且总结做的变更，提交github"
           requires_input: false
-        - label: "Update Spec & Git"
+        - label: "Update Spec"
           prompt_template: "根据修改的代码，更新spec 后，提交github"
           requires_input: false
       right: [] # Send 按钮左边无额外按钮

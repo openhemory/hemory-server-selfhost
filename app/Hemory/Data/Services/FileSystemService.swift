@@ -42,7 +42,8 @@ actor FileSystemService {
             "conversations",
             "voiceprints",
             "cache",
-            "temp"
+            "temp",
+            "timeline"
         ]
         
         for dir in directories {

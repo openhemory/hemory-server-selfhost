@@ -127,12 +127,17 @@ struct HemoryWidget: Widget {
         }
         .configurationDisplayName("Hi,mory!")
         .description("一触即录，记忆不等人 🎙️")
-        .supportedFamilies([
-            .accessoryCircular,
-            .accessoryCorner,
-            .accessoryRectangular,
-            .accessoryInline
-        ])
+        .supportedFamilies({
+            var families: [WidgetFamily] = [
+                .accessoryCircular,
+                .accessoryRectangular,
+                .accessoryInline
+            ]
+            #if os(watchOS)
+            families.append(.accessoryCorner)
+            #endif
+            return families
+        }())
     }
 }
 

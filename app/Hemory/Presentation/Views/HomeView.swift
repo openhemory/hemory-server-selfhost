@@ -11,8 +11,8 @@ import SwiftUI
 private enum TimelineConfig {
     static let pixelsPerMinute: CGFloat = 0.8
     static let hourHeight: CGFloat = 60 * pixelsPerMinute // 48px per hour
-    static let startHour: Int = 8
-    static let endHour: Int = 23
+    static let defaultStartHour: Int = 8
+    static let defaultEndHour: Int = 23
 }
 
 struct HomeView: View {
@@ -26,19 +26,13 @@ struct HomeView: View {
     var onOpenSettings: () -> Void = {}
     var onOpenCalendar: () -> Void = {}
     
-    @State private var conversations: [ConversationItem] = ConversationItem.mockData
-    @State private var scheduledEvents: [ConversationItem] = []
-    @State private var selectedConversation: ConversationItem?
-    @State private var showScheduleModal = false
-    @State private var selectedHour: Int = 9
+    @StateObject private var timelineViewModel = TimelineViewModel()
     @State private var showInsightModal = false
+    @State private var showDatePicker = false
+    @Environment(\.scenePhase) private var scenePhase
     
     private var currentHour: Int { Calendar.current.component(.hour, from: Date()) }
     private var currentMinute: Int { Calendar.current.component(.minute, from: Date()) }
-    
-    private var todayEvents: [ConversationItem] {
-        (conversations + scheduledEvents).sorted { timeToMinutes($0.time) < timeToMinutes($1.time) }
-    }
     
     var body: some View {
         ZStack {
@@ -66,51 +60,36 @@ struct HomeView: View {
                                 .padding(.bottom, HemorySpacing.md)
                         }
                         
-                        // Timeline Layout
-                        TimelineView(
-                            events: todayEvents,
-                            currentHour: currentHour,
-                            currentMinute: currentMinute,
-                            onHourClick: { hour in
-                                selectedHour = hour
-                                showScheduleModal = true
-                            },
-                            onEventClick: { event in
-                                selectedConversation = event
-                            }
-                        )
+                        // 日期摘要栏
+                        dateSummaryBar
+                            .padding(.horizontal, HemorySpacing.md)
+                            .padding(.bottom, HemorySpacing.sm)
+                        
+                        // 时间线视图
+                        if timelineViewModel.isLoading && timelineViewModel.segments.isEmpty {
+                            loadingView
+                        } else {
+                            realTimelineView
+                        }
                     }
                     .padding(.bottom, bottomPadding)
                 }
-            }
-            
-            if showScheduleModal {
-                ScheduleModal(
-                    isPresented: $showScheduleModal,
-                    selectedHour: selectedHour,
-                    onConfirm: { title, autoRecord in
-                        let newEvent = ConversationItem(
-                            title: title,
-                            time: String(format: "%02d:00", selectedHour),
-                            duration: "1h",
-                            participants: [],
-                            summary: "",
-                            category: "预约",
-                            hotspots: 0,
-                            isScheduled: true,
-                            autoRecord: autoRecord
-                        )
-                        scheduledEvents.append(newEvent)
+                .task {
+                    await timelineViewModel.loadTimeline()
+                }
+                .onChange(of: scenePhase) { _, newPhase in
+                    if newPhase == .active {
+                        Task { await timelineViewModel.loadTimeline() }
                     }
-                )
+                }
             }
             
             if showInsightModal {
-                InsightModal(isPresented: $showInsightModal, events: todayEvents)
+                InsightModal(isPresented: $showInsightModal, segments: timelineViewModel.segments)
             }
         }
-        .fullScreenCover(item: $selectedConversation) { conversation in
-            DetailView(conversation: conversation, safeAreaTop: safeAreaTop)
+        .sheet(isPresented: $showDatePicker) {
+            datePickerSheet
         }
     }
     
@@ -144,9 +123,15 @@ struct HomeView: View {
             Spacer()
             
             HStack(spacing: 8) {
-                HStack(spacing: 6) {
-                    Circle().fill(Color.hemoryBlue).frame(width: 6, height: 6)
-                    Text("今天").font(HemoryFont.caption()).foregroundColor(.hemoryBlue)
+                Button {
+                    showDatePicker = true
+                } label: {
+                    HStack(spacing: 6) {
+                        Circle().fill(Color.hemoryBlue).frame(width: 6, height: 6)
+                        Text(timelineViewModel.displayDate)
+                            .font(HemoryFont.caption())
+                            .foregroundColor(.hemoryBlue)
+                    }
                 }
                 
                 // AI Insight Button
@@ -180,8 +165,23 @@ struct HomeView: View {
             Spacer()
             
             HStack(spacing: 12) {
+                // Rebuild Timeline Button
+                Button {
+                    Task { await timelineViewModel.rebuildTimeline() }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(.hemoryYellow)
+                        .frame(width: 36, height: 36)
+                        .background(Color.hemoryYellow.opacity(0.15))
+                        .clipShape(Circle())
+                        .overlay(
+                            Circle().stroke(Color.hemoryYellow.opacity(0.3), lineWidth: 1)
+                        )
+                }
+                
                 GlassButton(icon: "calendar") {
-                    onOpenCalendar()
+                    showDatePicker = true
                 }
                 
                 Button {
@@ -227,75 +227,235 @@ struct HomeView: View {
         }
     }
     
-    private func timeToMinutes(_ timeStr: String) -> Int {
-        let parts = timeStr.split(separator: ":")
-        guard parts.count >= 2,
-              let h = Int(parts[0]),
-              let m = Int(parts[1]) else { return 0 }
-        return h * 60 + m
-    }
-}
-
-// MARK: - Timeline View
-struct TimelineView: View {
-    let events: [ConversationItem]
-    let currentHour: Int
-    let currentMinute: Int
-    var onHourClick: (Int) -> Void = { _ in }
-    var onEventClick: (ConversationItem) -> Void = { _ in }
-    
-    var body: some View {
-        VStack(spacing: 0) {
-            ForEach(TimelineConfig.startHour...TimelineConfig.endHour, id: \.self) { hour in
-                let eventsInHour = events.filter { eventStartsInHour($0, hour: hour) }
-                let isPast = hour < currentHour
-                
-                ZStack(alignment: .top) {
-                    // Hour Row
-                    HourRow(
-                        hour: hour,
-                        isPast: isPast,
-                        isCurrentHour: hour == currentHour,
-                        currentMinute: currentMinute,
-                        onTap: { onHourClick(hour) }
-                    )
-                    
-                    // Events in this hour
-                    if !eventsInHour.isEmpty {
-                        VStack(spacing: 8) {
-                            ForEach(eventsInHour) { event in
-                                TimelineEventCard(event: event) {
-                                    onEventClick(event)
-                                }
-                            }
-                        }
-                        .padding(.leading, 60)
-                        .padding(.trailing, HemorySpacing.md)
-                        .padding(.top, 20)
-                    }
-                }
+    // MARK: - Date Summary Bar
+    private var dateSummaryBar: some View {
+        VStack(spacing: HemorySpacing.xs) {
+            HStack(spacing: HemorySpacing.lg) {
+                summaryItem(icon: "waveform", value: "\(timelineViewModel.sessionCount)", label: "会话")
+                summaryItem(icon: "clock", value: formattedDuration, label: "时长")
+                summaryItem(icon: "person.2", value: "\(timelineViewModel.uniqueSpeakerCount)", label: "说话人")
             }
             
-            // End time marker
-            HStack {
-                Text(String(format: "%02d:00", TimelineConfig.endHour))
-                    .font(.system(size: 12, weight: .medium, design: .monospaced))
-                    .foregroundColor(.hemoryGray600)
-                    .frame(width: 50, alignment: .leading)
-                
-                Rectangle()
-                    .fill(Color.hemoryGray800.opacity(0.6))
-                    .frame(height: 1)
+            if timelineViewModel.isOffline {
+                HStack(spacing: 4) {
+                    Image(systemName: "wifi.slash")
+                        .font(.system(size: 10))
+                    Text("离线缓存")
+                        .font(HemoryFont.small(10))
+                }
+                .foregroundColor(.hemoryYellow)
+                .padding(.top, 4)
             }
-            .padding(.horizontal, HemorySpacing.md)
-            .padding(.top, 8)
+        }
+        .padding(.horizontal, HemorySpacing.md)
+        .padding(.vertical, HemorySpacing.sm)
+        .background(Color.hemoryCard.opacity(0.5))
+        .cornerRadius(HemoryRadius.md)
+    }
+    
+    private var formattedDuration: String {
+        let totalMinutes = timelineViewModel.totalDurationMs / 60000
+        if totalMinutes < 60 {
+            return "\(totalMinutes)分"
+        }
+        let hours = totalMinutes / 60
+        let mins = totalMinutes % 60
+        return mins > 0 ? "\(hours)时\(mins)分" : "\(hours)时"
+    }
+    
+    private func summaryItem(icon: String, value: String, label: String) -> some View {
+        HStack(spacing: HemorySpacing.xs) {
+            Image(systemName: icon)
+                .font(.system(size: 12))
+                .foregroundColor(.hemoryBlue)
+            Text(value)
+                .font(HemoryFont.headline(14))
+                .foregroundColor(.white)
+            Text(label)
+                .font(HemoryFont.caption())
+                .foregroundColor(.hemoryGray400)
         }
     }
     
-    private func eventStartsInHour(_ event: ConversationItem, hour: Int) -> Bool {
-        let parts = event.time.split(separator: ":")
-        guard let eventHour = Int(parts.first ?? "") else { return false }
-        return eventHour == hour
+    // MARK: - Real Timeline View
+    private var realTimelineView: some View {
+        let timeRange = calculateTimeRange()
+        
+        return ScrollViewReader { proxy in
+            ZStack(alignment: .topLeading) {
+                // Hour grid layer
+                VStack(spacing: 0) {
+                    ForEach(timeRange.start...timeRange.end, id: \.self) { hour in
+                        let isToday = Calendar.current.isDateInToday(timelineViewModel.currentDate)
+                        let isPast = isToday ? hour < currentHour : true
+                        
+                        HourRow(
+                            hour: hour,
+                            isPast: isPast,
+                            isCurrentHour: isToday && hour == currentHour,
+                            currentMinute: currentMinute,
+                            onTap: {}
+                        )
+                    }
+                    
+                    HStack {
+                        Text(String(format: "%02d:00", timeRange.end))
+                            .font(.system(size: 12, weight: .medium, design: .monospaced))
+                            .foregroundColor(.hemoryGray600)
+                            .frame(width: 50, alignment: .leading)
+                        Rectangle()
+                            .fill(Color.hemoryGray800.opacity(0.6))
+                            .frame(height: 1)
+                    }
+                    .padding(.horizontal, HemorySpacing.md)
+                    .padding(.top, 8)
+                }
+                
+                // Segment color blocks layer (background overlay)
+                ForEach(timelineViewModel.segments) { segment in
+                    segmentColorBlock(segment, rangeStart: timeRange.start)
+                }
+            }
+            .onAppear {
+                if let first = timelineViewModel.segments.first {
+                    let hour = Calendar.current.component(.hour, from: first.startDate)
+                    proxy.scrollTo(max(timeRange.start, hour - 1), anchor: .top)
+                } else if Calendar.current.isDateInToday(timelineViewModel.currentDate) {
+                    proxy.scrollTo(max(timeRange.start, currentHour - 1), anchor: .top)
+                }
+            }
+        }
+    }
+    
+    /// 纯色块，按时长比例计算高度，叠加在时间线背景上
+    private func segmentColorBlock(_ segment: TimelineSegment, rangeStart: Int) -> some View {
+        let startHour = Calendar.current.component(.hour, from: segment.startDate)
+        let startMinute = Calendar.current.component(.minute, from: segment.startDate)
+        let minutesFromRangeStart = (startHour - rangeStart) * 60 + startMinute
+        let yOffset = CGFloat(minutesFromRangeStart) * TimelineConfig.pixelsPerMinute
+        
+        let durationMinutes = max(segment.durationMs / 60000, 2)
+        let height = max(CGFloat(durationMinutes) * TimelineConfig.pixelsPerMinute, 6)
+        
+        let fillColor: Color = {
+            switch segment.status {
+            case .uploaded: return .hemoryBlue.opacity(0.12)
+            case .processed: return .hemoryBlue.opacity(0.2)
+            case .failed: return .hemoryRed.opacity(0.12)
+            }
+        }()
+        
+        return RoundedRectangle(cornerRadius: 4)
+            .fill(fillColor)
+            .frame(height: height)
+            .padding(.leading, 60)
+            .padding(.trailing, HemorySpacing.md)
+            .offset(y: yOffset)
+            .allowsHitTesting(false)
+    }
+    
+    private func calculateTimeRange() -> (start: Int, end: Int) {
+        let isToday = Calendar.current.isDateInToday(timelineViewModel.currentDate)
+        
+        guard !timelineViewModel.segments.isEmpty else {
+            if isToday {
+                let start = max(0, min(TimelineConfig.defaultStartHour, currentHour - 1))
+                let end = max(TimelineConfig.defaultEndHour, currentHour + 1)
+                return (start, min(23, end))
+            }
+            return (TimelineConfig.defaultStartHour, TimelineConfig.defaultEndHour)
+        }
+        
+        let hours = timelineViewModel.segments.map { segment -> Int in
+            Calendar.current.component(.hour, from: segment.startDate)
+        }
+        
+        guard let minHour = hours.min(), let maxHour = hours.max() else {
+            return (TimelineConfig.defaultStartHour, TimelineConfig.defaultEndHour)
+        }
+        
+        // 扩展范围：前后各留 1 小时空白
+        var start = max(0, minHour - 1)
+        var end = min(23, maxHour + 1)
+        
+        // 今天确保包含当前小时
+        if isToday {
+            start = min(start, max(0, currentHour - 1))
+            end = max(end, min(23, currentHour + 1))
+        }
+        
+        return (start, end)
+    }
+    
+    // MARK: - Loading & Empty States
+    private var loadingView: some View {
+        VStack(spacing: HemorySpacing.md) {
+            Spacer()
+            ProgressView()
+                .tint(.hemoryBlue)
+            Text("加载时间线...")
+                .font(HemoryFont.body())
+                .foregroundColor(.hemoryGray400)
+            Spacer()
+        }
+        .frame(height: 300)
+    }
+    
+    private var emptyStateView: some View {
+        VStack(spacing: HemorySpacing.md) {
+            Spacer()
+            Image(systemName: "waveform.slash")
+                .font(.system(size: 48))
+                .foregroundColor(.hemoryGray600)
+            Text("这天还没有录音")
+                .font(HemoryFont.headline())
+                .foregroundColor(.hemoryGray400)
+            Text("戴上 Watch 开始录音吧")
+                .font(HemoryFont.body())
+                .foregroundColor(.hemoryGray500)
+            Spacer()
+        }
+        .frame(height: 300)
+    }
+    
+    // MARK: - Date Picker Sheet
+    private var datePickerSheet: some View {
+        NavigationView {
+            VStack {
+                DatePicker(
+                    "选择日期",
+                    selection: Binding(
+                        get: { timelineViewModel.currentDate },
+                        set: { date in
+                            timelineViewModel.goToDate(date)
+                            showDatePicker = false
+                        }
+                    ),
+                    displayedComponents: .date
+                )
+                .datePickerStyle(.graphical)
+                .tint(.hemoryBlue)
+                .padding()
+                
+                Spacer()
+            }
+            .background(Color.hemoryBackground)
+            .navigationTitle("选择日期")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { showDatePicker = false }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("今天") {
+                        timelineViewModel.goToDate(Date())
+                        showDatePicker = false
+                    }
+                }
+            }
+        }
+        .presentationDetents([.medium])
+        .preferredColorScheme(.dark)
     }
 }
 
@@ -307,58 +467,31 @@ struct HourRow: View {
     let currentMinute: Int
     var onTap: () -> Void = {}
     
-    @State private var isHovered = false
-    
     var body: some View {
-        Button(action: { if !isPast { onTap() } }) {
-            VStack(spacing: 0) {
-                HStack(alignment: .top) {
-                    Text(String(format: "%02d:00", hour))
-                        .font(.system(size: 12, weight: .medium, design: .monospaced))
-                        .foregroundColor(isPast ? .hemoryGray700 : .hemoryGray600)
-                        .frame(width: 50, alignment: .leading)
+        VStack(spacing: 0) {
+            HStack(alignment: .top) {
+                Text(String(format: "%02d:00", hour))
+                    .font(.system(size: 12, weight: .medium, design: .monospaced))
+                    .foregroundColor(isPast ? .hemoryGray700 : .hemoryGray600)
+                    .frame(width: 50, alignment: .leading)
+                
+                ZStack(alignment: .leading) {
+                    Rectangle()
+                        .fill(Color.hemoryGray800.opacity(isPast ? 0.3 : 0.6))
+                        .frame(height: 1)
                     
-                    ZStack(alignment: .leading) {
-                        Rectangle()
-                            .fill(Color.hemoryGray800.opacity(isPast ? 0.3 : 0.6))
-                            .frame(height: 1)
-                        
-                        // Current time indicator
-                        if isCurrentHour {
-                            CurrentTimeIndicator(minute: currentMinute)
-                        }
-                        
-                        // Add button on hover (for non-past hours)
-                        if !isPast {
-                            HStack {
-                                Spacer()
-                                Image(systemName: "plus")
-                                    .font(.system(size: 12))
-                                    .foregroundColor(.hemoryBlue)
-                                    .padding(6)
-                                    .background(Color.hemoryCard)
-                                    .clipShape(Circle())
-                                    .overlay(Circle().stroke(Color.hemoryBlue.opacity(0.3), lineWidth: 1))
-                                    .opacity(isHovered ? 1 : 0)
-                                Spacer()
-                            }
-                        }
+                    if isCurrentHour {
+                        CurrentTimeIndicator(minute: currentMinute)
                     }
                 }
-                .padding(.horizontal, HemorySpacing.md)
-                
-                Spacer()
             }
-            .frame(height: TimelineConfig.hourHeight)
-            .contentShape(Rectangle())
+            .padding(.horizontal, HemorySpacing.md)
+            
+            Spacer()
         }
-        .buttonStyle(PlainButtonStyle())
+        .frame(height: TimelineConfig.hourHeight)
         .opacity(isPast ? 0.4 : 1)
-        .onHover { hovering in
-            withAnimation(.easeInOut(duration: 0.2)) {
-                isHovered = hovering
-            }
-        }
+        .id(hour)
     }
 }
 
@@ -396,264 +529,12 @@ struct CurrentTimeIndicator: View {
     }
 }
 
-// MARK: - Timeline Event Card
-struct TimelineEventCard: View {
-    let event: ConversationItem
-    var onTap: () -> Void = {}
-    
-    var body: some View {
-        Button(action: onTap) {
-            if event.isScheduled {
-                scheduledCardContent
-            } else {
-                normalCardContent
-            }
-        }
-        .buttonStyle(PlainButtonStyle())
-    }
-    
-    // MARK: - Scheduled Card
-    private var scheduledCardContent: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                HStack(spacing: 4) {
-                    Image(systemName: "bell.fill")
-                        .font(.system(size: 10))
-                        .foregroundColor(.hemoryBlue)
-                    Text("预约")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundColor(.hemoryBlue)
-                }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(Color.hemoryBlue.opacity(0.15))
-                .cornerRadius(HemoryRadius.sm)
-                
-                Text(event.time)
-                    .font(HemoryFont.small())
-                    .foregroundColor(.hemoryGray500)
-                
-                Spacer()
-            }
-            
-            Text(event.title)
-                .font(HemoryFont.headline(16))
-                .foregroundColor(.white)
-            
-            if event.autoRecord {
-                HStack(spacing: 4) {
-                    Image(systemName: "mic.fill")
-                        .font(.system(size: 10))
-                    Text("设备自动录音已开启")
-                        .font(HemoryFont.small())
-                }
-                .foregroundColor(.hemoryRed.opacity(0.8))
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(Color.hemoryRed.opacity(0.1))
-                .cornerRadius(HemoryRadius.sm)
-            } else {
-                HStack(spacing: 4) {
-                    Image(systemName: "calendar")
-                        .font(.system(size: 10))
-                    Text("会议开始前 5 分钟提醒")
-                        .font(HemoryFont.small())
-                }
-                .foregroundColor(.hemoryGray500)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(Color.hemoryGray800)
-                .cornerRadius(HemoryRadius.sm)
-            }
-        }
-        .padding(HemorySpacing.md)
-        .background(Color.hemoryGray800.opacity(0.4))
-        .cornerRadius(HemoryRadius.lg)
-        .overlay(
-            RoundedRectangle(cornerRadius: HemoryRadius.lg)
-                .stroke(style: StrokeStyle(lineWidth: 1, dash: [5]))
-                .foregroundColor(.hemoryGray600.opacity(0.5))
-        )
-    }
-    
-    // MARK: - Normal Card
-    private var normalCardContent: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            // Header
-            HStack {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 8) {
-                        categoryBadge
-                        Text(event.time)
-                            .font(HemoryFont.small())
-                            .foregroundColor(.hemoryGray500)
-                    }
-                    Text(event.title)
-                        .font(HemoryFont.headline(16))
-                        .foregroundColor(.white)
-                }
-                Spacer()
-                Text(event.duration)
-                    .font(.system(size: 12, design: .monospaced))
-                    .foregroundColor(.hemoryGray400)
-            }
-            
-            // Energy Rhythm Visualizer
-            if !event.energy.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 4) {
-                        Image(systemName: "bolt.fill")
-                            .font(.system(size: 10))
-                        Text("\(event.hotspots) 个高能时刻")
-                            .font(.system(size: 10, weight: .bold))
-                    }
-                    .foregroundColor(.hemoryRed)
-                    
-                    RhythmVisualizer(data: event.energy, hotspotCount: event.hotspots)
-                }
-            }
-            
-            // Speaker Distribution
-            if !event.participants.isEmpty {
-                SpeakerDistributionView(speakers: event.speakerData)
-            }
-            
-            // Summary (for long meetings)
-            if !event.summary.isEmpty && event.coreTakeaways.count > 0 {
-                VStack(alignment: .leading, spacing: 6) {
-                    ForEach(event.coreTakeaways.prefix(3), id: \.self) { point in
-                        HStack(alignment: .top, spacing: 8) {
-                            Circle()
-                                .fill(Color.hemoryBlue)
-                                .frame(width: 4, height: 4)
-                                .padding(.top, 6)
-                            Text(point)
-                                .font(HemoryFont.small())
-                                .foregroundColor(.hemoryGray300)
-                        }
-                    }
-                }
-                .padding(.top, 8)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
-                .background(Color.black.opacity(0.2))
-                .cornerRadius(HemoryRadius.md)
-            }
-        }
-        .padding(HemorySpacing.md)
-        .background(Color.hemoryGray800.opacity(0.6))
-        .cornerRadius(HemoryRadius.lg)
-        .overlay(
-            RoundedRectangle(cornerRadius: HemoryRadius.lg)
-                .stroke(Color.hemoryGray700.opacity(0.5), lineWidth: 1)
-        )
-    }
-    
-    private var categoryBadge: some View {
-        Text(event.category)
-            .font(.system(size: 10, weight: .bold))
-            .foregroundColor(categoryColor)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(categoryColor.opacity(0.15))
-            .cornerRadius(HemoryRadius.sm)
-    }
-    
-    private var categoryColor: Color {
-        switch event.category {
-        case "会议", "Review": return .hemoryBlue
-        case "闲聊": return .indigo
-        case "灵感", "Idea": return .hemoryYellow
-        case "Brainstorm": return .hemoryPurple
-        default: return .hemoryGray400
-        }
-    }
-}
 
-// MARK: - Rhythm Visualizer (Energy Waveform)
-struct RhythmVisualizer: View {
-    let data: [Int]
-    var hotspotCount: Int = 0
-    
-    private var hotspotIndices: [Int] {
-        guard hotspotCount > 0, !data.isEmpty else { return [] }
-        let indexed = data.enumerated().map { ($0.offset, $0.element) }
-        let sorted = indexed.sorted { $0.1 > $1.1 }
-        return sorted.prefix(hotspotCount).map { $0.0 }
-    }
-    
-    var body: some View {
-        GeometryReader { geo in
-            let barWidth = max(2, (geo.size.width - CGFloat(data.count - 1) * 2) / CGFloat(data.count))
-            let maxVal = CGFloat(data.max() ?? 1)
-            
-            HStack(alignment: .bottom, spacing: 2) {
-                ForEach(Array(data.enumerated()), id: \.offset) { index, value in
-                    let height = maxVal > 0 ? (CGFloat(value) / maxVal) * geo.size.height : 0
-                    let isHotspot = hotspotIndices.contains(index)
-                    
-                    RoundedRectangle(cornerRadius: 1)
-                        .fill(isHotspot ? Color.hemoryRed : Color.hemoryGray700.opacity(0.5))
-                        .frame(width: barWidth, height: max(2, height))
-                        .shadow(color: isHotspot ? .hemoryRed.opacity(0.6) : .clear, radius: 4)
-                }
-            }
-        }
-        .frame(height: 40)
-    }
-}
-
-// MARK: - Speaker Distribution View
-struct SpeakerDistributionView: View {
-    let speakers: [SpeakerData]
-    
-    var body: some View {
-        HStack(spacing: 8) {
-            // Avatars
-            HStack(spacing: -8) {
-                ForEach(speakers.prefix(4)) { speaker in
-                    Circle()
-                        .fill(speaker.color)
-                        .frame(width: 24, height: 24)
-                        .overlay(
-                            Text(String(speaker.name.prefix(1)))
-                                .font(.system(size: 10, weight: .bold))
-                                .foregroundColor(.white)
-                        )
-                        .overlay(Circle().stroke(Color.hemoryCard, lineWidth: 2))
-                }
-            }
-            
-            // Distribution bar
-            GeometryReader { geo in
-                HStack(spacing: 0) {
-                    ForEach(speakers) { speaker in
-                        Rectangle()
-                            .fill(speaker.color)
-                            .frame(width: geo.size.width * CGFloat(speaker.percent) / 100)
-                    }
-                }
-                .cornerRadius(2)
-            }
-            .frame(height: 6)
-            .background(Color.hemoryGray800)
-            .cornerRadius(2)
-        }
-    }
-}
-
-// MARK: - Speaker Data Model
-struct SpeakerData: Identifiable {
-    let id = UUID()
-    let name: String
-    let color: Color
-    let percent: Int
-}
 
 // MARK: - AI Insight Modal
 struct InsightModal: View {
     @Binding var isPresented: Bool
-    let events: [ConversationItem]
+    let segments: [TimelineSegment]
     
     @State private var isLoading = true
     @State private var insight = ""
@@ -665,7 +546,6 @@ struct InsightModal: View {
                 .onTapGesture { isPresented = false }
             
             VStack(spacing: HemorySpacing.md) {
-                // Header
                 HStack {
                     HStack(spacing: 8) {
                         Image(systemName: "sparkles")
@@ -681,7 +561,6 @@ struct InsightModal: View {
                     }
                 }
                 
-                // Content
                 if isLoading {
                     VStack(spacing: 12) {
                         ProgressView()
@@ -698,7 +577,6 @@ struct InsightModal: View {
                         .multilineTextAlignment(.leading)
                 }
                 
-                // Button
                 Button {
                     isPresented = false
                 } label: {
@@ -723,7 +601,7 @@ struct InsightModal: View {
     
     private func generateInsight() {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-            let completedCount = events.filter { !$0.isScheduled }.count
+            let completedCount = segments.filter { $0.status == .processed }.count
             let hour = Calendar.current.component(.hour, from: Date())
             let minute = Calendar.current.component(.minute, from: Date())
             
@@ -749,140 +627,7 @@ struct InsightModal: View {
     }
 }
 
-// MARK: - Schedule Modal (预约弹窗)
-struct ScheduleModal: View {
-    @Binding var isPresented: Bool
-    var selectedHour: Int = 9
-    var onConfirm: (String, Bool) -> Void = { _, _ in }
-    
-    @State private var title: String = ""
-    @State private var isAutoRecord: Bool = false
-    
-    private var startTime: String { String(format: "%02d:00", selectedHour) }
-    private var endTime: String { String(format: "%02d:00", selectedHour + 1) }
-    
-    private var dateString: String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "zh_CN")
-        formatter.dateFormat = "yyyy年M月d日"
-        return formatter.string(from: Date())
-    }
-    
-    var body: some View {
-        ZStack {
-            Color.black.opacity(0.6)
-                .ignoresSafeArea()
-                .onTapGesture { isPresented = false }
-            
-            VStack(spacing: HemorySpacing.lg) {
-                // Header
-                HStack {
-                    HStack(spacing: 8) {
-                        Image(systemName: "bell.fill").foregroundColor(.hemoryBlue)
-                        Text("新建录音预约").font(HemoryFont.headline()).foregroundColor(.white)
-                    }
-                    Spacer()
-                    Button { isPresented = false } label: {
-                        Image(systemName: "xmark").foregroundColor(.hemoryGray500)
-                    }
-                }
-                
-                // Date
-                HStack(spacing: 6) {
-                    Image(systemName: "clock").font(.system(size: 12))
-                    Text(dateString).font(HemoryFont.caption())
-                }
-                .foregroundColor(.hemoryGray400)
-                
-                // Title Input
-                TextField("输入想法，例如：'和设计聊聊配色'...", text: $title)
-                    .font(HemoryFont.body())
-                    .foregroundColor(.white)
-                    .padding()
-                    .background(Color.hemoryGray800)
-                    .cornerRadius(HemoryRadius.md)
-                
-                // Time Setting
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("时间设定").font(HemoryFont.small()).foregroundColor(.hemoryGray500)
-                    HStack(spacing: 12) {
-                        timeBox(time: startTime)
-                        Text("-").foregroundColor(.hemoryGray600)
-                        timeBox(time: endTime)
-                    }
-                }
-                
-                // Repeat Setting
-                HStack {
-                    Text("重复预约").font(HemoryFont.body()).foregroundColor(.hemoryGray300)
-                    Spacer()
-                    HStack(spacing: 4) {
-                        Text("永不").font(HemoryFont.small()).foregroundColor(.hemoryGray500)
-                        Image(systemName: "chevron.right").font(.system(size: 10)).foregroundColor(.hemoryGray500)
-                    }
-                }
-                .padding(.vertical, HemorySpacing.sm)
-                
-                // Auto Record Toggle
-                HStack {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("设备自动录音").font(HemoryFont.body()).foregroundColor(.white)
-                        Text("查看支持的设备").font(HemoryFont.small()).foregroundColor(.hemoryBlue)
-                    }
-                    Spacer()
-                    Toggle("", isOn: $isAutoRecord).labelsHidden().tint(.white)
-                }
-                .padding(.vertical, HemorySpacing.sm)
-                
-                // Buttons
-                HStack(spacing: 12) {
-                    Button { isPresented = false } label: {
-                        Text("取消")
-                            .font(HemoryFont.body())
-                            .foregroundColor(.hemoryGray300)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 48)
-                            .background(Color.hemoryGray800)
-                            .cornerRadius(HemoryRadius.md)
-                    }
-                    
-                    Button {
-                        let finalTitle = title.isEmpty ? "新会议预约" : title
-                        onConfirm(finalTitle, isAutoRecord)
-                        isPresented = false
-                    } label: {
-                        Text("确认预约")
-                            .font(HemoryFont.body())
-                            .fontWeight(.semibold)
-                            .foregroundColor(.white)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 48)
-                            .background(Color.hemoryBlue)
-                            .cornerRadius(HemoryRadius.md)
-                            .shadow(color: .hemoryBlue.opacity(0.4), radius: 12)
-                    }
-                }
-            }
-            .padding(HemorySpacing.lg)
-            .background(Color(hex: "151520"))
-            .cornerRadius(HemoryRadius.xl)
-            .padding(.horizontal, HemorySpacing.lg)
-        }
-    }
-    
-    private func timeBox(time: String) -> some View {
-        HStack {
-            Text(time).font(.system(size: 16, design: .monospaced)).foregroundColor(.white)
-            Spacer()
-            Image(systemName: "clock").font(.system(size: 12)).foregroundColor(.hemoryGray500)
-        }
-        .padding()
-        .background(Color.hemoryGray800)
-        .cornerRadius(HemoryRadius.md)
-    }
-}
-
-// MARK: - Conversation Item Model
+// MARK: - Conversation Item Model (used by DetailView)
 struct ConversationItem: Identifiable {
     let id = UUID()
     let title: String
@@ -945,6 +690,13 @@ struct ConversationItem: Identifiable {
             coreTakeaways: ["散热板面积需扩大 15%", "天线位置需避开金属中框", "电池堆叠方案需在下周二前完成"]
         )
     ]
+}
+
+struct SpeakerData: Identifiable {
+    let id = UUID()
+    let name: String
+    let color: Color
+    let percent: Int
 }
 
 #Preview {
