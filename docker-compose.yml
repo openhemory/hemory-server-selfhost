@@ -1,0 +1,31 @@
+# Hemory 私有部署
+# 用法: cp .env.deploy.example .env.deploy && 编辑 .env.deploy && docker compose up -d
+
+services:
+  vault:
+    image: projecthemory/hemory-vault:latest
+    build:
+      context: ./vault
+    ports:
+      - "${VAULT_PORT:-8034}:8034"
+    volumes:
+      - ${VAULT_DATA_PATH:-~/.hemory/vault}:/data/vault
+    env_file:
+      - .env.deploy
+    environment:
+      - HEMORY_VAULT_VAULT_DATA_PATH=/data/vault
+    restart: unless-stopped
+
+  worker:
+    image: projecthemory/hemory-worker:latest
+    build:
+      context: ./worker
+    ports:
+      - "${WORKER_PORT:-8035}:8035"
+    env_file:
+      - .env.deploy
+    environment:
+      - HEMORY_WORKER_VAULT_URL=http://vault:8034
+    depends_on:
+      - vault
+    restart: unless-stopped
