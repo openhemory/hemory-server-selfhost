@@ -424,6 +424,38 @@ class RedisService:
                 break
         return results
 
+    # ── User-Vault Binding 管理 ──────────────────────────────────────
+
+    def store_user_vault_binding(self, user_id: str, vault_id: str, bound_at: str,
+                                  source: str, vault_name: str | None = None) -> None:
+        """存储用户-Vault 绑定关系（无 TTL，永久保存）"""
+        key = f"user_vault_binding:{user_id}"
+        mapping = {
+            "vault_id": vault_id,
+            "bound_at": bound_at,
+            "source": source,
+            "vault_name": vault_name or "",
+        }
+        self.client.hset(key, mapping=mapping)
+        logger.info("User-vault binding stored in Redis: user_id=%s, vault_id=%s", user_id[:16], vault_id[:16])
+
+    def get_user_vault_binding(self, user_id: str) -> Dict[str, Any] | None:
+        """查询用户-Vault 绑定关系"""
+        key = f"user_vault_binding:{user_id}"
+        data = self.client.hgetall(key)
+        if not data:
+            return None
+        parsed = dict(data)
+        if parsed.get("vault_name") == "":
+            parsed["vault_name"] = None
+        return parsed
+
+    def delete_user_vault_binding(self, user_id: str) -> None:
+        """删除用户-Vault 绑定关系"""
+        key = f"user_vault_binding:{user_id}"
+        self.client.delete(key)
+        logger.info("User-vault binding deleted from Redis: user_id=%s", user_id[:16])
+
     def cache_vault_health(self, vault_id: str, endpoint_url: str, healthy: bool) -> None:
         """缓存 Vault endpoint 健康探测结果（30 秒 TTL）"""
         import hashlib

@@ -23,7 +23,8 @@ class WatchConnectivityService: NSObject, ObservableObject {
         accessToken: String,
         refreshToken: String,
         userId: String?,
-        vaultEndpoint: String?
+        vaultEndpoint: String?,
+        bound: Bool?
     )?
     
     // MARK: - Published State
@@ -73,23 +74,24 @@ class WatchConnectivityService: NSObject, ObservableObject {
         accessToken: String,
         refreshToken: String,
         userId: String? = nil,
-        vaultEndpoint: String? = nil
+        vaultEndpoint: String? = nil,
+        bound: Bool? = nil
     ) {
         guard let session = session else {
             print("[WatchSync] No session, caching token sync for retry")
-            pendingTokenSync = (accessToken, refreshToken, userId, vaultEndpoint)
+            pendingTokenSync = (accessToken, refreshToken, userId, vaultEndpoint, bound)
             return
         }
         
         guard session.activationState == .activated else {
             print("[WatchSync] Session not activated, caching token sync for retry")
-            pendingTokenSync = (accessToken, refreshToken, userId, vaultEndpoint)
+            pendingTokenSync = (accessToken, refreshToken, userId, vaultEndpoint, bound)
             return
         }
         
         guard session.isPaired && session.isWatchAppInstalled else {
             print("[WatchSync] Watch not available yet, caching token sync for retry when watch becomes available")
-            pendingTokenSync = (accessToken, refreshToken, userId, vaultEndpoint)
+            pendingTokenSync = (accessToken, refreshToken, userId, vaultEndpoint, bound)
             return
         }
         
@@ -98,15 +100,22 @@ class WatchConnectivityService: NSObject, ObservableObject {
         
         var message: [String: Any] = [
             "action": "syncAuthTokens",
-            "accessToken": accessToken,
-            "refreshToken": refreshToken,
             "timestamp": Date().timeIntervalSince1970
         ]
+        if !accessToken.isEmpty {
+            message["accessToken"] = accessToken
+        }
+        if !refreshToken.isEmpty {
+            message["refreshToken"] = refreshToken
+        }
         if let userId {
             message["userId"] = userId
         }
         if let vaultEndpoint, !vaultEndpoint.isEmpty {
             message["vaultEndpoint"] = vaultEndpoint
+        }
+        if let bound {
+            message["bound"] = bound
         }
         
         if session.isReachable {
@@ -133,7 +142,8 @@ class WatchConnectivityService: NSObject, ObservableObject {
             accessToken: pending.accessToken,
             refreshToken: pending.refreshToken,
             userId: pending.userId,
-            vaultEndpoint: pending.vaultEndpoint
+            vaultEndpoint: pending.vaultEndpoint,
+            bound: pending.bound
         )
     }
     
@@ -167,6 +177,7 @@ class WatchConnectivityService: NSObject, ObservableObject {
         guard let metadata = file.metadata,
               let type = metadata["type"] as? String, type == "watchLog",
               let rawFilename = metadata["filename"] as? String else {
+            print("[WatchSync] Received file transfer but not a watchLog, metadata: \(String(describing: file.metadata))")
             return
         }
         
@@ -192,19 +203,33 @@ class WatchConnectivityService: NSObject, ObservableObject {
             return
         }
         
+        // 检查收到的文件
+        let sourceExists = fm.fileExists(atPath: file.fileURL.path)
+        let sourceSize = (try? fm.attributesOfItem(atPath: file.fileURL.path)[.size] as? Int64) ?? 0
+        print("[WatchSync] Received watch log: \(filename), sourceExists=\(sourceExists), sourceSize=\(sourceSize) bytes, sourcePath=\(file.fileURL.path)")
+        
+        guard sourceExists, sourceSize > 0 else {
+            print("[WatchSync] ERROR: received file is empty or missing")
+            return
+        }
+        
         do {
-            // P1: 使用 replaceItemAt 原子替换，避免先删后移导致旧日志丢失
+            // 原子替换：如果目标文件存在，用新文件替换；否则直接移动
             if fm.fileExists(atPath: destURL.path) {
+                let oldSize = (try? fm.attributesOfItem(atPath: destURL.path)[.size] as? Int64) ?? 0
                 _ = try fm.replaceItemAt(destURL, withItemAt: file.fileURL)
+                print("[WatchSync] Replaced old log: \(filename) (\(oldSize) bytes)")
             } else {
                 try fm.moveItem(at: file.fileURL, to: destURL)
             }
-            print("[WatchSync] Watch log saved: \(filename)")
+            
+            let newSize = (try? fm.attributesOfItem(atPath: destURL.path)[.size] as? Int64) ?? 0
+            print("[WatchSync] Watch log saved: \(filename) (\(newSize) bytes) → \(destURL.path)")
             
             // 清理超过 30 天的旧日志
             cleanupOldWatchLogs(in: logsDir)
             
-            // 发送通知
+            // 发送通知，通知 UI 刷新
             let dateStr = metadata["date"] as? String ?? ""
             DispatchQueue.main.async {
                 NotificationCenter.default.post(

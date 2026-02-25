@@ -96,6 +96,24 @@ final class KeychainService {
         try delete(key: vaultEndpointKey)
     }
     
+    // MARK: - Vault Bound Status
+    
+    private let vaultBoundKey = "vault_bound"
+    
+    func saveVaultBound(_ bound: Bool) throws {
+        let data = Data([bound ? 1 : 0])
+        try save(key: vaultBoundKey, data: data)
+    }
+    
+    func getVaultBound() -> Bool? {
+        guard let data = try? load(key: vaultBoundKey), let byte = data.first else { return nil }
+        return byte == 1
+    }
+    
+    func deleteVaultBound() throws {
+        try delete(key: vaultBoundKey)
+    }
+    
     // MARK: - Clear Auth Tokens (preserves user identity)
     
     /// 仅清空认证 token，保留 Apple User ID 和 user_data（用于离线模式）
@@ -112,6 +130,7 @@ final class KeychainService {
         try deleteRefreshToken()
         try deleteUserData()
         try deleteVaultEndpoint()
+        try deleteVaultBound()
         // 注意：不清空 last_apple_user_id，保留用于离线模式下的用户识别
     }
     

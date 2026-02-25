@@ -77,6 +77,7 @@ struct HemoryApp: App {
                                 BluetoothLogManager.shared.info("App launched, checking for saved device...")
                                 BluetoothManager.shared.tryAutoReconnect()
                             }
+                            Task { await UserConfigService.shared.syncFromVault() }
                         }
                 } else {
                     AuthView()
@@ -108,6 +109,12 @@ struct HemoryApp: App {
             } message: {
                 Text("是否以离线模式浏览本地数据？")
             }
+            .fullScreenCover(isPresented: $appState.showVaultSetupWizard) {
+                VaultSetupWizardView {
+                    appState.isVaultBound = true
+                    appState.showVaultSetupWizard = false
+                }
+            }
         }
     }
 }
@@ -124,11 +131,9 @@ class AppDelegate: NSObject, UIApplicationDelegate {
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
     ) -> Bool {
-        // 安全策略：每次启动清空认证 token，强制用户重新通过 Apple ID 验证
-        // 保留 last_apple_user_id 和 user_data 用于离线模式
-        // Store task reference so AppState can wait for completion before reading auth status
+        // 启动时恢复会话：检查已保存的 token，有效则直接进入
         tokenClearTask = Task {
-            await AuthManager.shared.clearTokensOnLaunch()
+            await AuthManager.shared.restoreSessionOnLaunch()
         }
         
         // Initialize WatchConnectivity in AppDelegate for earliest possible activation
@@ -170,6 +175,8 @@ class AppDelegate: NSObject, UIApplicationDelegate {
 class AppState: ObservableObject {
     @Published var isAuthenticated = false
     @Published var isOfflineMode = false
+    @Published var isVaultBound = false
+    @Published var showVaultSetupWizard = false
     @Published var currentUser: User?
     @Published var globalStatus: GlobalStatus = .idle
     @Published var showNetworkRecoveryPrompt = false  // 网络恢复提示标志
@@ -231,6 +238,11 @@ class AppState: ObservableObject {
         isAuthenticated = await AuthManager.shared.isAuthenticated()
         if isAuthenticated {
             currentUser = await AuthManager.shared.getCurrentUser()
+            isVaultBound = await AuthManager.shared.isVaultBound
+            // 登录成功但未绑定 Vault → 展示向导
+            if !isVaultBound && !isOfflineMode {
+                showVaultSetupWizard = true
+            }
             // 账号切换后重新初始化单例服务
             await reinitializeServices()
         }
@@ -270,7 +282,6 @@ class AppState: ObservableObject {
     /// 重新初始化单例服务（账号切换时调用）
     private func reinitializeServices() async {
         await LocalSearchService.shared.reinitialize()
-        CalendarSyncManager.shared.reinitialize()
         await TaskQueueService.shared.reinitialize()
         await SyncQueueService.shared.reinitialize()
         // TODO: daily-timeline change 完成后启用

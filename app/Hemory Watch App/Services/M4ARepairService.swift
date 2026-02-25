@@ -38,41 +38,50 @@ class M4ARepairService {
     /// 检查文件是否需要修复
     static func needsRepair(_ url: URL) -> Bool {
         guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else {
-            print("🔧 [M4ARepair] needsRepair: cannot read file")
+            LogManager.shared.warning(.recording, "M4ARepair: needsRepair - cannot read file: \(url.lastPathComponent)")
             return false
         }
         if data.count < 100 {
-            print("🔧 [M4ARepair] needsRepair: file too small (\(data.count) bytes)")
+            LogManager.shared.warning(.recording, "M4ARepair: needsRepair - file too small: \(url.lastPathComponent) (\(data.count) bytes)")
             return false
         }
         let atoms = parseTopLevelAtoms(data)
         let types = atoms.map { $0.type }
-        print("🔧 [M4ARepair] needsRepair: \(data.count) bytes, atoms: \(types.joined(separator: ", "))")
+        LogManager.shared.debug(.recording, "M4ARepair: needsRepair - \(url.lastPathComponent): \(data.count) bytes, atoms: \(types.joined(separator: ", "))")
 
         let hasMdat = types.contains("mdat")
         let hasMoov = types.contains("moov")
         let hasFtyp = types.contains("ftyp")
 
-        if hasMdat && !hasMoov { return true }
-        if hasFtyp && !hasMdat && !hasMoov && atoms.count == 1 {
-            if data.count > Int(atoms[0].size) + 1000 { return true }
+        if hasMdat && !hasMoov {
+            LogManager.shared.info(.recording, "M4ARepair: needsRepair - YES (has mdat but no moov): \(url.lastPathComponent)")
+            return true
         }
-        if !hasFtyp && !hasMdat && !hasMoov && data.count > 1000 { return true }
+        if hasFtyp && !hasMdat && !hasMoov && atoms.count == 1 {
+            if data.count > Int(atoms[0].size) + 1000 {
+                LogManager.shared.info(.recording, "M4ARepair: needsRepair - YES (ftyp only, extra data): \(url.lastPathComponent)")
+                return true
+            }
+        }
+        if !hasFtyp && !hasMdat && !hasMoov && data.count > 1000 {
+            LogManager.shared.info(.recording, "M4ARepair: needsRepair - YES (no recognized atoms): \(url.lastPathComponent)")
+            return true
+        }
 
-        print("🔧 [M4ARepair] needsRepair: no repair needed")
+        LogManager.shared.debug(.recording, "M4ARepair: needsRepair - NO: \(url.lastPathComponent)")
         return false
     }
 
     /// 修复损坏的 M4A 文件
     static func repair(_ url: URL) -> URL? {
-        print("🔧 [M4ARepair] Repairing: \(url.lastPathComponent)")
+        LogManager.shared.info(.recording, "M4ARepair: repair starting for \(url.lastPathComponent)")
         guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else {
-            print("❌ [M4ARepair] Cannot read file")
+            LogManager.shared.error(.recording, "M4ARepair: repair - cannot read file: \(url.lastPathComponent)")
             return nil
         }
         let atoms = parseTopLevelAtoms(data)
         if atoms.contains(where: { $0.type == "moov" }) {
-            print("ℹ️ [M4ARepair] Already has moov, skipping")
+            LogManager.shared.info(.recording, "M4ARepair: repair - already has moov, skipping: \(url.lastPathComponent)")
             return url
         }
 
@@ -82,66 +91,87 @@ class M4ARepairService {
         // 策略1: 检查是否有 ADTS sidecar 文件
         let sidecarURL = sidecarURLFor(url)
         if FileManager.default.fileExists(atPath: sidecarURL.path) {
-            print("🔧 [M4ARepair] Found ADTS sidecar: \(sidecarURL.lastPathComponent)")
-            if repairFromSidecar(sidecarURL: sidecarURL, outputURL: repairedURL),
-               isPlayable(repairedURL) {
-                print("✅ [M4ARepair] Sidecar repair successful")
-                cleanupSidecar(sidecarURL)
-                return replaceOriginal(url: url, repairedURL: repairedURL)
+            let result: URL? = autoreleasepool {
+                let sidecarSize = (try? FileManager.default.attributesOfItem(atPath: sidecarURL.path)[.size] as? Int64) ?? 0
+                LogManager.shared.info(.recording, "M4ARepair: found ADTS sidecar: \(sidecarURL.lastPathComponent) (\(sidecarSize) bytes)")
+                if repairFromSidecar(sidecarURL: sidecarURL, outputURL: repairedURL),
+                   isPlayable(repairedURL) {
+                    LogManager.shared.info(.recording, "M4ARepair: sidecar repair SUCCESS for \(url.lastPathComponent)")
+                    cleanupSidecar(sidecarURL)
+                    return replaceOriginal(url: url, repairedURL: repairedURL)
+                }
+                try? FileManager.default.removeItem(at: repairedURL)
+                LogManager.shared.warning(.recording, "M4ARepair: sidecar repair FAILED for \(url.lastPathComponent), trying other methods")
+                return nil
             }
-            try? FileManager.default.removeItem(at: repairedURL)
-            print("⚠️ [M4ARepair] Sidecar repair failed, trying other methods")
+            if let result { return result }
         }
 
         let rawAAC = extractRawAAC(from: data, atoms: atoms)
         guard rawAAC.count > 100 else {
-            print("❌ [M4ARepair] Raw AAC too small: \(rawAAC.count) bytes")
+            LogManager.shared.error(.recording, "M4ARepair: raw AAC too small: \(rawAAC.count) bytes, cannot repair \(url.lastPathComponent)")
             return nil
         }
-        print("🔧 [M4ARepair] Extracted \(rawAAC.count) bytes raw AAC")
+        LogManager.shared.info(.recording, "M4ARepair: extracted \(rawAAC.count) bytes raw AAC from \(url.lastPathComponent)")
 
         // 策略2: 如果 mdat 中数据恰好是 ADTS 格式，用 AVAudioFile 转码
-        if repairViaADTS(rawAAC: rawAAC, outputURL: repairedURL), isPlayable(repairedURL) {
-            print("✅ [M4ARepair] ADTS repair successful")
-            cleanupSidecar(sidecarURL)
-            return replaceOriginal(url: url, repairedURL: repairedURL)
+        let adtsResult: URL? = autoreleasepool {
+            if repairViaADTS(rawAAC: rawAAC, outputURL: repairedURL), isPlayable(repairedURL) {
+                LogManager.shared.info(.recording, "M4ARepair: ADTS repair SUCCESS for \(url.lastPathComponent)")
+                cleanupSidecar(sidecarURL)
+                return replaceOriginal(url: url, repairedURL: repairedURL)
+            }
+            try? FileManager.default.removeItem(at: repairedURL)
+            return nil
         }
-        try? FileManager.default.removeItem(at: repairedURL)
+        if let adtsResult { return adtsResult }
 
         // 策略3: 使用 sidecar 帧索引构建精确 moov
         if let frameSizes = readFrameIndex(for: url) {
-            print("🔧 [M4ARepair] Found frame index with \(frameSizes.count) entries")
-            if repairWithFrameIndex(rawAAC: rawAAC, frameSizes: frameSizes, atoms: atoms,
-                                     originalData: data, outputURL: repairedURL),
+            let indexResult: URL? = autoreleasepool {
+                LogManager.shared.info(.recording, "M4ARepair: found frame index with \(frameSizes.count) entries for \(url.lastPathComponent)")
+                if repairWithFrameIndex(rawAAC: rawAAC, frameSizes: frameSizes, atoms: atoms,
+                                         originalData: data, outputURL: repairedURL),
+                   isPlayable(repairedURL) {
+                    LogManager.shared.info(.recording, "M4ARepair: frame index repair SUCCESS for \(url.lastPathComponent)")
+                    cleanupFrameIndex(for: url)
+                    cleanupSidecar(sidecarURL)
+                    return replaceOriginal(url: url, repairedURL: repairedURL)
+                }
+                try? FileManager.default.removeItem(at: repairedURL)
+                return nil
+            }
+            if let indexResult { return indexResult }
+        }
+
+        // 策略4: 手动构建 moov（平均帧大小估算）— 严格验证
+        let estResult: URL? = autoreleasepool {
+            if repairViaEstimatedMoov(rawAAC: rawAAC, atoms: atoms, originalData: data, outputURL: repairedURL),
                isPlayable(repairedURL) {
-                print("✅ [M4ARepair] Frame index repair successful")
+                LogManager.shared.info(.recording, "M4ARepair: estimated moov repair SUCCESS for \(url.lastPathComponent)")
                 cleanupFrameIndex(for: url)
                 cleanupSidecar(sidecarURL)
                 return replaceOriginal(url: url, repairedURL: repairedURL)
             }
             try? FileManager.default.removeItem(at: repairedURL)
+            return nil
         }
-
-        // 策略4: 手动构建 moov（平均帧大小估算）— 严格验证
-        if repairViaEstimatedMoov(rawAAC: rawAAC, atoms: atoms, originalData: data, outputURL: repairedURL),
-           isPlayable(repairedURL) {
-            print("✅ [M4ARepair] Estimated moov repair successful")
-            cleanupFrameIndex(for: url)
-            cleanupSidecar(sidecarURL)
-            return replaceOriginal(url: url, repairedURL: repairedURL)
-        }
-        try? FileManager.default.removeItem(at: repairedURL)
+        if let estResult { return estResult }
 
         // 策略5: 降级修复 — 即使不完美也保留文件
-        print("⚠️ [M4ARepair] Strict repair failed, trying lenient mode...")
-        if repairViaEstimatedMoov(rawAAC: rawAAC, atoms: atoms, originalData: data, outputURL: repairedURL) {
-            print("⚠️ [M4ARepair] Lenient repair completed (may have playback issues)")
-            cleanupFrameIndex(for: url)
-            cleanupSidecar(sidecarURL)
-            return replaceOriginal(url: url, repairedURL: repairedURL)
+        LogManager.shared.warning(.recording, "M4ARepair: strict repair failed for \(url.lastPathComponent), trying lenient mode...")
+        let lenientResult: URL? = autoreleasepool {
+            if repairViaEstimatedMoov(rawAAC: rawAAC, atoms: atoms, originalData: data, outputURL: repairedURL) {
+                LogManager.shared.warning(.recording, "M4ARepair: lenient repair completed for \(url.lastPathComponent) (may have playback issues)")
+                cleanupFrameIndex(for: url)
+                cleanupSidecar(sidecarURL)
+                return replaceOriginal(url: url, repairedURL: repairedURL)
+            }
+            return nil
         }
+        if let lenientResult { return lenientResult }
 
-        print("❌ [M4ARepair] All repair methods failed, discarding")
+        LogManager.shared.error(.recording, "M4ARepair: ALL repair methods FAILED for \(url.lastPathComponent) (\(data.count) bytes), DISCARDING")
         try? FileManager.default.removeItem(at: repairedURL)
         return nil
     }
@@ -212,9 +242,10 @@ class M4ARepairService {
                 try inputFile.read(into: buf)
                 try outputFile.write(from: buf)
             }
+            LogManager.shared.debug(.recording, "M4ARepair: repairFromSidecar - converted \(inputFile.length) frames")
             return true
         } catch {
-            print("❌ [M4ARepair] Sidecar convert error: \(error)")
+            LogManager.shared.error(.recording, "M4ARepair: repairFromSidecar error: \(error.localizedDescription)")
             return false
         }
     }
@@ -224,7 +255,7 @@ class M4ARepairService {
         guard rawAAC.count > 2, rawAAC[0] == 0xFF, (rawAAC[1] & 0xF0) == 0xF0 else {
             return false
         }
-        print("🔧 [M4ARepair] Data is ADTS format, converting via AVAudioFile")
+        LogManager.shared.debug(.recording, "M4ARepair: repairViaADTS - data is ADTS format (\(rawAAC.count) bytes), converting via AVAudioFile")
         let tempURL = outputURL.deletingLastPathComponent().appendingPathComponent("temp_adts.aac")
         defer { try? FileManager.default.removeItem(at: tempURL) }
         do {
@@ -245,9 +276,10 @@ class M4ARepairService {
                 try inputFile.read(into: buf)
                 try outputFile.write(from: buf)
             }
+            LogManager.shared.debug(.recording, "M4ARepair: repairViaADTS - converted \(inputFile.length) frames")
             return true
         } catch {
-            print("❌ [M4ARepair] ADTS convert error: \(error)")
+            LogManager.shared.error(.recording, "M4ARepair: repairViaADTS error: \(error.localizedDescription)")
             return false
         }
     }
@@ -261,7 +293,7 @@ class M4ARepairService {
         let indexTotal = frameSizes.reduce(UInt64(0)) { $0 + UInt64($1) }
         let tolerance = Double(abs(Int64(indexTotal) - Int64(rawAAC.count))) / Double(max(rawAAC.count, 1))
         if tolerance > 0.1 {
-            print("⚠️ [M4ARepair] Frame index size mismatch: index=\(indexTotal), mdat=\(rawAAC.count), diff=\(String(format: "%.1f%%", tolerance * 100))")
+            LogManager.shared.warning(.recording, "M4ARepair: frame index size mismatch: index=\(indexTotal), mdat=\(rawAAC.count), diff=\(String(format: "%.1f%%", tolerance * 100))")
         }
 
         return writeRepairedFile(ftyp: ftyp, rawAAC: rawAAC, frameSizes: frameSizes, outputURL: outputURL)
@@ -310,21 +342,24 @@ class M4ARepairService {
         out.append(moov)
         do {
             try out.write(to: outputURL)
+            LogManager.shared.debug(.recording, "M4ARepair: writeRepairedFile - wrote \(out.count) bytes (ftyp=\(ftyp.count), mdat=\(mdat.count), moov=\(moov.count), frames=\(frameCount))")
             return true
         } catch {
-            print("❌ [M4ARepair] Write failed: \(error)")
+            LogManager.shared.error(.recording, "M4ARepair: writeRepairedFile FAILED: \(error.localizedDescription)")
             return false
         }
     }
 
     private static func replaceOriginal(url: URL, repairedURL: URL) -> URL? {
         do {
+            let repairedSize = (try? FileManager.default.attributesOfItem(atPath: repairedURL.path)[.size] as? Int64) ?? 0
+            LogManager.shared.info(.recording, "M4ARepair: replaceOriginal - replacing \(url.lastPathComponent) with repaired file (\(repairedSize) bytes)")
             try FileManager.default.removeItem(at: url)
             try FileManager.default.moveItem(at: repairedURL, to: url)
-            print("✅ [M4ARepair] Replaced original")
+            LogManager.shared.info(.recording, "M4ARepair: replaceOriginal SUCCESS - \(url.lastPathComponent)")
             return url
         } catch {
-            print("⚠️ [M4ARepair] Replace failed: \(error)")
+            LogManager.shared.error(.recording, "M4ARepair: replaceOriginal FAILED: \(error.localizedDescription), keeping repaired at \(repairedURL.lastPathComponent)")
             return repairedURL
         }
     }

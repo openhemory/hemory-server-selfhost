@@ -23,6 +23,7 @@ from app.voiceprint.api import router as voiceprint_router
 from app.summary.api import router as summary_router
 from app.health.api import router as health_router
 from app.vault.api import router as vault_router
+from app.vault.binding_api import router as vault_binding_router
 from app.status.api import router as status_router
 from app.shared.config import load_config
 from app.shared.logger import setup_logger
@@ -55,6 +56,7 @@ app.include_router(agent_router, prefix="/api/v1")
 app.include_router(voiceprint_router, prefix="/api/v1/voiceprint")
 app.include_router(summary_router, prefix="/api/v1")
 app.include_router(vault_router, prefix="/api/v1")
+app.include_router(vault_binding_router, prefix="/api/v1")
 app.include_router(health_router)
 app.include_router(status_router)
 
@@ -83,6 +85,15 @@ async def startup_event():
     logger.info("Hemory Router Application Starting...")
     logger.info(f"Environment: {config.environment}")
     logger.info("=" * 60)
+
+    # 从 SQLite 恢复绑定关系到 Redis
+    from app.shared.binding_store import init_binding_db
+    from app.vault.binding_service import BindingService
+    init_binding_db()
+    try:
+        BindingService().restore_bindings_to_redis()
+    except Exception as e:
+        logger.warning("Failed to restore bindings to Redis (will retry on demand): %s", e)
 
 
 @app.on_event("shutdown")

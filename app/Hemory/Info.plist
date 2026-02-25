@@ -41,6 +41,8 @@
 			</dict>
 		</dict>
 	</dict>
+	<key>NSHealthShareUsageDescription</key>
+	<string>需要读取您的健康数据（心率、步数、睡眠），在时间线上叠加显示，帮助您回顾当时的身体状态。</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>需要使用蓝牙连接录音设备并同步音频文件。</string>
 	<key>NSBluetoothPeripheralUsageDescription</key>

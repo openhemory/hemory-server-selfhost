@@ -78,6 +78,9 @@ class Config(BaseSettings):
     # 显式开关：允许 Vault 注册跳过 SERVICE_TOKEN 校验（仅本地开发用）
     vault_register_no_auth: bool = False
     
+    # Binding 持久化
+    binding_db_path: str = "./data/bindings.db"
+    
     # Status Dashboard 配置
     vault_health_url: str = "http://localhost:8034/health"
     worker_health_url: str = "http://localhost:8035/health"
@@ -257,6 +260,9 @@ def load_config() -> Config:
             else yaml_kwargs.get("vault_register_no_auth", False)
         )
 
+        # Binding 持久化
+        binding_db_path = env("BINDING_DB_PATH", yaml_kwargs.get("binding_db_path", "./data/bindings.db"))
+
         # Status Dashboard 配置
         vault_health_url = env("VAULT_HEALTH_URL", "http://localhost:8034/health")
         worker_health_url = env("WORKER_HEALTH_URL", "http://localhost:8035/health")
@@ -336,6 +342,7 @@ def load_config() -> Config:
             router_public_url=router_public_url,
             service_token=service_token,
             vault_register_no_auth=vault_register_no_auth,
+            binding_db_path=binding_db_path,
             vault_health_url=vault_health_url,
             worker_health_url=worker_health_url,
             status_check_timeout=status_check_timeout,

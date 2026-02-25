@@ -6,6 +6,7 @@
 //
 
 import SwiftUI
+import HealthKit
 
 struct SettingsView: View {
     @Binding var isPresented: Bool
@@ -15,6 +16,14 @@ struct SettingsView: View {
     
     @State private var showRecordingCardSettings = false
     @State private var showWatchLogs = false
+    @State private var showMCPServerShare = false
+    @State private var healthKitAvailable = HKHealthStore.isHealthDataAvailable()
+    @State private var defaultWakeHour: Int = {
+        if let stored = UserDefaults.standard.object(forKey: "timeline.defaultWakeHour") as? Int {
+            return stored
+        }
+        return 7
+    }()
     
     enum SyncStatus {
         case synced, syncing, conflict, error
@@ -48,6 +57,7 @@ struct SettingsView: View {
     }
     
     var body: some View {
+        NavigationStack {
         ZStack {
             Color.hemoryBackground.ignoresSafeArea()
             
@@ -60,6 +70,9 @@ struct SettingsView: View {
                         accountSection
                         deviceSection
                         dataSection
+                        if healthKitAvailable {
+                            healthSection
+                        }
                         calendarSection
                         otherSection
                     }
@@ -68,7 +81,11 @@ struct SettingsView: View {
                 }
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .ignoresSafeArea()
         .transition(.move(edge: .trailing))
+        .toolbar(.hidden, for: .navigationBar)
+        }
     }
     
     // MARK: - Header
@@ -253,6 +270,48 @@ struct SettingsView: View {
                         title: "备份与恢复",
                         subtitle: "上次备份: 3天前"
                     )
+                    
+                    Divider().background(Color.hemoryGray800).padding(.horizontal, HemorySpacing.md)
+                    
+                    // MCP 服务器
+                    Button {
+                        showMCPServerShare = true
+                    } label: {
+                        SettingsRow(
+                            icon: "server.rack",
+                            iconColor: .hemoryPurple,
+                            title: "MCP 服务器",
+                            subtitle: "AI 工具数据访问"
+                        )
+                    }
+                }
+            }
+        }
+        .sheet(isPresented: $showMCPServerShare) {
+            MCPServerShareView()
+        }
+    }
+    
+    // MARK: - Health Section
+    private var healthSection: some View {
+        VStack(alignment: .leading, spacing: HemorySpacing.sm) {
+            Text("健康")
+                .font(HemoryFont.small())
+                .foregroundColor(.hemoryGray500)
+                .padding(.horizontal, 4)
+            
+            CardView(padding: 0) {
+                Button {
+                    if let url = URL(string: UIApplication.openSettingsURLString) {
+                        UIApplication.shared.open(url)
+                    }
+                } label: {
+                    SettingsRow(
+                        icon: "heart.fill",
+                        iconColor: .hemoryRed,
+                        title: "健康数据权限",
+                        subtitle: "在时间线上叠加心率、步数、睡眠"
+                    )
                 }
             }
         }
@@ -267,16 +326,51 @@ struct SettingsView: View {
                 .padding(.horizontal, 4)
             
             CardView(padding: 0) {
-                NavigationLink(destination: CalendarSourceView()) {
-                    SettingsRow(
-                        icon: "calendar",
-                        iconColor: .orange,
-                        title: "日历源管理",
-                        subtitle: "管理日历源和订阅"
-                    )
+                VStack(spacing: 0) {
+                    NavigationLink(destination: CalendarSourcePickerView()) {
+                        SettingsRow(
+                            icon: "calendar",
+                            iconColor: .orange,
+                            title: "日历源管理",
+                            subtitle: calendarSubtitle
+                        )
+                    }
+                    
+                    Divider().padding(.leading, 44)
+                    
+                    HStack {
+                        Image(systemName: "sunrise.fill")
+                            .font(.system(size: 16))
+                            .foregroundColor(.yellow)
+                            .frame(width: 28, height: 28)
+                        
+                        Text("默认起床时间")
+                            .font(HemoryFont.body())
+                            .foregroundColor(.white)
+                        
+                        Spacer()
+                        
+                        Picker("", selection: $defaultWakeHour) {
+                            ForEach(0...23, id: \.self) { hour in
+                                Text(String(format: "%02d:00", hour)).tag(hour)
+                            }
+                        }
+                        .pickerStyle(.menu)
+                        .tint(.hemoryGray400)
+                    }
+                    .padding(.horizontal, HemorySpacing.md)
+                    .padding(.vertical, 12)
                 }
             }
+            .onChange(of: defaultWakeHour) { _, newValue in
+                Task { await UserConfigService.shared.setDefaultWakeHour(newValue) }
+            }
         }
+    }
+    
+    private var calendarSubtitle: String {
+        let count = UserDefaults.standard.stringArray(forKey: "calendar.selectedIDs")?.count ?? 0
+        return count > 0 ? "已选 \(count) 个日历" : "选择要叠加的日历"
     }
     
     // MARK: - Other Section

@@ -74,3 +74,31 @@ class VaultEndpointListResponse(CamelModel):
     endpoints: list[VaultEndpointItem] = Field(default_factory=list)
     registered_at: Optional[str] = Field(None, description="Registration timestamp (ISO 8601)")
     fallback_url: str = Field(..., description="Fallback vault URL from config")
+    bound: bool = Field(False, description="Whether user is bound to a vault")
+
+
+# --- Binding Request/Response ---
+
+class VaultBindRequest(CamelModel):
+    """Vault binding request body."""
+    vault_id: Optional[str] = Field(None, description="Vault ID (required for self_hosted)")
+    claim_token: Optional[str] = Field(None, description="Claim token from QR code (required for self_hosted)")
+    source: str = Field(..., description="Binding source: self_hosted | saas")
+
+
+class VaultBindResponse(CamelModel):
+    """Vault binding response."""
+    bound: bool = Field(True)
+    vault_id: str = Field(..., description="Bound vault ID")
+    vault_name: Optional[str] = Field(None, description="Vault display name")
+    source: str = Field(..., description="Binding source")
+    vault_endpoint: Optional[str] = Field(None, description="Preferred vault endpoint URL")
+
+
+class VaultBindingStatusResponse(CamelModel):
+    """Vault binding status query response."""
+    bound: bool = Field(..., description="Whether user is bound")
+    vault_id: Optional[str] = Field(None, description="Bound vault ID")
+    vault_name: Optional[str] = Field(None, description="Vault display name")
+    source: Optional[str] = Field(None, description="Binding source")
+    bound_at: Optional[str] = Field(None, description="Binding timestamp (ISO 8601)")

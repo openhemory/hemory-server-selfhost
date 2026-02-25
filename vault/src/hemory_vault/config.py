@@ -153,7 +153,21 @@ class VaultConfig(BaseSettings):
     )
     router_public_url: str = Field(
         default="https://hemory.net",
-        description="Router public URL for constructing tunnel endpoint (https://hemory.net/vault/{vaultId})",
+        description="Router public URL (legacy). Tunnel endpoint now uses https://{vault_id[-12:]}.hemory.net",
+    )
+
+    # --- Admin / Claim ---
+    admin_password: Optional[str] = Field(
+        default=None,
+        description="Admin password for claim management page (HTTP Basic Auth). None = admin disabled.",
+    )
+    vault_name: str = Field(
+        default="Hemory Vault",
+        description="Human-readable vault display name (shown in QR claim flow)",
+    )
+    claim_token_ttl: int = Field(
+        default=300,
+        description="Claim token TTL in seconds (default 5 minutes)",
     )
 
 

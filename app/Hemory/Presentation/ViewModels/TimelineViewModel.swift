@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import HealthKit
 import os.log
 
 @MainActor
@@ -16,10 +17,116 @@ class TimelineViewModel: ObservableObject {
     @Published var isOffline = false
     @Published var rangeSummaries: [String: TimelineRangeSummary] = [:]
     
+    // MARK: - Health Data
+    @Published var healthData: HealthDayData = .empty
+    @Published var isHealthKitAvailable: Bool = false
+    @Published var showHeartRate: Bool = UserDefaults.standard.object(forKey: "healthOverlay.heartRate") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(showHeartRate, forKey: "healthOverlay.heartRate") }
+    }
+    @Published var showStepCount: Bool = UserDefaults.standard.object(forKey: "healthOverlay.stepCount") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(showStepCount, forKey: "healthOverlay.stepCount") }
+    }
+    @Published var showSleep: Bool = UserDefaults.standard.object(forKey: "healthOverlay.sleep") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(showSleep, forKey: "healthOverlay.sleep") }
+    }
+    
+    // MARK: - Calendar Data
+    @Published var calendarEvents: [CalendarEvent] = []
+    @Published var isCalendarAuthorized: Bool = false
+    @Published var showCalendar: Bool = UserDefaults.standard.object(forKey: "calendarOverlay.enabled") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(showCalendar, forKey: "calendarOverlay.enabled") }
+    }
+    
     private var isLoadingInProgress = false
     private var loadGeneration: UInt64 = 0
+    private var wakeHourObserver: Any?
     
     private let logger = Logger(subsystem: "app.hemory", category: "TimelineVM")
+    
+    init() {
+        wakeHourObserver = NotificationCenter.default.addObserver(
+            forName: .defaultWakeHourChanged, object: nil, queue: .main
+        ) { [weak self] notification in
+            if let hour = notification.userInfo?["hour"] as? Int {
+                self?.defaultWakeHour = hour
+            }
+        }
+    }
+    
+    deinit {
+        if let observer = wakeHourObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+    }
+    
+    var hasHealthData: Bool {
+        !healthData.heartRates.isEmpty || healthData.totalSteps > 0 || !healthData.sleepSamples.isEmpty
+    }
+    
+    /// 默认起床时间（小时），用户可在设置中调整
+    static let defaultWakeHourKey = "timeline.defaultWakeHour"
+    @Published var defaultWakeHour: Int = {
+        if let stored = UserDefaults.standard.object(forKey: TimelineViewModel.defaultWakeHourKey) as? Int {
+            return stored
+        }
+        return 7
+    }()
+    
+    /// 起床时间（小时）：优先取睡眠数据中的 wakeTime，否则用默认值
+    var wakeUpHour: Int {
+        if let wakeTime = healthData.wakeTime {
+            return Calendar.current.component(.hour, from: wakeTime)
+        }
+        return defaultWakeHour
+    }
+    
+    /// 录音覆盖率 = 录音总时长 / (24h - 睡眠时间)
+    var coveragePercentage: Int {
+        let awakeMinutes = max(24 * 60 - healthData.estimatedSleepMinutes, 1)
+        let recordingMinutes = totalDurationMs / 60000
+        return min(Int(Double(recordingMinutes) / Double(awakeMinutes) * 100), 100)
+    }
+    
+    /// 睡眠显示用样本：合并为连续块，0点到起床时间无数据时显示占位块
+    var sleepDisplaySamples: [SleepSample] {
+        let cal = Calendar.current
+        guard let dayDate = Self.dateFormatter.date(from: healthData.date.isEmpty ? dateString : healthData.date) else { return [] }
+        let dayStart = cal.startOfDay(for: dayDate)
+        guard let wakeAM = cal.date(bySettingHour: defaultWakeHour, minute: 0, second: 0, of: dayDate) else { return [] }
+        
+        var result: [SleepSample] = []
+        
+        if !healthData.sleepSamples.isEmpty {
+            result = mergeSleepSamples(healthData.sleepSamples)
+        }
+        
+        // 检查 0点到起床时间是否有实际睡眠数据覆盖
+        let hasMorningSleep = result.contains { sample in
+            sample.startDate < wakeAM && sample.endDate > dayStart
+        }
+        
+        if !hasMorningSleep {
+            // 0点到起床时间无数据，插入占位块
+            result.insert(SleepSample(startDate: dayStart, endDate: wakeAM, stage: .asleepCore, isFallback: true), at: 0)
+        }
+        
+        return result
+    }
+    
+    /// 将相邻/重叠的睡眠片段合并为连续大块
+    private func mergeSleepSamples(_ samples: [SleepSample]) -> [SleepSample] {
+        let sorted = samples.sorted { $0.startDate < $1.startDate }
+        var merged: [SleepSample] = []
+        for sample in sorted {
+            if let last = merged.last, sample.startDate <= last.endDate {
+                let newEnd = max(last.endDate, sample.endDate)
+                merged[merged.count - 1] = SleepSample(startDate: last.startDate, endDate: newEnd, stage: .asleepCore)
+            } else {
+                merged.append(SleepSample(startDate: sample.startDate, endDate: sample.endDate, stage: .asleepCore))
+            }
+        }
+        return merged
+    }
     
     // MARK: - Computed Properties
     
@@ -29,6 +136,30 @@ class TimelineViewModel: ObservableObject {
     
     var segments: [TimelineSegment] {
         timeline?.segments ?? []
+    }
+    
+    /// 前一天跨夜录音在当天的溢出部分（从 00:00 开始）
+    var crossMidnightSegments: [CrossMidnightSegment] {
+        let cal = Calendar.current
+        let dayStart = cal.startOfDay(for: currentDate)
+        
+        guard let yesterday = cal.date(byAdding: .day, value: -1, to: currentDate) else { return [] }
+        let yesterdayString = Self.dateFormatter.string(from: yesterday)
+        guard let yesterdayTimeline = TimelineService.shared.getCachedTimeline(for: yesterdayString) else { return [] }
+        
+        return yesterdayTimeline.segments.compactMap { segment in
+            let endDate = segment.endDate
+            // 录音结束时间在当天 00:00 之后 → 跨夜
+            guard endDate > dayStart else { return nil }
+            let overflowMs = Int(endDate.timeIntervalSince(dayStart) * 1000)
+            guard overflowMs > 0 else { return nil }
+            return CrossMidnightSegment(
+                id: "xmid_\(segment.baseName)",
+                endDate: endDate,
+                durationMs: overflowMs,
+                status: segment.status
+            )
+        }
     }
     
     var sessionCount: Int {
@@ -85,6 +216,9 @@ class TimelineViewModel: ObservableObject {
         
         logger.info("🔄 [loadTimeline] START: date=\(self.dateString) gen=\(myGeneration)")
         
+        // Check HealthKit availability
+        isHealthKitAvailable = await HealthKitService.shared.isAvailable
+        
         // Phase 1: 立即从本地缓存渲染，避免白屏等待
         let cached = TimelineService.shared.getCachedTimeline(for: dateString)
         if let cached {
@@ -95,11 +229,22 @@ class TimelineViewModel: ObservableObject {
             isLoading = true
         }
         
-        // Phase 2: 异步从服务端刷新，叠加最新数据
+        // Check Calendar availability
+        isCalendarAuthorized = await CalendarService.shared.isAuthorized
+        
+        // Phase 2: 并行加载时间线、健康数据和日历事件
+        async let timelineTask: Void = loadTimelineFromServer(generation: myGeneration)
+        async let healthTask: Void = loadHealthData()
+        async let calendarTask: Void = loadCalendarEvents()
+        
+        _ = await (timelineTask, healthTask, calendarTask)
+    }
+    
+    private func loadTimelineFromServer(generation: UInt64) async {
         do {
             let result = try await TimelineService.shared.refreshTimeline(for: dateString)
-            guard myGeneration == loadGeneration else {
-                logger.info("🔄 [loadTimeline] STALE gen=\(myGeneration), discarding")
+            guard generation == loadGeneration else {
+                logger.info("🔄 [loadTimeline] STALE gen=\(generation), discarding")
                 return
             }
             if let result {
@@ -109,12 +254,11 @@ class TimelineViewModel: ObservableObject {
             isLoading = false
             logger.info("🔄 [loadTimeline] ✅ server refresh: segments=\(self.segments.count)")
         } catch {
-            guard myGeneration == loadGeneration else {
-                logger.info("🔄 [loadTimeline] STALE gen=\(myGeneration), discarding error path")
+            guard generation == loadGeneration else {
+                logger.info("🔄 [loadTimeline] STALE gen=\(generation), discarding error path")
                 return
             }
             logger.warning("🔄 [loadTimeline] ⚠️ server failed: \(error.localizedDescription)")
-            // 缓存已在 Phase 1 加载，保持当前状态
             isOffline = timeline != nil
             isLoading = false
             if timeline != nil {
@@ -125,13 +269,40 @@ class TimelineViewModel: ObservableObject {
         }
     }
     
+    private func loadHealthData(forceRefresh: Bool = false) async {
+        guard isHealthKitAvailable else { return }
+        do {
+            try await HealthKitService.shared.requestAuthorization()
+            healthData = await HealthKitService.shared.loadHealthData(for: dateString, forceRefresh: forceRefresh)
+        } catch {
+            logger.warning("🔄 [loadHealthData] ⚠️ failed: \(error.localizedDescription)")
+        }
+    }
+    
+    private func loadCalendarEvents(forceRefresh: Bool = false) async {
+        do {
+            try await CalendarService.shared.requestAuthorization()
+            isCalendarAuthorized = await CalendarService.shared.isAuthorized
+            guard isCalendarAuthorized else { return }
+            calendarEvents = await CalendarService.shared.loadEvents(for: dateString, forceRefresh: forceRefresh)
+        } catch {
+            logger.warning("🔄 [loadCalendarEvents] ⚠️ failed: \(error.localizedDescription)")
+        }
+    }
+    
     func refreshTimeline() async {
         let myGeneration = loadGeneration
         logger.info("🔄 [refreshTimeline] START: date=\(self.dateString) gen=\(myGeneration)")
+        
+        // 并行刷新时间线、健康数据和日历事件
+        async let healthRefresh: Void = loadHealthData(forceRefresh: true)
+        async let calendarRefresh: Void = loadCalendarEvents(forceRefresh: true)
+        
         do {
             if let refreshed = try await TimelineService.shared.refreshTimeline(for: dateString) {
                 guard myGeneration == loadGeneration else {
                     logger.info("🔄 [refreshTimeline] STALE gen=\(myGeneration), discarding")
+                    _ = await (healthRefresh, calendarRefresh)
                     return
                 }
                 timeline = refreshed
@@ -143,23 +314,23 @@ class TimelineViewModel: ObservableObject {
         } catch {
             logger.warning("🔄 [refreshTimeline] ❌ failed: \(error.localizedDescription)")
         }
+        
+        _ = await (healthRefresh, calendarRefresh)
     }
     
     func goToPreviousDay() {
         guard let newDate = Calendar.current.date(byAdding: .day, value: -1, to: currentDate) else { return }
         currentDate = newDate
-        Task { await loadTimeline() }
+        // loadTimeline 由 HomeView.onChange(currentDate) 统一触发，避免双请求
     }
     
     func goToNextDay() {
         guard let newDate = Calendar.current.date(byAdding: .day, value: 1, to: currentDate) else { return }
         currentDate = newDate
-        Task { await loadTimeline() }
     }
     
     func goToDate(_ date: Date) {
         currentDate = date
-        Task { await loadTimeline() }
     }
     
     // MARK: - Range Data (for calendar markers)
@@ -203,4 +374,13 @@ class TimelineViewModel: ObservableObject {
             logger.error("🔨 [rebuildTimeline] ❌ failed: \(error.localizedDescription)")
         }
     }
+}
+
+// MARK: - Cross-Midnight Segment
+
+struct CrossMidnightSegment: Identifiable {
+    let id: String
+    let endDate: Date
+    let durationMs: Int
+    let status: SegmentStatus
 }

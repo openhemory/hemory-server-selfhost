@@ -14,7 +14,6 @@ struct MainView: View {
     @State private var showAskAI = false
     @State private var isRecording = false
     @State private var showSettings = false
-    @State private var showCalendar = false
     @State private var showDebugPanel = false
     
     // 全局状态
@@ -59,8 +58,7 @@ struct MainView: View {
                             conflictCount: $conflictCount,
                             safeAreaTop: safeArea.top,
                             bottomPadding: bottomNavHeight + safeArea.bottom + 20,
-                            onOpenSettings: { showSettings = true },
-                            onOpenCalendar: { showCalendar = true }
+                            onOpenSettings: { showSettings = true }
                         )
                     case .topic:
                         TopicView(
@@ -104,12 +102,6 @@ struct MainView: View {
                         syncStatus: conflictCount > 0 ? .conflict : .synced,
                         conflictCount: conflictCount
                     )
-                }
-                
-                // Calendar View
-                if showCalendar {
-                    CalendarSourceView()
-                        .transition(.move(edge: .trailing))
                 }
                 
                 // Ask AI Modal

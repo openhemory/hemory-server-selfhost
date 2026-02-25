@@ -2,8 +2,8 @@
 //  AuthManager.swift
 //  Hemory
 //
-//  认证管理服务 — 每次启动强制 Apple ID 登录，无自动刷新
-//  安全策略：启动清空 token → 强制 Sign in with Apple → 401 立即登出
+//  认证管理服务 — 持久化 token，启动时自动恢复会话
+//  安全策略：token 有效 → 直接进入；token 过期/缺失 → 要求 Sign in with Apple
 //  离线降级：router 不可用时通过 Face ID 进入离线模式
 //
 
@@ -19,6 +19,13 @@ actor AuthManager {
     
     private var cachedAccessToken: String?
     private var cachedUser: User?
+    private(set) var isVaultBound: Bool = false
+    
+    /// 外部更新绑定状态（绑定成功后调用）
+    func setVaultBound(_ bound: Bool) {
+        isVaultBound = bound
+        try? keychain.saveVaultBound(bound)
+    }
     
     private init() {}
     
@@ -31,6 +38,7 @@ actor AuthManager {
         try? keychain.clearAllAuthData()
         cachedAccessToken = nil
         cachedUser = nil
+        isVaultBound = false
         
         // 通知 UI 层（AppState 监听此通知）
         await MainActor.run {
@@ -40,13 +48,23 @@ actor AuthManager {
     
     // MARK: - Public API
     
-    /// 启动时清空认证 token，保留 Apple User ID 和 user_data（用于离线模式）
-    /// 安全策略：每次 App 冷启动都要求 Apple ID 验证
-    func clearTokensOnLaunch() {
-        logger.info("Clearing auth tokens on app launch (security policy)")
-        try? keychain.clearAuthTokens()
-        cachedAccessToken = nil
-        cachedUser = nil
+    /// 启动时恢复会话：检查已保存的 token 是否有效
+    /// token 有效 → 恢复缓存状态，直接进入主界面
+    /// token 过期/缺失 → 清空 token，要求重新登录
+    func restoreSessionOnLaunch() {
+        if let token = try? keychain.getAccessToken(), !token.isEmpty, !isTokenExpired(token) {
+            logger.info("Valid token found on launch, restoring session")
+            cachedAccessToken = token
+            cachedUser = try? keychain.getUserData()
+            // nil = 迁移用户（从未持久化过），有有效 token 说明之前登录成功，视为已绑定
+            isVaultBound = keychain.getVaultBound() ?? true
+        } else {
+            logger.info("No valid token on launch, requiring login")
+            try? keychain.clearAuthTokens()
+            cachedAccessToken = nil
+            cachedUser = nil
+            isVaultBound = false
+        }
     }
     
     func isAuthenticated() async -> Bool {
@@ -139,9 +157,16 @@ actor AuthManager {
         try keychain.saveAccessToken(response.accessToken)
         cachedAccessToken = response.accessToken
         
+        // 解析绑定状态
+        isVaultBound = response.bound ?? false
+        try? keychain.saveVaultBound(isVaultBound)
+        
         // 缓存 vault endpoint（动态 Vault 地址发现）
+        // bound=true 且 endpoint=nil 时显式删除缓存，防止误投到历史地址
         if let vaultEndpoint = response.vaultEndpoint {
             try? keychain.saveVaultEndpoint(vaultEndpoint)
+        } else if isVaultBound {
+            try? keychain.deleteVaultEndpoint()
         }
         
         let user = User(appleUserId: response.userId, name: name.isEmpty ? nil : name, email: email)
@@ -157,7 +182,8 @@ actor AuthManager {
                 accessToken: response.accessToken,
                 refreshToken: response.refreshToken,
                 userId: response.userId,
-                vaultEndpoint: response.vaultEndpoint
+                vaultEndpoint: response.vaultEndpoint,
+                bound: response.bound
             )
         }
         
@@ -216,14 +242,20 @@ actor AuthManager {
         try? keychain.deleteVaultEndpoint()
         cachedAccessToken = nil
         cachedUser = nil
+        isVaultBound = false
     }
     
     // MARK: - Vault Endpoint
     
-    /// 获取 Vault API 地址（从 Keychain 缓存读取，为空时返回默认值）
-    func getVaultEndpoint() -> String {
+    /// 获取 Vault API 地址（从 Keychain 缓存读取）
+    /// 已绑定用户无缓存时返回 nil（防止数据误投到默认 Vault）
+    /// 未绑定用户无缓存时返回默认地址
+    func getVaultEndpoint() -> String? {
         if let endpoint = try? keychain.getVaultEndpoint(), !endpoint.isEmpty {
             return endpoint
+        }
+        if isVaultBound {
+            return nil
         }
         return "https://hemory.net"
     }
@@ -313,6 +345,7 @@ struct TokenResponse: Codable {
     let expiresIn: Int
     let userId: String
     let vaultEndpoint: String?
+    let bound: Bool?
 }
 
 enum AuthError: Error, LocalizedError, Equatable {

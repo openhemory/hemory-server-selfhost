@@ -21,7 +21,7 @@ actor TimelineService: TimelineRepository {
     
     // MARK: - Vault URL
     
-    private func vaultBaseURL() async -> String {
+    private func vaultBaseURL() async -> String? {
         await AuthManager.shared.getVaultEndpoint()
     }
     
@@ -51,7 +51,10 @@ actor TimelineService: TimelineRepository {
     }
     
     func refreshTimeline(for date: String) async throws -> DailyTimeline? {
-        let baseURL = await vaultBaseURL()
+        guard let baseURL = await vaultBaseURL() else {
+            logger.warning("🌐 [refreshTimeline] ❌ vault endpoint unavailable (bound but offline)")
+            throw TimelineError.invalidURL
+        }
         logger.info("🌐 [refreshTimeline] vaultBaseURL=\(baseURL)")
         
         let token = try await AuthManager.shared.ensureValidToken()
@@ -121,7 +124,10 @@ actor TimelineService: TimelineRepository {
     }
     
     func getTimelineRange(from startDate: String, to endDate: String) async throws -> [TimelineRangeSummary] {
-        let baseURL = await vaultBaseURL()
+        guard let baseURL = await vaultBaseURL() else {
+            logger.warning("🌐 [getTimelineRange] ❌ vault endpoint unavailable")
+            throw TimelineError.invalidURL
+        }
         let token = try await AuthManager.shared.ensureValidToken()
         
         guard let url = URL(string: "\(baseURL)/timeline/range?start=\(startDate)&end=\(endDate)") else {
@@ -166,7 +172,10 @@ actor TimelineService: TimelineRepository {
     }
     
     func rebuildTimeline(for date: String) async throws {
-        let baseURL = await vaultBaseURL()
+        guard let baseURL = await vaultBaseURL() else {
+            logger.warning("🔨 [rebuildTimeline] ❌ vault endpoint unavailable")
+            throw TimelineError.invalidURL
+        }
         let token = try await AuthManager.shared.ensureValidToken()
         
         // Get user ID from keychain

@@ -19,8 +19,15 @@ struct MemoriesListView: View {
     
     // Selected group for detail view
     @State private var selectedGroup: RecordingGroup?
-    // 标记：登录成功后自动同步
-    @State private var pendingSyncAfterLogin = false
+    // 标记：登录成功后自动刷新上传状态
+    @State private var pendingRefreshAfterLogin = false
+    // Wi-Fi Only upload setting
+    @AppStorage("wifiOnlyUpload") private var wifiOnlyUpload = false
+    @State private var showCellularAlert = false
+    // 懒加载：当前显示的录音数量
+    @State private var displayCount: Int = 10
+    /// 每次加载更多的数量
+    private let pageSize: Int = 10
 
     var body: some View {
         ZStack {
@@ -57,9 +64,9 @@ struct MemoriesListView: View {
                 ScrollView {
                     VStack(spacing: 8) {
                         // Refresh button - 刷新前先登录（Tier 3）
-                        Button(action: triggerSync) {
+                        Button(action: triggerRefreshUpload) {
                             HStack(spacing: 6) {
-                                if viewModel.isSyncingUploadStatus {
+                                if viewModel.isRefreshingUploadStatus {
                                     ProgressView()
                                         .progressViewStyle(CircularProgressViewStyle(tint: AuraTheme.lavender))
                                         .scaleEffect(0.7)
@@ -67,7 +74,7 @@ struct MemoriesListView: View {
                                     Image(systemName: "arrow.clockwise")
                                         .font(.system(size: 12, weight: .medium))
                                 }
-                                Text(viewModel.isSyncingUploadStatus ? "Syncing..." : "Sync Upload")
+                                Text(viewModel.isRefreshingUploadStatus ? "Uploading..." : "Upload")
                                     .font(.system(size: 11, weight: .medium))
                             }
                             .foregroundColor(AuraTheme.lavender.opacity(0.9))
@@ -81,7 +88,7 @@ struct MemoriesListView: View {
                             )
                         }
                         .buttonStyle(.plain)
-                        .disabled(viewModel.isSyncingUploadStatus)
+                        .disabled(viewModel.isRefreshingUploadStatus)
                         
                         // 上传进度指示器 — 后台正在上传时显示
                         if uploader.currentUploadFileName != nil {
@@ -145,8 +152,9 @@ struct MemoriesListView: View {
                             .frame(maxWidth: .infinity)
                             .padding(.top, 30)
                         } else {
-                            // Recording groups list
-                            ForEach(viewModel.recordingGroups) { group in
+                            // Recording groups list (懒加载：只显示前 displayCount 条)
+                            let visibleGroups = Array(viewModel.recordingGroups.prefix(displayCount))
+                            ForEach(visibleGroups) { group in
                                 MemoryGroupRow(
                                     group: group,
                                     currentUploadFileName: uploader.currentUploadFileName,
@@ -158,6 +166,29 @@ struct MemoriesListView: View {
                                         viewModel.deleteRecordingGroup(group)
                                     }
                                 )
+                            }
+                            
+                            // "加载更多" 按钮（如果还有未显示的录音）
+                            if displayCount < viewModel.recordingGroups.count {
+                                Button(action: loadMore) {
+                                    HStack(spacing: 6) {
+                                        Image(systemName: "arrow.down.circle")
+                                            .font(.system(size: 12, weight: .medium))
+                                        Text("Load More (\(viewModel.recordingGroups.count - displayCount) left)")
+                                            .font(.system(size: 11, weight: .medium))
+                                    }
+                                    .foregroundColor(AuraTheme.lavender.opacity(0.7))
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 8)
+                                    .background(AuraTheme.lavender.opacity(0.08))
+                                    .cornerRadius(8)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 8)
+                                            .stroke(AuraTheme.lavender.opacity(0.2), lineWidth: 1)
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                                .padding(.top, 4)
                             }
                         }
 
@@ -213,36 +244,57 @@ struct MemoriesListView: View {
             
             // 每次进入列表，如果没有在上传，尝试触发上传队列
             if uploader.currentUploadFileName == nil && !uploader.pendingUploads.isEmpty {
-                triggerSync()
+                triggerRefreshUpload()
             }
         }
         .onChange(of: authState.hasValidToken) { _, hasToken in
-            // 登录成功后自动同步状态，然后触发上传
-            if hasToken && pendingSyncAfterLogin {
-                pendingSyncAfterLogin = false
+            // 登录成功后自动刷新上传状态，然后触发上传
+            if hasToken && pendingRefreshAfterLogin {
+                pendingRefreshAfterLogin = false
                 Task {
-                    await viewModel.syncUploadStatus()
+                    await viewModel.refreshUploadStatus()
                     await MainActor.run {
                         VaultUploader.shared.forceRetryAll()
                     }
                 }
             }
         }
+        .alert("Cellular Upload", isPresented: $showCellularAlert) {
+            Button("Continue") {
+                VaultUploader.shared.allowCellularOnce = true
+                doTriggerUpload()
+            }
+            Button("Cancel", role: .cancel) { }
+        } message: {
+            Text("You're on cellular data. Continue uploading?")
+        }
     }
     
     // MARK: - Helpers
     
-    private func triggerSync() {
-        if authState.requireValidToken(prompt: "登录以同步上传状态") {
+    private func loadMore() {
+        displayCount = min(displayCount + pageSize, viewModel.recordingGroups.count)
+    }
+    
+    private func triggerRefreshUpload() {
+        // Wi-Fi Only 模式下蜂窝网络弹出确认
+        if wifiOnlyUpload && !uploader.isWiFi {
+            showCellularAlert = true
+            return
+        }
+        doTriggerUpload()
+    }
+    
+    private func doTriggerUpload() {
+        if authState.requireValidToken(prompt: "登录以刷新上传状态") {
             Task {
-                await viewModel.syncUploadStatus()
-                // 同步完状态后，触发队列上传
+                await viewModel.refreshUploadStatus()
                 await MainActor.run {
                     VaultUploader.shared.forceRetryAll()
                 }
             }
         } else {
-            pendingSyncAfterLogin = true
+            pendingRefreshAfterLogin = true
         }
     }
     

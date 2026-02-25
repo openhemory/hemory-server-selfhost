@@ -22,7 +22,7 @@ from app.auth.models import (
 from app.auth.services import get_or_create_user
 from app.auth.apple_verifier import get_apple_verifier, AppleServiceError
 from app.vault.models import VaultEndpointListResponse, VaultEndpointItem
-from app.vault.services import get_endpoints_with_health, get_preferred_vault_url
+from app.vault.services import get_endpoints_with_health, get_preferred_vault_url, get_vault_url_for_user
 import uuid
 import hashlib
 import secrets
@@ -181,13 +181,15 @@ async def apple_login(request: AppleLoginRequest):
         
         logger.info(f"Login successful for user: {user_id}")
         
-        # Get preferred vault URL (tunnel > lan > loopback)
-        vault_url, fallback_url = get_preferred_vault_url()
-        vault_endpoint = vault_url if vault_url else fallback_url
+        # Get vault URL for this user (binding-aware)
+        vault_url, fallback_url, is_bound = get_vault_url_for_user(user_id)
+        # Bound user with offline vault: return None to signal client to pause,
+        # never silently redirect to default vault (data isolation)
+        vault_endpoint = vault_url if is_bound else (vault_url if vault_url else fallback_url)
         
         logger.info(
-            "Login successful: user_id=%s, session_id=%s, vault_endpoint=%s (preferred=%s, fallback=%s)",
-            user_id[:16], session_id, vault_endpoint, vault_url, fallback_url,
+            "Login successful: user_id=%s, session_id=%s, vault_endpoint=%s (bound=%s, fallback=%s)",
+            user_id[:16], session_id, vault_endpoint, is_bound, fallback_url,
         )
         
         return TokenResponse(
@@ -197,6 +199,7 @@ async def apple_login(request: AppleLoginRequest):
             expires_in=config.access_token_ttl,
             user_id=user_id,
             vault_endpoint=vault_endpoint,
+            bound=is_bound,
         )
     except Exception as e:
         logger.error(f"Login failed (JWT signing): {type(e).__name__}: {str(e)}")
@@ -271,13 +274,13 @@ async def dev_login(request: DevLoginRequest):
         
         logger.warning(f"Dev login successful for user: {user_id} (LOGIN_MOCK mode)")
         
-        # Get preferred vault URL
-        vault_url, fallback_url = get_preferred_vault_url()
-        vault_endpoint = vault_url if vault_url else fallback_url
+        # Get vault URL for this user (binding-aware)
+        vault_url, fallback_url, is_bound = get_vault_url_for_user(user_id)
+        vault_endpoint = vault_url if is_bound else (vault_url if vault_url else fallback_url)
         
         logger.warning(
-            "Dev login vault endpoint: user_id=%s, session_id=%s, vault_endpoint=%s (preferred=%s, fallback=%s)",
-            user_id[:16], session_id, vault_endpoint, vault_url, fallback_url,
+            "Dev login vault endpoint: user_id=%s, session_id=%s, vault_endpoint=%s (bound=%s, fallback=%s)",
+            user_id[:16], session_id, vault_endpoint, is_bound, fallback_url,
         )
         
         return TokenResponse(
@@ -287,6 +290,7 @@ async def dev_login(request: DevLoginRequest):
             expires_in=config.access_token_ttl,
             user_id=user_id,
             vault_endpoint=vault_endpoint,
+            bound=is_bound,
         )
         
     except Exception as e:
@@ -373,13 +377,13 @@ async def refresh_token(request: RefreshTokenRequest):
         
         logger.info(f"Token refreshed for user: {user_id}")
         
-        # Get preferred vault URL
-        vault_url, fallback_url = get_preferred_vault_url()
-        vault_endpoint = vault_url if vault_url else fallback_url
+        # Get vault URL for this user (binding-aware)
+        vault_url, fallback_url, is_bound = get_vault_url_for_user(user_id)
+        vault_endpoint = vault_url if is_bound else (vault_url if vault_url else fallback_url)
         
         logger.info(
-            "Token refreshed: user_id=%s, session_id=%s, vault_endpoint=%s (preferred=%s, fallback=%s)",
-            user_id[:16], session_id, vault_endpoint, vault_url, fallback_url,
+            "Token refreshed: user_id=%s, session_id=%s, vault_endpoint=%s (bound=%s, fallback=%s)",
+            user_id[:16], session_id, vault_endpoint, is_bound, fallback_url,
         )
         
         return TokenResponse(
@@ -389,6 +393,7 @@ async def refresh_token(request: RefreshTokenRequest):
             expires_in=config.access_token_ttl,
             user_id=user_id,
             vault_endpoint=vault_endpoint,
+            bound=is_bound,
         )
         
     except HTTPException:
@@ -441,20 +446,60 @@ async def get_vault_endpoint(user_id: str = Depends(verify_token)):
     查询当前用户对应的 Vault endpoint 列表
     
     - 需要认证
-    - 返回已注册 Vault 的 endpoint 列表（含健康状态）
-    - 如果无注册 Vault，返回空列表 + fallbackUrl
+    - 优先按用户绑定关系查找 Vault
+    - 如果无绑定或无注册 Vault，返回空列表 + fallbackUrl
     """
     from app.shared.redis import RedisService
+    from app.vault.binding_service import BindingService
     
     logger.info("Vault endpoint query: user_id=%s", user_id[:16])
     
     redis_service = RedisService()
-    registries = redis_service.list_vault_registries()
+    binding_service = BindingService()
     
-    if not registries:
-        # No vault registered
+    # 优先按用户绑定查找 vault_id
+    binding = binding_service.get_user_binding(user_id)
+    if binding:
+        vault_id = binding.get("vault_id")
+
+        # SaaS 用户（saas-default 是虚拟 ID，不在 registry 中）：
+        # 直接返回 default_vault_url 作为唯一 endpoint
+        if vault_id == "saas-default":
+            logger.info(
+                "SaaS user %s bound to saas-default, returning default_vault_url as endpoint",
+                user_id[:16],
+            )
+            return VaultEndpointListResponse(
+                vault_id=vault_id,
+                endpoints=[VaultEndpointItem(url=config.default_vault_url, type="tunnel", healthy=True)],
+                registered_at=None,
+                fallback_url=config.default_vault_url,
+                bound=True,
+            )
+
+        registry = redis_service.get_vault_registry(vault_id)
+        if registry:
+            registered_at = registry.get("registered_at")
+            logger.info(
+                "Found bound vault: user_id=%s, vault_id=%s",
+                user_id[:16], vault_id[:16] if vault_id else "unknown",
+            )
+        else:
+            logger.warning(
+                "User %s bound to vault %s but vault offline, returning fallback",
+                user_id[:16], vault_id[:16] if vault_id else "unknown",
+            )
+            return VaultEndpointListResponse(
+                vault_id=vault_id,
+                endpoints=[],
+                registered_at=None,
+                fallback_url=config.default_vault_url,
+                bound=True,
+            )
+    else:
+        # 未绑定 — 返回空列表
         logger.info(
-            "No vault registered, returning fallback: user_id=%s, fallback=%s",
+            "No vault binding for user, returning fallback: user_id=%s, fallback=%s",
             user_id[:16], config.default_vault_url,
         )
         return VaultEndpointListResponse(
@@ -463,16 +508,6 @@ async def get_vault_endpoint(user_id: str = Depends(verify_token)):
             registered_at=None,
             fallback_url=config.default_vault_url,
         )
-    
-    # Use first registered vault
-    registry = registries[0]
-    vault_id = registry.get("vault_id")
-    registered_at = registry.get("registered_at")
-    
-    logger.info(
-        "Found vault registry: user_id=%s, vault_id=%s, registered_at=%s",
-        user_id[:16], vault_id[:16] if vault_id else "unknown", registered_at,
-    )
     
     # Get endpoints with health status (includes Router proxy URL from registry)
     endpoints_data = await get_endpoints_with_health(vault_id)
@@ -500,6 +535,7 @@ async def get_vault_endpoint(user_id: str = Depends(verify_token)):
         endpoints=endpoints,
         registered_at=registered_at,
         fallback_url=config.default_vault_url,
+        bound=True,
     )
 
 

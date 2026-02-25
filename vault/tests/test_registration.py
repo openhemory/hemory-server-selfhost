@@ -50,7 +50,7 @@ def test_collect_endpoints_loopback(tmp_path):
     # Only tunnel endpoint — loopback is excluded
     assert len(eps) == 1
     assert eps[0].type == EndpointType.TUNNEL
-    assert f"/vault/{VAULT_ID}" in eps[0].url
+    assert eps[0].url == f"https://{VAULT_ID[-12:]}.hemory.net"
 
 
 def test_collect_endpoints_wildcard(tmp_path):
@@ -61,7 +61,7 @@ def test_collect_endpoints_wildcard(tmp_path):
     types = [e.type for e in eps]
     # Tunnel is always first
     assert eps[0].type == EndpointType.TUNNEL
-    assert f"/vault/{VAULT_ID}" in eps[0].url
+    assert eps[0].url == f"https://{VAULT_ID[-12:]}.hemory.net"
     # LAN should be auto-detected
     assert EndpointType.LAN in types
 
@@ -70,14 +70,14 @@ def test_collect_endpoints_with_configured(config):
     eps = collect_endpoints(config, VAULT_ID)
     urls = [e.url for e in eps]
     # Tunnel endpoint from router_public_url
-    assert any(f"/vault/{VAULT_ID}" in u for u in urls)
+    assert f"https://{VAULT_ID[-12:]}.hemory.net" in urls
     # Custom configured endpoint
     assert "https://vault.example.com:8443" in urls
 
 
 def test_collect_endpoints_no_duplicates(tmp_path):
     """Tunnel endpoint should not be duplicated even if in registration_endpoints."""
-    tunnel_url = f"https://hemory.net/vault/{VAULT_ID}"
+    tunnel_url = f"https://{VAULT_ID[-12:]}.hemory.net"
     cfg = VaultConfig(
         vault_data_path=tmp_path,
         host="127.0.0.1",

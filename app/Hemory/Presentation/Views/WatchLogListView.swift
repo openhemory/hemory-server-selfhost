@@ -19,7 +19,7 @@ struct WatchLogListView: View {
     }
     
     struct WatchLogFile: Identifiable {
-        let id: String
+        let id: String  // 包含文件大小和修改时间，确保文件更新后 SwiftUI 刷新
         let url: URL
         let filename: String
         let date: String
@@ -140,10 +140,15 @@ struct WatchLogListView: View {
                     displayDate = dateStr
                 }
                 
-                let size = (try? fm.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
+                let attrs = try? fm.attributesOfItem(atPath: url.path)
+                let size = attrs?[.size] as? Int ?? 0
+                let modDate = attrs?[.modificationDate] as? Date ?? Date.distantPast
                 let sizeStr = ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file)
                 
-                return WatchLogFile(id: name, url: url, filename: name, date: displayDate, fileSize: sizeStr)
+                // id 包含文件大小和修改时间，文件被替换后 id 变化，SwiftUI 强制刷新
+                let uniqueId = "\(name)_\(size)_\(Int(modDate.timeIntervalSince1970))"
+                
+                return WatchLogFile(id: uniqueId, url: url, filename: name, date: displayDate, fileSize: sizeStr)
             }
         } catch {
             logFiles = []

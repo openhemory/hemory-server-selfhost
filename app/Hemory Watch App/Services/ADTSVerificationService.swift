@@ -72,7 +72,8 @@ class ADTSVerificationService {
     /// 校验 ADTS 文件完整性，返回最后一个完整帧的结束位置
     /// - Returns: (lastGoodOffset: 最后完整帧结束位置, frameCount: 完整帧数量)
     static func validateADTSFile(_ fileURL: URL) -> (lastGoodOffset: Int, frameCount: Int)? {
-        guard let data = try? Data(contentsOf: fileURL) else { return nil }
+        // Use memory-mapped data to avoid loading entire file into memory
+        guard let data = try? Data(contentsOf: fileURL, options: .mappedIfSafe) else { return nil }
         return validateADTSData(data)
     }
     
@@ -106,7 +107,8 @@ class ADTSVerificationService {
     /// 恢复损坏的 ADTS 文件（截断尾部不完整帧）
     /// - Returns: 恢复后的文件 URL，如果无需恢复则返回原 URL
     static func recoverADTSFile(_ fileURL: URL) -> URL? {
-        guard let data = try? Data(contentsOf: fileURL) else { return nil }
+        // Use memory-mapped data to avoid loading entire file into memory
+        guard let data = try? Data(contentsOf: fileURL, options: .mappedIfSafe) else { return nil }
         
         guard let result = validateADTSData(data) else {
             LogManager.shared.error(.recording, "ADTS validation failed: \(fileURL.lastPathComponent)")
@@ -154,7 +156,8 @@ class ADTSVerificationService {
     
     /// G0 验证：获取 ADTS 文件统计信息
     static func getADTSFileStats(_ fileURL: URL) -> (frameCount: Int, totalBytes: Int, validBytes: Int, lostBytes: Int)? {
-        guard let data = try? Data(contentsOf: fileURL),
+        // Use memory-mapped data to avoid loading entire file into memory
+        guard let data = try? Data(contentsOf: fileURL, options: .mappedIfSafe),
               let result = validateADTSData(data) else {
             return nil
         }

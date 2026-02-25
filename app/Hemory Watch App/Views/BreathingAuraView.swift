@@ -235,7 +235,7 @@ struct BreathingAuraView: View {
     private func handlePressStart() {
         // Only handle first press (ignore continued drag)
         guard pressStartTime == nil else {
-            print("🔵 [PRESS] onChanged ignored - already pressing")
+            LogManager.shared.debug(.app, "BreathingAura: onChanged ignored - already pressing")
             return
         }
 
@@ -243,42 +243,41 @@ struct BreathingAuraView: View {
         if let lastAction = lastActionTime {
             let timeSinceLastAction = Date().timeIntervalSince(lastAction)
             if timeSinceLastAction < minActionInterval {
-                print("🔵 [PRESS] Ignored - too soon after last action (\(String(format: "%.2f", timeSinceLastAction))s < \(minActionInterval)s)")
+                LogManager.shared.debug(.app, "BreathingAura: press ignored - too soon after last action (\(String(format: "%.2f", timeSinceLastAction))s < \(minActionInterval)s)")
                 return
             }
         }
 
         pressStartTime = Date()
-        print("🟢 [PRESS] Started at \(Date()), isRecording: \(viewModel.isRecording), isPaused: \(viewModel.isPaused)")
+        LogManager.shared.debug(.app, "BreathingAura: press started, isRecording=\(viewModel.isRecording), isPaused=\(viewModel.isPaused)")
 
         // If recording (and not just started), show hint and start the long press timer
         // Skip if recording just started (< 1 second) to avoid showing hint immediately after tap to start
         if viewModel.isRecording && !viewModel.isPaused && viewModel.elapsedSeconds >= 1 {
             showStopHint = true
-            print("🟢 [PRESS] Recording state - starting long press timer")
+            LogManager.shared.debug(.app, "BreathingAura: recording state - starting long press timer")
             viewModel.startLongPressTimer()
         } else {
-            print("🟢 [PRESS] Not recording or just started - will handle on release")
+            LogManager.shared.debug(.app, "BreathingAura: not recording or just started - will handle on release")
         }
     }
 
     private func handlePressEnd() {
         defer {
-            print("🔴 [PRESS] Cleared pressStartTime")
             pressStartTime = nil
         }
 
         guard let startTime = pressStartTime else {
-            print("🔴 [PRESS] End ignored - no start time")
+            LogManager.shared.debug(.app, "BreathingAura: press end ignored - no start time")
             return
         }
 
         let pressDuration = Date().timeIntervalSince(startTime)
-        print("🔴 [PRESS] Ended after \(String(format: "%.2f", pressDuration))s, isRecording: \(viewModel.isRecording)")
+        LogManager.shared.debug(.app, "BreathingAura: press ended after \(String(format: "%.2f", pressDuration))s, isRecording=\(viewModel.isRecording)")
 
         // 录音中松手：取消长按，延迟隐藏提示
         if viewModel.isRecording && !viewModel.isPaused {
-            print("🔴 [PRESS] Released while recording - cancel long press, hide hint after 2s")
+            LogManager.shared.debug(.app, "BreathingAura: released while recording - cancel long press, hide hint after 2s")
             viewModel.cancelLongPress()
 
             // Cancel previous hide task if any
@@ -289,18 +288,17 @@ struct BreathingAuraView: View {
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
                 guard !Task.isCancelled else { return }
                 showStopHint = false
-                print("🔴 [PRESS] Hide hint after 2s delay")
             }
             return
         }
 
         // 非录音状态：短按才触发开始录音
         if pressDuration < 0.5 && !viewModel.isRecording {
-            print("🔴 [PRESS] Short tap - starting recording")
+            LogManager.shared.debug(.app, "BreathingAura: short tap - starting recording")
             lastActionTime = Date()  // 记录操作时间，防止双击
             viewModel.startRecording()
         } else {
-            print("🔴 [PRESS] Long press in non-recording state - no action")
+            LogManager.shared.debug(.app, "BreathingAura: long press in non-recording state - no action")
         }
     }
 

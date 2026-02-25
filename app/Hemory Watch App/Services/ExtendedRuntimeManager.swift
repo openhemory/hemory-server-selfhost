@@ -30,7 +30,7 @@ class ExtendedRuntimeManager: NSObject, ObservableObject {
     
     private override init() {
         super.init()
-        print("🕐 ExtendedRuntimeManager initialized")
+        LogManager.shared.info(.runtime, "ExtendedRuntimeManager: initialized")
     }
     
     // MARK: - Session Management
@@ -39,11 +39,12 @@ class ExtendedRuntimeManager: NSObject, ObservableObject {
     /// Physical Therapy 类型：后台运行，1 小时限制
     func startSession() {
         if sessionState == .running {
-            print("ℹ️ [EXT_SESSION] Session already running")
+            LogManager.shared.debug(.runtime, "ExtendedRuntimeManager: startSession skipped - session already running")
             return
         }
         
         if session != nil {
+            LogManager.shared.debug(.runtime, "ExtendedRuntimeManager: startSession - invalidating existing session before creating new one")
             session?.invalidate()
             session = nil
         }
@@ -53,22 +54,23 @@ class ExtendedRuntimeManager: NSObject, ObservableObject {
         session?.delegate = self
         session?.start()
         
-        print("🚀 [EXT_SESSION] Starting physical-therapy session (1hr background limit)")
+        LogManager.shared.info(.runtime, "ExtendedRuntimeManager: startSession - starting physical-therapy session (1hr background limit)")
     }
     
     /// 停止后台会话
     func stopSession() {
         guard let currentSession = session else {
-            print("ℹ️ [EXT_SESSION] No session to stop")
+            LogManager.shared.debug(.runtime, "ExtendedRuntimeManager: stopSession - no session to stop")
             isSessionActive = false
             sessionState = .notStarted
             return
         }
         
         let currentState = currentSession.state
+        LogManager.shared.info(.runtime, "ExtendedRuntimeManager: stopSession - current state=\(currentState.rawValue)")
         if currentState == .running || currentState == .scheduled {
             currentSession.invalidate()
-            print("🛑 [EXT_SESSION] Session invalidated")
+            LogManager.shared.info(.runtime, "ExtendedRuntimeManager: stopSession - session invalidated")
         }
         
         self.session = nil
@@ -89,14 +91,14 @@ extension ExtendedRuntimeManager: WKExtendedRuntimeSessionDelegate {
         DispatchQueue.main.async {
             self.isSessionActive = true
             self.sessionState = .running
-            print("✅ [EXT_SESSION] Session started - background recording enabled")
+            LogManager.shared.info(.runtime, "ExtendedRuntimeManager: session started - background recording enabled")
         }
     }
     
     func extendedRuntimeSessionWillExpire(_ extendedRuntimeSession: WKExtendedRuntimeSession) {
         // Called ~30 seconds before session expires
         // This is the time to save recording and notify user
-        print("⚠️ [EXT_SESSION] Session will expire soon (~30s remaining)")
+        LogManager.shared.warning(.runtime, "ExtendedRuntimeManager: session will expire soon (~30s remaining)")
         
         DispatchQueue.main.async {
             self.onSessionWillExpire?()
@@ -129,7 +131,8 @@ extension ExtendedRuntimeManager: WKExtendedRuntimeSessionDelegate {
                 reasonString = "unknown(\(reason.rawValue))"
             }
             
-            print("🔴 [EXT_SESSION] Session ended - reason: \(reasonString), error: \(error?.localizedDescription ?? "none")")
+            let errorDesc = error?.localizedDescription ?? "none"
+            LogManager.shared.warning(.runtime, "ExtendedRuntimeManager: session ended - reason=\(reasonString), error=\(errorDesc)")
             
             // Notify callback
             self.onSessionDidEnd?(error)

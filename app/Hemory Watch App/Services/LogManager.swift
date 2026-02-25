@@ -32,7 +32,7 @@ enum LogLevel: String, CaseIterable {
 enum LogModule: String, CaseIterable {
     case app = "App"
     case recording = "Recording"
-    case sync = "Sync"
+    case upload = "Upload"
     case storage = "Storage"
     case runtime = "Runtime"
     case network = "Network"
@@ -174,6 +174,13 @@ class LogManager {
         return try? String(contentsOf: fileURL, encoding: .utf8)
     }
     
+    /// 清空指定日期的日志文件（删除后重新写入一条标记）
+    func resetLog(for date: Date) {
+        let fileURL = localLogFileURL(for: date)
+        try? fileManager.removeItem(at: fileURL)
+        info(.app, "Log reset by user")
+    }
+    
     func getAvailableLogDates() -> [Date] {
         var dates: [Date] = []
         
@@ -199,15 +206,66 @@ class LogManager {
     // MARK: - 日志统计
     
     func getLogStats(for date: Date) -> (total: Int, errors: Int, warnings: Int) {
-        guard let content = getLogContent(for: date) else {
+        let fileURL = localLogFileURL(for: date)
+        guard fileManager.fileExists(atPath: fileURL.path),
+              let handle = try? FileHandle(forReadingFrom: fileURL) else {
             return (0, 0, 0)
         }
+        defer { try? handle.close() }
         
-        let lines = content.components(separatedBy: "\n").filter { !$0.isEmpty }
-        let errors = lines.filter { $0.contains("[ERROR]") }.count
-        let warnings = lines.filter { $0.contains("[WARN]") }.count
+        // Stream file in 64KB chunks to avoid loading entire log into memory
+        let chunkSize = 64 * 1024
+        let errorMarker = "[ERROR]".data(using: .utf8)!
+        let warnMarker = "[WARN]".data(using: .utf8)!
+        let newline = UInt8(0x0A) // \n
         
-        return (lines.count, errors, warnings)
+        var total = 0
+        var errors = 0
+        var warnings = 0
+        var leftover = Data()
+        
+        while true {
+            guard let chunk = try? handle.read(upToCount: chunkSize), !chunk.isEmpty else { break }
+            
+            var searchData = leftover + chunk
+            leftover = Data()
+            
+            // Find last newline — everything after it is leftover for next chunk
+            if let lastNL = searchData.lastIndex(of: newline) {
+                leftover = searchData.suffix(from: searchData.index(after: lastNL))
+                searchData = searchData.prefix(through: lastNL)
+            } else {
+                // No newline in chunk — accumulate as leftover
+                leftover = searchData
+                continue
+            }
+            
+            // Count newlines (= lines)
+            for byte in searchData where byte == newline {
+                total += 1
+            }
+            
+            // Count error/warning markers using range(of:)
+            var searchRange = searchData.startIndex..<searchData.endIndex
+            while let range = searchData.range(of: errorMarker, in: searchRange) {
+                errors += 1
+                searchRange = range.upperBound..<searchData.endIndex
+            }
+            searchRange = searchData.startIndex..<searchData.endIndex
+            while let range = searchData.range(of: warnMarker, in: searchRange) {
+                warnings += 1
+                searchRange = range.upperBound..<searchData.endIndex
+            }
+        }
+        
+        // Process leftover (last line without trailing newline)
+        if !leftover.isEmpty {
+            total += 1
+            if leftover.range(of: errorMarker) != nil { errors += 1 }
+            if leftover.range(of: warnMarker) != nil { warnings += 1 }
+        }
+        
+        return (total, errors, warnings)
     }
 }
 

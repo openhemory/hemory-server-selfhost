@@ -1,10 +1,11 @@
 # spec.local.iosapp.ui_timeline
 
-> iOS App 时间线视图：每日时间轴展示录音覆盖时段、说话人、conversation 边界
+> iOS App 时间线视图：每日时间轴展示录音覆盖时段、说话人、conversation 边界、健康数据叠加
 
 ## Dependencies
 
 - `spec.domain.sync.timeline-data-model`
+- `spec.local.iosapp.inf_healthkit-reader`
 
 ## ADDED Requirements
 
@@ -74,10 +75,75 @@ iOS App 时间线视图 SHALL 在顶部展示当日摘要。
 
 #### Scenario: 展示当日摘要
 - **WHEN** 时间线视图加载完成
-- **THEN** MUST 在顶部显示：录音会话数、总录音时长、说话人数量
+- **THEN** MUST 在顶部显示：录音会话数、总录音时长、已覆盖N%（录音覆盖率）
+- **THEN** 如果 HealthKit 已授权且有数据，MUST 额外显示：平均心率（BPM）、总步数
 
 #### Scenario: 摘要数据来源
 - **WHEN** 计算当日摘要
 - **THEN** 录音会话数 MUST 等于 segments 数组长度
 - **THEN** 总录音时长 MUST 为所有 segment 的 duration_ms 之和
-- **THEN** 说话人数量 MUST 为所有 processed segment 的 speakers 去重后的数量
+- **THEN** 覆盖率 MUST 为 totalDurationMs / ((24*60 - estimatedSleepMinutes) * 60000) * 100，上限 100%
+- **THEN** 平均心率 MUST 为当日所有心率采样的算术平均值
+- **THEN** 总步数 MUST 为当日 HealthKit 步数累计值
+
+### Requirement: 健康数据并行加载
+iOS App 时间线视图 SHALL 在加载时间线数据时并行加载健康数据。
+
+#### Scenario: 并行加载
+- **WHEN** 用户打开或切换日期触发时间线加载
+- **THEN** MUST 同时发起时间线数据和健康数据的加载请求（TaskGroup 并行）
+- **THEN** 健康数据加载失败 MUST NOT 影响时间线正常显示
+
+#### Scenario: 健康数据加载失败降级
+- **WHEN** HealthKit 查询失败或超时
+- **THEN** MUST 静默忽略错误，不显示健康叠加图层
+- **THEN** MUST NOT 显示错误提示给用户
+
+### Requirement: 时间线固定 24 小时显示
+iOS App 时间线视图 SHALL 始终显示完整 24 小时，并正确处理跨天数据。
+
+#### Scenario: 固定时间范围
+- **WHEN** 时间线视图加载
+- **THEN** MUST 显示 00:00 至 23:00 共 24 个小时行（无 24:00 行）
+- **THEN** MUST NOT 根据录音段动态裁剪时间范围
+
+#### Scenario: 录音块跨天截断
+- **WHEN** 录音块时长超过当天 23:59:59
+- **THEN** MUST 截断到当天 23:59:59，不超出时间线范围
+
+#### Scenario: 前一天跨夜录音
+- **WHEN** 前一天有录音延伸到当天（endDate 在当天 00:00 之后）
+- **THEN** MUST 从前一天缓存中提取跨夜录音
+- **THEN** MUST 在当天时间线从 00:00 开始显示溢出部分
+- **THEN** 颜色与正常录音块一致
+
+#### Scenario: 初始滚动位置
+- **WHEN** 时间线视图首次显示
+- **THEN** MUST 等待所有数据加载完成（时间线 + 健康数据 + 日历事件）后再执行滚动
+- **THEN** MUST 自动滚动到起床时间对应的小时行（`wakeUpHour`）
+- **THEN** 起床时间 MUST 优先取 HealthKit 睡眠数据中最后一个 inBed 样本的 endDate 对应小时
+- **THEN** 如果无睡眠数据，MUST 使用默认起床时间（UserDefaults `timeline.defaultWakeHour`，未设置时默认 7 点）
+- **THEN** 默认起床时间 MUST 使用 `object(forKey:)` nil 检查，支持用户设置为 0 点
+- **THEN** 默认起床时间 MUST 支持在设置页面自定义（0-23 小时）
+- **THEN** 切换日期后 MUST 重新加载数据并重新滚动到起床时间位置
+
+### Requirement: 时间线图层叠加顺序
+iOS App 时间线视图 SHALL 按固定顺序叠加各图层（ZStack 从底到顶）。
+
+#### Scenario: 图层顺序
+- **WHEN** 时间线视图渲染
+- **THEN** 第 1 层（最底）MUST 为 Hour Grid（24 小时网格行）
+- **THEN** 第 2 层 MUST 为 Sleep Overlay（睡眠块，红色透明）
+- **THEN** 第 3 层 MUST 为 Segment Color Blocks（录音段色块）
+- **THEN** 第 4 层 MUST 为 Cross-Midnight Blocks（前一天跨夜录音块）
+- **THEN** 第 5 层 MUST 为 Calendar Overlay（日历事件叠加）
+- **THEN** 第 6 层（最顶）MUST 为 Current Time Indicator（当前时间指针，仅当天显示）
+
+### Requirement: 睡眠占位块始终显示
+iOS App 时间线视图 SHALL 在无睡眠数据时也显示占位睡眠块。
+
+#### Scenario: 无健康数据或未来日期
+- **WHEN** 当天无 HealthKit 睡眠数据（包括未来日期）
+- **THEN** MUST 在 0:00 到默认起床时间之间显示虚线占位睡眠块（`isFallback = true`）
+- **THEN** 占位块 MUST 始终显示，不受 `showSleep` 开关控制
+- **THEN** 实际睡眠数据块 MUST 受 `showSleep` 开关控制

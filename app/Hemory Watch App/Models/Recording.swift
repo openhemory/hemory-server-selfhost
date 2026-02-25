@@ -32,7 +32,7 @@ struct Recording: Identifiable, Codable {
     
     // MARK: - 文件属性
     let fileSize: Int64             // 文件大小（字节）
-    let crc32: UInt32               // CRC32 校验值
+    let crc32: UInt32?              // CRC32 校验值（nil 表示计算失败，需后续重算）
     
     // MARK: - 上传状态
     var uploadStatus: UploadStatus  // 上传状态（独立追踪，不依赖队列）
@@ -76,11 +76,17 @@ struct Recording: Identifiable, Codable {
     var baseName: String {
         let nameWithoutExtension = fileName.replacingOccurrences(of: ".aac", with: "")
             .replacingOccurrences(of: ".m4a", with: "")  // 向后兼容旧文件
-        let pattern = "_\\d{2}$"
-        if let regex = try? NSRegularExpression(pattern: pattern),
-           let match = regex.firstMatch(in: nameWithoutExtension, range: NSRange(nameWithoutExtension.startIndex..., in: nameWithoutExtension)) {
-            let endIndex = nameWithoutExtension.index(nameWithoutExtension.startIndex, offsetBy: match.range.location)
-            return String(nameWithoutExtension[..<endIndex])
+        
+        // 优化：使用简单字符串操作代替正则表达式
+        // 检查最后3个字符是否为 "_数字数字" 格式
+        if nameWithoutExtension.count >= 3 {
+            let lastThree = nameWithoutExtension.suffix(3)
+            if lastThree.first == "_",
+               let secondChar = lastThree.dropFirst().first,
+               let thirdChar = lastThree.last,
+               secondChar.isNumber && thirdChar.isNumber {
+                return String(nameWithoutExtension.dropLast(3))
+            }
         }
         return nameWithoutExtension
     }
@@ -89,9 +95,12 @@ struct Recording: Identifiable, Codable {
     var isSegment: Bool {
         let nameWithoutExtension = fileName.replacingOccurrences(of: ".aac", with: "")
             .replacingOccurrences(of: ".m4a", with: "")  // 向后兼容旧文件
-        let pattern = "_\\d{2}$"
-        if let regex = try? NSRegularExpression(pattern: pattern) {
-            return regex.firstMatch(in: nameWithoutExtension, range: NSRange(nameWithoutExtension.startIndex..., in: nameWithoutExtension)) != nil
+        
+        // 优化：使用简单字符串操作代替正则表达式
+        if nameWithoutExtension.count >= 3 {
+            let lastThree = nameWithoutExtension.suffix(3)
+            return lastThree.first == "_" && 
+                   lastThree.dropFirst().allSatisfy { $0.isNumber }
         }
         return false
     }
@@ -100,11 +109,16 @@ struct Recording: Identifiable, Codable {
     var segmentIndex: Int {
         let nameWithoutExtension = fileName.replacingOccurrences(of: ".aac", with: "")
             .replacingOccurrences(of: ".m4a", with: "")  // 向后兼容旧文件
-        let pattern = "_(\\d{2})$"
-        if let regex = try? NSRegularExpression(pattern: pattern),
-           let match = regex.firstMatch(in: nameWithoutExtension, range: NSRange(nameWithoutExtension.startIndex..., in: nameWithoutExtension)),
-           let range = Range(match.range(at: 1), in: nameWithoutExtension) {
-            return Int(nameWithoutExtension[range]) ?? 0
+        
+        // 优化：使用简单字符串操作代替正则表达式
+        if nameWithoutExtension.count >= 3 {
+            let lastThree = nameWithoutExtension.suffix(3)
+            if lastThree.first == "_" {
+                let digits = lastThree.dropFirst()
+                if let index = Int(digits) {
+                    return index
+                }
+            }
         }
         return 0
     }
@@ -121,7 +135,7 @@ struct Recording: Identifiable, Codable {
         codec: String = "aac-lc-adts",
         channels: Int = 1,
         fileSize: Int64,
-        crc32: UInt32,
+        crc32: UInt32?,
         uploadStatus: UploadStatus = .pending
     ) {
         self.id = id
@@ -156,7 +170,7 @@ struct Recording: Identifiable, Codable {
         codec = try container.decode(String.self, forKey: .codec)
         channels = try container.decode(Int.self, forKey: .channels)
         fileSize = try container.decode(Int64.self, forKey: .fileSize)
-        crc32 = try container.decode(UInt32.self, forKey: .crc32)
+        crc32 = try container.decodeIfPresent(UInt32.self, forKey: .crc32)
         schemaVersion = try container.decode(Int.self, forKey: .schemaVersion)
         
         // 向后兼容：旧版 recordings.json 没有 uploadStatus 字段，缺省为 pending
@@ -234,23 +248,34 @@ class RecordingManager: ObservableObject {
     
     private func loadRecordings() {
         if let store = storage.readJSONSafe(RecordingListStore.self, from: storage.recordingsListURL) {
-            // 过滤掉文件不存在的记录
+            // 过滤掉文件不存在或大小为 0 的记录
             let validRecordings = store.recordings.filter { recording in
                 let fileExists = storage.recordingExists(fileName: recording.fileName)
                 if !fileExists {
-                    print("⚠️ [RecordingManager] Removing orphaned record (file not found): \(recording.fileName)")
+                    LogManager.shared.warning(.storage, "RecordingManager: loadRecordings - removing orphaned record (file not found): \(recording.fileName)")
+                    return false
                 }
-                return fileExists
+                let fileURL = storage.recordingURL(for: recording.fileName)
+                let attrs = try? FileManager.default.attributesOfItem(atPath: fileURL.path)
+                let fileSize = attrs?[.size] as? Int64 ?? 0
+                if fileSize == 0 {
+                    LogManager.shared.warning(.storage, "RecordingManager: loadRecordings - removing empty file record: \(recording.fileName)")
+                    return false
+                }
+                return true
             }
             recordings = validRecordings.sorted { $0.createdAt > $1.createdAt }
             
             // 如果有记录被清理，保存更新后的列表
             if validRecordings.count < store.recordings.count {
-                print("🧹 [RecordingManager] Cleaned \(store.recordings.count - validRecordings.count) orphaned record(s)")
+                let cleanedCount = store.recordings.count - validRecordings.count
+                LogManager.shared.info(.storage, "RecordingManager: loadRecordings - cleaned \(cleanedCount) orphaned record(s)")
                 saveRecordings()
             }
             
-            print("📂 [RecordingManager] Loaded \(recordings.count) recordings")
+            LogManager.shared.info(.storage, "RecordingManager: loadRecordings - loaded \(recordings.count) recordings")
+        } else {
+            LogManager.shared.info(.storage, "RecordingManager: loadRecordings - no recordings file found or parse failed")
         }
     }
     
@@ -261,7 +286,7 @@ class RecordingManager: ObservableObject {
             do {
                 try self.storage.writeJSON(store, to: self.storage.recordingsListURL)
             } catch {
-                print("❌ [RecordingManager] Failed to save: \(error)")
+                LogManager.shared.error(.storage, "RecordingManager: saveRecordings FAILED: \(error.localizedDescription)")
             }
         }
     }
@@ -273,7 +298,7 @@ class RecordingManager: ObservableObject {
         DispatchQueue.main.async {
             self.recordings.insert(recording, at: 0)
             self.saveRecordings()
-            print("➕ [RecordingManager] Added recording: \(recording.fileName)")
+            LogManager.shared.info(.storage, "RecordingManager: add - \(recording.fileName), duration=\(String(format: "%.1f", recording.duration))s, fileSize=\(recording.fileSize) bytes")
         }
     }
     
@@ -283,22 +308,32 @@ class RecordingManager: ObservableObject {
             if let index = self.recordings.firstIndex(where: { $0.id == recording.id }) {
                 self.recordings[index] = recording
                 self.saveRecordings()
+                LogManager.shared.debug(.storage, "RecordingManager: update - \(recording.fileName)")
+            } else {
+                LogManager.shared.warning(.storage, "RecordingManager: update - recording not found: \(recording.fileName)")
             }
         }
     }
     
     /// 删除录音
     func delete(recordingID: UUID) {
-        guard let recording = self.recordings.first(where: { $0.id == recordingID }) else { return }
+        guard let recording = self.recordings.first(where: { $0.id == recordingID }) else {
+            LogManager.shared.warning(.storage, "RecordingManager: delete - recording not found: \(recordingID)")
+            return
+        }
         let fileName = recording.fileName
         let baseName = recording.baseName
         let isMainRecording = recording.segmentIndex == 0
+        let fileSize = recording.fileSize
+        
+        LogManager.shared.info(.storage, "RecordingManager: delete - \(fileName) (fileSize=\(fileSize) bytes, isMain=\(isMainRecording), baseName=\(baseName))")
         
         // 先删除文件
         try? self.storage.deleteRecording(fileName: fileName)
         
         // 如果是主录音，删除元数据文件
         if isMainRecording {
+            LogManager.shared.info(.storage, "RecordingManager: delete - also deleting metadata for \(baseName)")
             self.storage.deleteMetadata(for: baseName)
         }
         
@@ -306,7 +341,7 @@ class RecordingManager: ObservableObject {
         DispatchQueue.main.async {
             self.recordings.removeAll { $0.id == recordingID }
             self.saveRecordings()
-            print("🗑️ [RecordingManager] Deleted recording: \(fileName)")
+            LogManager.shared.info(.storage, "RecordingManager: delete SUCCESS - \(fileName), remaining=\(self.recordings.count)")
         }
     }
     
@@ -323,17 +358,23 @@ class RecordingManager: ObservableObject {
     
     /// 批量更新录音的上传状态（避免频繁保存）
     func batchUpdateUploadStatus(_ updates: [(fileName: String, status: UploadStatus)]) {
+        guard !updates.isEmpty else { return }
+        
         DispatchQueue.main.async {
             var updated = 0
             for (fileName, status) in updates {
                 if let index = self.recordings.firstIndex(where: { $0.fileName == fileName }) {
-                    self.recordings[index].uploadStatus = status
-                    updated += 1
+                    // 只有状态真正改变时才更新
+                    if self.recordings[index].uploadStatus != status {
+                        self.recordings[index].uploadStatus = status
+                        updated += 1
+                    }
                 }
             }
             if updated > 0 {
+                // 批量更新后只保存一次，只触发一次 objectWillChange
                 self.saveRecordings()
-                LogManager.shared.info(.network, "📤 [RecordingManager] Batch updated \(updated) upload statuses")
+                LogManager.shared.info(.storage, "RecordingManager: batch updated \(updated) upload statuses")
             }
         }
     }

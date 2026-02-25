@@ -65,11 +65,14 @@ struct HemoryWatchApp: App {
                             }
                         }
                         
-                        // 进入前台时自动触发上传同步（不在录音中时）
+                        // 进入前台时延迟触发上传同步，避免与 UI 渲染争抢内存
                         if !recordingViewModel.isRecording {
                             Task {
+                                // 等待 UI 完成首帧渲染后再触发网络操作
+                                try? await Task.sleep(nanoseconds: 8_000_000_000) // 8s
+                                guard !Task.isCancelled else { return }
                                 guard await WatchAuthManager.shared.hasValidToken() else { return }
-                                LogManager.shared.info(.app, "Scene active: triggering sync upload")
+                                LogManager.shared.info(.app, "Scene active: triggering upload status refresh (deferred)")
                                 await VaultUploader.shared.syncUploadStatus()
                                 await MainActor.run {
                                     VaultUploader.shared.forceRetryAll()
@@ -87,7 +90,7 @@ struct HemoryWatchApp: App {
     private func handleDeepLink(_ url: URL) {
         // Handle himory://record
         if url.scheme == "himory" && url.host == "record" {
-            print("🎙️ Deep link received: auto-start recording")
+            LogManager.shared.info(.app, "Deep link received: auto-start recording")
             shouldAutoRecord = true
         }
     }
@@ -96,9 +99,9 @@ struct HemoryWatchApp: App {
         // Request notification permission
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { granted, error in
             if granted {
-                print("🔔 [Notification] Permission granted")
+                LogManager.shared.info(.app, "Notification permission granted")
             } else {
-                print("🔔 [Notification] Permission denied: \(error?.localizedDescription ?? "unknown")")
+                LogManager.shared.warning(.app, "Notification permission denied: \(error?.localizedDescription ?? "unknown")")
             }
         }
         
@@ -119,10 +122,10 @@ class NotificationDelegate: NSObject, ObservableObject, UNUserNotificationCenter
     func userNotificationCenter(_ center: UNUserNotificationCenter,
                                didReceive response: UNNotificationResponse,
                                withCompletionHandler completionHandler: @escaping () -> Void) {
-        print("🔔 [Notification] User tapped notification: \(response.notification.request.identifier)")
+        LogManager.shared.info(.app, "Notification tapped: \(response.notification.request.identifier)")
         
         if response.notification.request.content.categoryIdentifier == NotificationHelper.resumeCategory {
-            print("🔔 [Notification] Resume recording requested")
+            LogManager.shared.info(.app, "Resume recording requested from notification")
             shouldResumeRecording = true
         }
         
@@ -160,7 +163,7 @@ struct NotificationHelper {
         )
         
         UNUserNotificationCenter.current().setNotificationCategories([category])
-        print("🔔 [Notification] Categories configured")
+        LogManager.shared.debug(.app, "Notification categories configured")
     }
     
     static func sendResumeNotification() {
@@ -178,9 +181,9 @@ struct NotificationHelper {
         
         UNUserNotificationCenter.current().add(request) { error in
             if let error = error {
-                print("🔔 [Notification] Failed to send: \(error.localizedDescription)")
+                LogManager.shared.error(.app, "Notification send failed: \(error.localizedDescription)")
             } else {
-                print("🔔 [Notification] Resume notification sent")
+                LogManager.shared.info(.app, "Resume notification sent")
             }
         }
     }
@@ -188,6 +191,6 @@ struct NotificationHelper {
     static func cancelResumeNotification() {
         UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [Self.resumeNotificationID])
         UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [Self.resumeNotificationID])
-        print("🔔 [Notification] Resume notification cancelled")
+        LogManager.shared.debug(.app, "Resume notification cancelled")
     }
 }

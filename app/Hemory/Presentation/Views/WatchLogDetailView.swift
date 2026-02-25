@@ -45,6 +45,9 @@ struct WatchLogDetailView: View {
         .navigationTitle(dateLabel)
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { loadContent() }
+        .onReceive(NotificationCenter.default.publisher(for: .watchLogReceived)) { _ in
+            loadContent()
+        }
     }
     
     private var logLines: [String] {

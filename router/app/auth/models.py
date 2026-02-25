@@ -40,7 +40,8 @@ class TokenResponse(CamelModel):
     token_type: str = Field(default="Bearer", description="Token 类型")
     expires_in: int = Field(..., description="access_token 过期时间（秒）")
     user_id: str = Field(..., description="内部用户 ID")
-    vault_endpoint: str = Field(..., description="Vault API 地址")
+    vault_endpoint: str | None = Field(None, description="Vault API 地址（已绑定但 Vault 离线时为 null）")
+    bound: bool | None = Field(None, description="用户是否已绑定 Vault")
 
 
 class RefreshTokenRequest(BaseModel):

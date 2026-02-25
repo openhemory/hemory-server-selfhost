@@ -17,8 +17,12 @@ actor WatchAuthManager {
     private var cachedAccessToken: String?
     private var cachedUser: WatchUser?
     private var refreshTask: Task<String, Error>?
+    private(set) var isBound: Bool? = nil
     
-    private init() {}
+    private init() {
+        // 从 Keychain 恢复绑定状态，避免重启后 isBound==nil 导致误上传
+        isBound = try? keychain.getBoundState()
+    }
     
     // MARK: - API Endpoint
     
@@ -78,21 +82,25 @@ actor WatchAuthManager {
     func ensureValidToken(forceRefresh: Bool = false) async throws -> String {
         // 如果强制刷新，直接跳过缓存
         if forceRefresh {
+            LogManager.shared.debug(.network, "WatchAuthManager: ensureValidToken - forceRefresh=true, refreshing...")
             return try await refreshTokens()
         }
         
         // 1. 尝试使用缓存的 access token
         if let token = cachedAccessToken, !isTokenExpiringSoon(token) {
+            LogManager.shared.debug(.network, "WatchAuthManager: ensureValidToken - using cached token (len=\(token.count))")
             return token
         }
         
         // 2. 尝试从 Keychain 读取
         if let token = try? keychain.getAccessToken(), !isTokenExpiringSoon(token) {
             cachedAccessToken = token
+            LogManager.shared.debug(.network, "WatchAuthManager: ensureValidToken - using keychain token (len=\(token.count))")
             return token
         }
         
         // 3. 使用 refresh token 刷新
+        LogManager.shared.info(.network, "WatchAuthManager: ensureValidToken - no valid token, refreshing...")
         return try await refreshTokens()
     }
     
@@ -140,8 +148,17 @@ actor WatchAuthManager {
         cachedAccessToken = response.accessToken
         
         // 缓存 vault endpoint（动态 Vault 地址发现）
+        // bound=true 且 endpoint=nil 时显式删除缓存，防止误投到历史地址
         if let vaultEndpoint = response.vaultEndpoint {
             try? keychain.saveVaultEndpoint(vaultEndpoint)
+        } else if response.bound == true {
+            try? keychain.deleteVaultEndpoint()
+        }
+        
+        // 同步绑定状态（后端登录响应携带 bound 字段）
+        if let bound = response.bound {
+            isBound = bound
+            try? keychain.saveBoundState(bound)
         }
         
         let user = WatchUser(appleUserId: response.userId, name: name.isEmpty ? nil : name, email: email)
@@ -167,15 +184,19 @@ actor WatchAuthManager {
     // MARK: - Sign Out
     
     func signOut() async {
+        LogManager.shared.info(.network, "WatchAuthManager: signOut starting...")
+        
         // Cancel any in-flight refresh
         if let task = refreshTask {
             task.cancel()
             refreshTask = nil
             _ = try? await task.value
+            LogManager.shared.debug(.network, "WatchAuthManager: signOut - cancelled in-flight refresh task")
         }
         
         // 调用后端登出 API（best effort）
         if let token = cachedAccessToken ?? (try? keychain.getAccessToken()) {
+            LogManager.shared.debug(.network, "WatchAuthManager: signOut - calling backend logout")
             try? await logoutFromBackend(accessToken: token)
         }
         
@@ -183,6 +204,10 @@ actor WatchAuthManager {
         try? keychain.deleteVaultEndpoint()
         cachedAccessToken = nil
         cachedUser = nil
+        isBound = nil
+        try? keychain.deleteBoundState()
+        
+        LogManager.shared.info(.network, "WatchAuthManager: signOut completed - all auth data cleared")
     }
     
     // MARK: - Vault Endpoint
@@ -210,10 +235,15 @@ actor WatchAuthManager {
         let healthy: Bool?
     }
     
-    /// 获取 Vault API 地址（从 Keychain 缓存读取，为空时返回默认值）
-    func getVaultEndpoint() -> String {
+    /// 获取 Vault API 地址（从 Keychain 缓存读取）
+    /// 已绑定用户无缓存时返回 nil（防止数据误投到默认 Vault）
+    /// 未绑定用户无缓存时返回默认地址
+    func getVaultEndpoint() -> String? {
         if let endpoint = try? keychain.getVaultEndpoint(), !endpoint.isEmpty {
             return endpoint
+        }
+        if isBound == true {
+            return nil
         }
         return "https://hemory.net"
     }
@@ -221,21 +251,24 @@ actor WatchAuthManager {
     /// 从 Router 获取 Vault endpoints 列表（含健康状态）
     func fetchVaultEndpoints() async throws -> [VaultEndpoint] {
         let token = try await ensureValidToken()
-        let url = URL(string: "\(apiEndpoint)/api/v1/auth/session/vault-endpoint")!
+        let urlString = "\(apiEndpoint)/api/v1/auth/session/vault-endpoint"
+        let url = URL(string: urlString)!
         
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         request.timeoutInterval = 10
         
-        #if DEBUG
-        print("🌐 [Network] GET \(url.absoluteString) (host: \(url.host ?? "unknown"), port: \(url.port ?? 443))")
-        #endif
+        LogManager.shared.debug(.network, "WatchAuthManager: fetchVaultEndpoints GET \(urlString)")
         
         let (data, response) = try await URLSession.shared.data(for: request)
         let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
         
+        LogManager.shared.debug(.network, "WatchAuthManager: fetchVaultEndpoints → HTTP \(statusCode), \(data.count) bytes")
+        
         guard statusCode == 200 else {
+            let body = String(data: data.prefix(200), encoding: .utf8) ?? "(non-utf8)"
+            LogManager.shared.error(.network, "WatchAuthManager: fetchVaultEndpoints failed HTTP \(statusCode), body: \(body)")
             throw NSError(domain: "WatchAuthManager", code: statusCode, userInfo: [
                 NSLocalizedDescriptionKey: "Failed to fetch vault endpoints: HTTP \(statusCode)"
             ])
@@ -251,7 +284,7 @@ actor WatchAuthManager {
         let decoder = JSONDecoder()
         let resp = try decoder.decode(VaultEndpointListResponse.self, from: data)
         
-        LogManager.shared.info(.network, "Fetched vault endpoints: count=\(resp.endpoints.count), fallback=\(resp.fallbackUrl)")
+        LogManager.shared.info(.network, "WatchAuthManager: fetchVaultEndpoints parsed count=\(resp.endpoints.count), fallback=\(resp.fallbackUrl)")
         
         return resp.endpoints
     }
@@ -262,14 +295,26 @@ actor WatchAuthManager {
         accessToken: String,
         refreshToken: String,
         userId: String? = nil,
-        vaultEndpoint: String? = nil
+        vaultEndpoint: String? = nil,
+        bound: Bool? = nil
     ) {
-        try? keychain.saveAccessToken(accessToken)
-        try? keychain.saveRefreshToken(refreshToken)
-        cachedAccessToken = accessToken
+        LogManager.shared.info(.network, "WatchAuthManager: handleTokenSync - userId=\(userId?.prefix(10) ?? "nil")…, vaultEndpoint=\(vaultEndpoint ?? "nil"), accessTokenLen=\(accessToken.count), bound=\(String(describing: bound))")
+        
+        // 仅在 token 非空时覆写，避免绑定同步等场景用空串清掉有效 token
+        if !accessToken.isEmpty {
+            try? keychain.saveAccessToken(accessToken)
+            cachedAccessToken = accessToken
+        }
+        if !refreshToken.isEmpty {
+            try? keychain.saveRefreshToken(refreshToken)
+        }
         
         if let vaultEndpoint, !vaultEndpoint.isEmpty {
             try? keychain.saveVaultEndpoint(vaultEndpoint)
+            LogManager.shared.debug(.network, "WatchAuthManager: handleTokenSync - saved vaultEndpoint: \(vaultEndpoint)")
+        } else if bound == true {
+            try? keychain.deleteVaultEndpoint()
+            LogManager.shared.debug(.network, "WatchAuthManager: handleTokenSync - deleted stale vaultEndpoint (bound=true, endpoint=nil)")
         }
         
         // iPhone 同步 token 时，补齐 user_data，确保上传时可获取 user_id
@@ -285,6 +330,16 @@ actor WatchAuthManager {
             )
             try? keychain.saveUserData(mergedUser)
             cachedUser = mergedUser
+            LogManager.shared.info(.network, "WatchAuthManager: handleTokenSync - user data saved: \(resolvedUserId.prefix(10))…")
+        } else {
+            LogManager.shared.warning(.network, "WatchAuthManager: handleTokenSync - could not resolve userId from token or parameter")
+        }
+        
+        // 更新绑定状态
+        if let bound {
+            isBound = bound
+            try? keychain.saveBoundState(bound)
+            LogManager.shared.info(.network, "WatchAuthManager: handleTokenSync - bound=\(bound)")
         }
     }
     
@@ -293,13 +348,17 @@ actor WatchAuthManager {
     private func refreshTokens() async throws -> String {
         // If a refresh is already in flight, coalesce
         if let existingTask = refreshTask {
+            LogManager.shared.debug(.network, "WatchAuthManager: refreshTokens - coalescing with existing refresh task")
             return try await existingTask.value
         }
+        
+        LogManager.shared.info(.network, "WatchAuthManager: refreshTokens - starting new refresh task")
         
         let task = Task<String, Error> {
             defer { refreshTask = nil }
             
             guard let refreshToken = try? keychain.getRefreshToken() else {
+                LogManager.shared.error(.network, "WatchAuthManager: refreshTokens - no refresh token in keychain")
                 throw WatchAuthError.notAuthenticated
             }
             
@@ -312,9 +371,23 @@ actor WatchAuthManager {
             cachedAccessToken = response.accessToken
             
             // 更新 vault endpoint（可能已变更）
+            // bound=true 且 endpoint=nil 时显式删除缓存，防止误投到历史地址
             if let vaultEndpoint = response.vaultEndpoint {
                 try? keychain.saveVaultEndpoint(vaultEndpoint)
+                LogManager.shared.debug(.network, "WatchAuthManager: refreshTokens - updated vaultEndpoint: \(vaultEndpoint)")
+            } else if response.bound == true {
+                try? keychain.deleteVaultEndpoint()
+                LogManager.shared.debug(.network, "WatchAuthManager: refreshTokens - deleted stale vaultEndpoint (bound=true, endpoint=nil)")
             }
+            
+            // 同步绑定状态（后端刷新响应携带 bound 字段）
+            if let bound = response.bound {
+                self.isBound = bound
+                try? self.keychain.saveBoundState(bound)
+                LogManager.shared.info(.network, "WatchAuthManager: refreshTokens - bound=\(bound)")
+            }
+            
+            LogManager.shared.info(.network, "WatchAuthManager: refreshTokens SUCCESS - userId=\(response.userId.prefix(10))…, tokenLen=\(response.accessToken.count)")
             
             // 通知 VaultUploader 等监听者：token 已刷新，可恢复上传队列
             await MainActor.run {
@@ -373,7 +446,8 @@ actor WatchAuthManager {
     // MARK: - Backend API Calls
     
     private func loginToBackend(identityToken: String, displayName: String?, email: String?) async throws -> WatchTokenResponse {
-        let url = URL(string: "\(apiEndpoint)/api/v1/auth/apple-login")!
+        let urlString = "\(apiEndpoint)/api/v1/auth/apple-login"
+        let url = URL(string: urlString)!
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -383,22 +457,33 @@ actor WatchAuthManager {
         if let email = email { body["email"] = email }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         
-        #if DEBUG
-        print("🌐 [Network] POST \(url.absoluteString) (host: \(url.host ?? "unknown"), port: \(url.port ?? 443))")
-        #endif
+        let bodySize = request.httpBody?.count ?? 0
+        LogManager.shared.info(.network, "WatchAuthManager: loginToBackend POST \(urlString), body=\(bodySize) bytes")
         
         let (data, response) = try await URLSession.shared.data(for: request)
         
-        guard let httpResponse = response as? HTTPURLResponse,
-              (200...299).contains(httpResponse.statusCode) else {
+        guard let httpResponse = response as? HTTPURLResponse else {
+            LogManager.shared.error(.network, "WatchAuthManager: loginToBackend no HTTP response")
             throw WatchAuthError.loginFailed
         }
         
-        return try JSONDecoder().decode(WatchTokenResponse.self, from: data)
+        let statusCode = httpResponse.statusCode
+        LogManager.shared.debug(.network, "WatchAuthManager: loginToBackend → HTTP \(statusCode), \(data.count) bytes")
+        
+        guard (200...299).contains(statusCode) else {
+            let body = String(data: data.prefix(200), encoding: .utf8) ?? "(non-utf8)"
+            LogManager.shared.error(.network, "WatchAuthManager: loginToBackend failed HTTP \(statusCode), body: \(body)")
+            throw WatchAuthError.loginFailed
+        }
+        
+        let result = try JSONDecoder().decode(WatchTokenResponse.self, from: data)
+        LogManager.shared.info(.network, "WatchAuthManager: loginToBackend success, userId=\(result.userId.prefix(10))…, tokenLen=\(result.accessToken.count)")
+        return result
     }
     
     private func refreshFromBackend(refreshToken: String) async throws -> WatchTokenResponse {
-        let url = URL(string: "\(apiEndpoint)/api/v1/auth/refresh")!
+        let urlString = "\(apiEndpoint)/api/v1/auth/refresh"
+        let url = URL(string: urlString)!
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -406,42 +491,56 @@ actor WatchAuthManager {
         let body = ["refresh_token": refreshToken]
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         
-        #if DEBUG
-        print("🌐 [Network] POST \(url.absoluteString) (host: \(url.host ?? "unknown"), port: \(url.port ?? 443))")
-        #endif
+        LogManager.shared.debug(.network, "WatchAuthManager: refreshFromBackend POST \(urlString)")
         
         let (data, response) = try await URLSession.shared.data(for: request)
         
         guard let httpResponse = response as? HTTPURLResponse else {
+            LogManager.shared.error(.network, "WatchAuthManager: refreshFromBackend no HTTP response")
             throw WatchAuthError.tokenExpired
         }
         
-        if httpResponse.statusCode == 401 {
+        let statusCode = httpResponse.statusCode
+        LogManager.shared.debug(.network, "WatchAuthManager: refreshFromBackend → HTTP \(statusCode), \(data.count) bytes")
+        
+        if statusCode == 401 {
             // Refresh token 已失效，清空认证数据
+            LogManager.shared.warning(.network, "WatchAuthManager: refreshFromBackend 401, clearing auth data")
             try? keychain.clearAllAuthData()
             cachedAccessToken = nil
             cachedUser = nil
+            isBound = nil
+            try? keychain.deleteBoundState()
             throw WatchAuthError.notAuthenticated
         }
         
-        guard (200...299).contains(httpResponse.statusCode) else {
+        guard (200...299).contains(statusCode) else {
+            let body = String(data: data.prefix(200), encoding: .utf8) ?? "(non-utf8)"
+            LogManager.shared.error(.network, "WatchAuthManager: refreshFromBackend failed HTTP \(statusCode), body: \(body)")
             throw WatchAuthError.tokenExpired
         }
         
-        return try JSONDecoder().decode(WatchTokenResponse.self, from: data)
+        let result = try JSONDecoder().decode(WatchTokenResponse.self, from: data)
+        LogManager.shared.info(.network, "WatchAuthManager: refreshFromBackend success, userId=\(result.userId.prefix(10))…, tokenLen=\(result.accessToken.count)")
+        return result
     }
     
     private func logoutFromBackend(accessToken: String) async throws {
-        let url = URL(string: "\(apiEndpoint)/api/v1/auth/logout")!
+        let urlString = "\(apiEndpoint)/api/v1/auth/logout"
+        let url = URL(string: urlString)!
         var request = URLRequest(url: url)
         request.httpMethod = "DELETE"
         request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
         
-        #if DEBUG
-        print("🌐 [Network] DELETE \(url.absoluteString) (host: \(url.host ?? "unknown"), port: \(url.port ?? 443))")
-        #endif
+        LogManager.shared.info(.network, "WatchAuthManager: logoutFromBackend DELETE \(urlString)")
         
-        let _ = try? await URLSession.shared.data(for: request)
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
+            LogManager.shared.debug(.network, "WatchAuthManager: logoutFromBackend → HTTP \(statusCode), \(data.count) bytes")
+        } catch {
+            LogManager.shared.debug(.network, "WatchAuthManager: logoutFromBackend failed (best effort): \(error.localizedDescription)")
+        }
     }
 }
 
@@ -454,6 +553,7 @@ struct WatchTokenResponse: Codable {
     let expiresIn: Int
     let userId: String
     let vaultEndpoint: String?
+    let bound: Bool?
 }
 
 enum WatchAuthError: Error, LocalizedError {

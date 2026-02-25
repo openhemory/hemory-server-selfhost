@@ -29,6 +29,9 @@ class WatchAuthState: ObservableObject {
     /// 是否仅本地验证（不调用后端 API）
     @Published var authLocalOnly: Bool = false
     
+    /// Vault 绑定状态（nil = 未知，true = 已绑定，false = 未绑定）
+    @Published var vaultBound: Bool? = nil
+    
     private var cancellables = Set<AnyCancellable>()
     
     init() {
@@ -43,18 +46,26 @@ class WatchAuthState: ObservableObject {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] notification in
                 guard let self = self,
-                      let userInfo = notification.userInfo,
-                      let accessToken = userInfo["accessToken"] as? String,
-                      let refreshToken = userInfo["refreshToken"] as? String else { return }
+                      let userInfo = notification.userInfo else { return }
+                let accessToken = userInfo["accessToken"] as? String
+                let refreshToken = userInfo["refreshToken"] as? String
                 let userId = userInfo["userId"] as? String
                 let vaultEndpoint = userInfo["vaultEndpoint"] as? String
-                Task {
-                    await self.handleTokenSync(
-                        accessToken: accessToken,
-                        refreshToken: refreshToken,
-                        userId: userId,
-                        vaultEndpoint: vaultEndpoint
-                    )
+                let bound = userInfo["bound"] as? Bool
+
+                // 有 token 时走完整同步；仅 bound 变化时直接更新绑定状态
+                if let accessToken, let refreshToken {
+                    Task {
+                        await self.handleTokenSync(
+                            accessToken: accessToken,
+                            refreshToken: refreshToken,
+                            userId: userId,
+                            vaultEndpoint: vaultEndpoint,
+                            bound: bound
+                        )
+                    }
+                } else if let bound {
+                    self.vaultBound = bound
                 }
             }
             .store(in: &cancellables)
@@ -64,11 +75,16 @@ class WatchAuthState: ObservableObject {
     func refreshAuthStatus() async {
         let appleLoggedIn = await WatchAuthManager.shared.isAppleLoggedIn()
         let validToken = await WatchAuthManager.shared.hasValidToken()
+        let bound = await WatchAuthManager.shared.isBound
         
         let wasLoggedOut = !isAppleLoggedIn && !hasValidToken
         
         isAppleLoggedIn = appleLoggedIn
         hasValidToken = validToken
+        // 只在有明确信息时更新绑定状态（nil = 未知，不覆盖）
+        if let bound {
+            vaultBound = bound
+        }
         
         // 登录成功后自动同步上传状态
         if wasLoggedOut && validToken {
@@ -162,13 +178,15 @@ class WatchAuthState: ObservableObject {
         accessToken: String,
         refreshToken: String,
         userId: String? = nil,
-        vaultEndpoint: String? = nil
+        vaultEndpoint: String? = nil,
+        bound: Bool? = nil
     ) async {
         await WatchAuthManager.shared.handleTokenSync(
             accessToken: accessToken,
             refreshToken: refreshToken,
             userId: userId,
-            vaultEndpoint: vaultEndpoint
+            vaultEndpoint: vaultEndpoint,
+            bound: bound
         )
         await refreshAuthStatus()
         

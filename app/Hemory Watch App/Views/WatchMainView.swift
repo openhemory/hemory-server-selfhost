@@ -67,8 +67,10 @@ struct WatchMainView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .edgesIgnoringSafeArea(.all)
             .onAppear {
-                // 预热音频会话，减少首次录音延迟
-                viewModel.warmUpAudioSession()
+                // 延迟预热音频会话，避免与 UI 首帧渲染争抢内存
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
+                    viewModel.warmUpAudioSession()
+                }
             }
             .onChange(of: shouldAutoRecord) { _, shouldRecord in
                 if shouldRecord {
@@ -84,15 +86,18 @@ struct WatchMainView: View {
             .sheet(isPresented: $showSettings) {
                 AuraSettingsView()
             }
+            .overlay {
+                if authState.hasValidToken, let isBound = authState.vaultBound, !isBound {
+                    unboundPromptCard
+                }
+            }
 
         }
     }
 
     /// Handle auto-record request from Complication or App Intent
     private func handleAutoRecord() {
-        print("🎙️ [WatchMainView] handleAutoRecord called")
-        print("   viewModel.isRecording: \(viewModel.isRecording)")
-        print("   viewModel.pendingRecordingID: \(viewModel.currentRecordingID?.uuidString ?? "nil")")
+        LogManager.shared.info(.app, "handleAutoRecord called, isRecording=\(viewModel.isRecording), pendingRecordingID=\(viewModel.currentRecordingID?.uuidString ?? "nil")")
         
         // Reset flag
         shouldAutoRecord = false
@@ -106,23 +111,79 @@ struct WatchMainView: View {
 
         // Start recording if not already recording
         if !viewModel.isRecording {
-            // Small delay to ensure UI is ready
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                print("🎙️ [WatchMainView] Starting recording after delay...")
-                self.viewModel.startRecording()
-                print("🎙️ [WatchMainView] startRecording() called, isRecording: \(self.viewModel.isRecording)")
+            // Wait for initialization to complete (orphan recovery)
+            waitForInitialization {
+                // Small delay to ensure UI is ready
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                    LogManager.shared.info(.app, "handleAutoRecord: starting recording after delay...")
+                    self.viewModel.startRecording()
+                    LogManager.shared.info(.app, "handleAutoRecord: startRecording() called, isRecording=\(self.viewModel.isRecording)")
+                }
             }
         } else {
-            print("ℹ️ Already recording, skipping auto-record")
+            LogManager.shared.debug(.app, "handleAutoRecord: already recording, skipping")
         }
+    }
+    
+    /// Wait for RecordingViewModel initialization (orphan recovery) to complete
+    private func waitForInitialization(completion: @escaping () -> Void) {
+        if viewModel.isInitialized {
+            completion()
+            return
+        }
+        
+        LogManager.shared.debug(.app, "handleAutoRecord: waiting for initialization...")
+        
+        let maxWaitTime: TimeInterval = 5.0
+        let checkInterval: TimeInterval = 0.5
+        let startTime = Date()
+        
+        func checkInitialized() {
+            if viewModel.isInitialized {
+                LogManager.shared.debug(.app, "handleAutoRecord: initialization complete")
+                completion()
+            } else if Date().timeIntervalSince(startTime) >= maxWaitTime {
+                LogManager.shared.warning(.app, "handleAutoRecord: initialization timeout, starting anyway")
+                completion()
+            } else {
+                DispatchQueue.main.asyncAfter(deadline: .now() + checkInterval) {
+                    checkInitialized()
+                }
+            }
+        }
+        
+        checkInitialized()
     }
 
     /// Handle stop recording request from App Intent
     private func handleStopRecording() {
         if viewModel.isRecording {
             viewModel.stopRecording()
-            print("🛑 Stopped recording from Intent")
+            LogManager.shared.info(.app, "Stopped recording from Intent")
         }
+    }
+    
+    // MARK: - Unbound Prompt
+    
+    private var unboundPromptCard: some View {
+        VStack(spacing: 8) {
+            Spacer()
+            VStack(spacing: 6) {
+                Image(systemName: "link.badge.plus")
+                    .font(.title3)
+                    .foregroundColor(.yellow)
+                Text("请先在 iPhone 上完成首次设置")
+                    .font(.caption)
+                    .foregroundColor(.white)
+                    .multilineTextAlignment(.center)
+            }
+            .padding(12)
+            .background(.ultraThinMaterial)
+            .cornerRadius(12)
+            .padding(.horizontal, 16)
+            .padding(.bottom, 8)
+        }
+        .allowsHitTesting(false)
     }
 }
 

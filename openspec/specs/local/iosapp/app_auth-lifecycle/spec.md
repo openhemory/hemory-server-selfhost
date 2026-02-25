@@ -1,27 +1,39 @@
 # spec.local.iosapp.app_auth-lifecycle
 
-> iOS App 认证生命周期：启动清空策略、强制 Apple ID 登录、router 失败时支持离线降级
+> iOS App 认证生命周期：启动时恢复已保存的会话、token 过期或缺失时要求 Apple ID 登录、router 失败时支持离线降级
 
 ## Requirements
 
-### Requirement: 启动时清空 Token
-iOS App SHALL 在每次启动时清空 Keychain 中的认证 token，但保留用户身份标识。
+### Requirement: 启动时恢复会话
+iOS App SHALL 在启动时检查 Keychain 中已保存的 token，有效则自动恢复会话直接进入主界面。
 
-#### Scenario: App 冷启动清空 token
+#### Scenario: App 冷启动且 token 有效
 - **WHEN** iOS App 执行 `AppDelegate.didFinishLaunchingWithOptions`
-- **THEN** App MUST 调用 `KeychainService.shared.clearAuthTokens()` 清空 access_token、refresh_token
+- **THEN** App MUST 调用 `AuthManager.restoreSessionOnLaunch()` 检查 Keychain 中的 access_token
+- **WHEN** access_token 存在且未过期（JWT exp > 当前时间）
+- **THEN** App MUST 将 token 加载到内存缓存
+- **THEN** App MUST 从 Keychain 恢复 user_data 到内存缓存
+- **THEN** App MUST 从 Keychain 恢复 vault_bound 状态（nil 视为 true，兼容迁移用户）
+- **THEN** `AppState.isAuthenticated` MUST 为 `true`
+- **THEN** App MUST 直接显示主界面，跳过登录页
+
+#### Scenario: App 冷启动且 token 过期或缺失
+- **WHEN** iOS App 执行 `AppDelegate.didFinishLaunchingWithOptions`
+- **THEN** App MUST 调用 `AuthManager.restoreSessionOnLaunch()`
+- **WHEN** access_token 不存在或已过期
+- **THEN** App MUST 清空 Keychain 中的 access_token 和 refresh_token
 - **THEN** App MUST NOT 清空 `last_apple_user_id`（用于离线模式用户识别）
 - **THEN** App MUST NOT 清空 `user_data`（用于离线模式显示用户信息）
 - **THEN** `AppState.isAuthenticated` MUST 为 `false`
 - **THEN** App MUST 显示 `AuthView` 登录页
 
-#### Scenario: App 从后台恢复不清空 token
+#### Scenario: App 从后台恢复不重新检查 token
 - **WHEN** iOS App 从后台恢复到前台（`scenePhase` 从 `.background` 变为 `.active`）
-- **THEN** App MUST NOT 清空 token
+- **THEN** App MUST NOT 重新执行会话恢复
 - **THEN** 如果 token 仍然有效，用户 MUST 保持在主界面
 
-### Requirement: 强制 Apple ID 登录
-iOS App SHALL 在每次启动后要求用户通过 Sign in with Apple 重新验证身份。
+### Requirement: Apple ID 登录（token 过期或缺失时）
+iOS App SHALL 在 token 过期或缺失时要求用户通过 Sign in with Apple 重新验证身份。
 
 #### Scenario: 正常登录流程（router 可用）
 - **WHEN** 用户在 `AuthView` 点击 Sign in with Apple 按钮
@@ -76,17 +88,27 @@ iOS App SHALL 移除所有 token 自动刷新机制。
 - **THEN** App MUST NOT 主动发起 token 刷新请求
 - **THEN** App MUST 继续使用当前 token 直到过期
 
-### Requirement: Token 存储简化
-iOS App SHALL 仅存储 access_token，不再需要 refresh_token。
+### Requirement: Token 与会话状态存储
+iOS App SHALL 持久化 access_token 和 vault_bound 状态到 Keychain，支持跨启动恢复会话。
 
 #### Scenario: 登录成功后存储
 - **WHEN** 登录成功获得 TokenResponse
 - **THEN** App MUST 将 access_token 存储到 Keychain
+- **THEN** App MUST 将 vault_bound 状态存储到 Keychain
 - **THEN** App MAY 忽略 refresh_token（不存储）
 - **THEN** App MUST 将 user 信息存储到 Keychain
 - **THEN** App MUST 将 Apple User ID 存储到 Keychain `last_apple_user_id`
 
+#### Scenario: Vault 绑定状态变更后存储
+- **WHEN** `AuthManager.setVaultBound()` 被调用（绑定成功后）
+- **THEN** App MUST 将新的 vault_bound 状态持久化到 Keychain
+
+#### Scenario: Vault 绑定状态恢复（迁移兼容）
+- **WHEN** 启动恢复会话时 Keychain 中无 vault_bound 记录（迁移用户）
+- **WHEN** access_token 有效
+- **THEN** App MUST 将 vault_bound 默认视为 `true`（避免误弹 Vault 设置向导）
+
 #### Scenario: 登出时清空
 - **WHEN** 触发登出（手动或 401）
-- **THEN** App MUST 清空 Keychain 中的 access_token 和 user_data
+- **THEN** App MUST 清空 Keychain 中的 access_token、user_data、vault_bound、vault_endpoint
 - **THEN** App MUST NOT 清空 `last_apple_user_id`（保留用于下次离线登录）

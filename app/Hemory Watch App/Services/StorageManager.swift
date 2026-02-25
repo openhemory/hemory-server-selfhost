@@ -55,17 +55,17 @@ class StorageManager {
             if !fm.fileExists(atPath: appSupportDirectory.path) {
                 try fm.createDirectory(at: appSupportDirectory, withIntermediateDirectories: true)
                 try excludeFromBackup(url: appSupportDirectory)
-                print("📁 [Storage] Created app support directory")
+                LogManager.shared.info(.storage, "StorageManager: created app support directory")
             }
             
             // 创建录音目录
             if !fm.fileExists(atPath: recordingsDirectory.path) {
                 try fm.createDirectory(at: recordingsDirectory, withIntermediateDirectories: true)
                 try excludeFromBackup(url: recordingsDirectory)
-                print("📁 [Storage] Created recordings directory")
+                LogManager.shared.info(.storage, "StorageManager: created recordings directory")
             }
         } catch {
-            print("❌ [Storage] Failed to create directories: \(error)")
+            LogManager.shared.error(.storage, "StorageManager: failed to create directories: \(error.localizedDescription)")
         }
     }
     
@@ -101,14 +101,25 @@ class StorageManager {
         
         let fm = FileManager.default
         
+        // 检查临时文件是否存在
+        guard fm.fileExists(atPath: tempURL.path) else {
+            LogManager.shared.error(.storage, "StorageManager: finalizeRecording - temp file not found: \(tempURL.path)")
+            throw NSError(domain: "StorageManager", code: 404, userInfo: [NSLocalizedDescriptionKey: "Temp file not found"])
+        }
+        
+        // 获取临时文件大小用于日志
+        let tempSize = (try? fm.attributesOfItem(atPath: tempURL.path)[.size] as? Int64) ?? 0
+        
         if fm.fileExists(atPath: finalURL.path) {
+            LogManager.shared.warning(.storage, "StorageManager: finalizeRecording - removing existing final file: \(finalURL.path)")
             try fm.removeItem(at: finalURL)
         }
         
+        LogManager.shared.info(.storage, "StorageManager: finalizeRecording - moving \(fileName) (\(tempSize) bytes) from temp to final")
         try fm.moveItem(at: tempURL, to: finalURL)
         try excludeFromBackup(url: finalURL)
         
-        print("✅ [Storage] Finalized recording: \(fileName)")
+        LogManager.shared.info(.storage, "StorageManager: finalizeRecording SUCCESS - \(fileName)")
     }
     
     /// 删除录音文件（基于文件名）
@@ -117,8 +128,13 @@ class StorageManager {
         let fm = FileManager.default
         
         if fm.fileExists(atPath: url.path) {
+            // 获取文件大小用于日志
+            let fileSize = (try? fm.attributesOfItem(atPath: url.path)[.size] as? Int64) ?? 0
+            LogManager.shared.info(.storage, "StorageManager: deleteRecording - deleting \(fileName) (\(fileSize) bytes) at \(url.path)")
             try fm.removeItem(at: url)
-            print("🗑️ [Storage] Deleted recording: \(fileName)")
+            LogManager.shared.info(.storage, "StorageManager: deleteRecording SUCCESS - \(fileName)")
+        } else {
+            LogManager.shared.warning(.storage, "StorageManager: deleteRecording - file not found: \(fileName) at \(url.path)")
         }
     }
     
@@ -163,7 +179,7 @@ class StorageManager {
                 }
             }
         } catch {
-            print("❌ [Storage] Failed to calculate used storage: \(error)")
+            LogManager.shared.error(.storage, "StorageManager: failed to calculate used storage: \(error.localizedDescription)")
         }
         
         return Double(totalSize) / (1024 * 1024)
@@ -181,14 +197,17 @@ class StorageManager {
         
         // 写入临时文件
         let tempURL = url.appendingPathExtension("tmp")
+        LogManager.shared.debug(.storage, "StorageManager: writeJSON - writing \(jsonData.count) bytes to temp: \(tempURL.lastPathComponent)")
         try jsonData.write(to: tempURL, options: .atomic)
         
         // 原子重命名
         let fm = FileManager.default
         if fm.fileExists(atPath: url.path) {
+            LogManager.shared.debug(.storage, "StorageManager: writeJSON - removing existing file: \(url.lastPathComponent)")
             try fm.removeItem(at: url)
         }
         try fm.moveItem(at: tempURL, to: url)
+        LogManager.shared.info(.storage, "StorageManager: writeJSON SUCCESS - \(url.lastPathComponent) (\(jsonData.count) bytes)")
     }
     
     /// 读取 JSON 数据
@@ -215,8 +234,9 @@ class StorageManager {
     func writeMetadata(_ metadata: RecordingSessionMetadata) {
         do {
             try writeJSON(metadata, to: metadataURL(for: metadata.sessionId))
+            LogManager.shared.info(.storage, "StorageManager: writeMetadata SUCCESS - \(metadata.sessionId).json, segments=\(metadata.segments.count)")
         } catch {
-            print("❌ [Storage] Failed to write metadata for \(metadata.sessionId): \(error)")
+            LogManager.shared.error(.storage, "StorageManager: writeMetadata FAILED - \(metadata.sessionId).json: \(error.localizedDescription)")
         }
     }
     
@@ -224,8 +244,14 @@ class StorageManager {
     func deleteMetadata(for baseName: String) {
         let url = metadataURL(for: baseName)
         if FileManager.default.fileExists(atPath: url.path) {
-            try? FileManager.default.removeItem(at: url)
-            print("🗑️ [Storage] Deleted metadata: \(baseName).json")
+            do {
+                try FileManager.default.removeItem(at: url)
+                LogManager.shared.info(.storage, "StorageManager: deleteMetadata SUCCESS - \(baseName).json")
+            } catch {
+                LogManager.shared.error(.storage, "StorageManager: deleteMetadata FAILED - \(baseName).json: \(error.localizedDescription)")
+            }
+        } else {
+            LogManager.shared.debug(.storage, "StorageManager: deleteMetadata - file not found: \(baseName).json")
         }
     }
 }

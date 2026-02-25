@@ -17,6 +17,7 @@ final class WatchKeychainService {
     private let refreshTokenKey = "jwt_refresh_token"
     private let userKey = "user_data"
     private let vaultEndpointKey = "vault_endpoint"
+    private let boundStateKey = "vault_bound_state"
     
     private init() {}
     
@@ -81,6 +82,22 @@ final class WatchKeychainService {
         try delete(key: vaultEndpointKey)
     }
     
+    // MARK: - Bound State
+    
+    func saveBoundState(_ bound: Bool) throws {
+        let data = Data([bound ? 1 : 0])
+        try save(key: boundStateKey, data: data)
+    }
+    
+    func getBoundState() throws -> Bool? {
+        guard let data = try load(key: boundStateKey), !data.isEmpty else { return nil }
+        return data[0] == 1
+    }
+    
+    func deleteBoundState() throws {
+        try delete(key: boundStateKey)
+    }
+    
     // MARK: - Clear All Auth Data
     
     func clearAllAuthData() throws {
@@ -88,6 +105,7 @@ final class WatchKeychainService {
         try deleteRefreshToken()
         try deleteUserData()
         try deleteVaultEndpoint()
+        try deleteBoundState()
     }
     
     // MARK: - Private

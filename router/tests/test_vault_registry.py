@@ -89,7 +89,7 @@ def test_register_vault_no_duplicate_detected_endpoint(client, mock_redis):
     payload = {
         "vaultId": "test-vault-789",
         "endpoints": [
-            {"url": "https://hemory.net/vault/test-vault-789", "type": "tunnel"},
+            {"url": "https://st-vault-789.hemory.net", "type": "tunnel"},
             {"url": "http://192.168.1.50:8300", "type": "lan"},
         ]
     }
@@ -109,7 +109,7 @@ def test_register_vault_no_duplicate_detected_endpoint(client, mock_redis):
     # Should have exactly the endpoints Vault provided, no more
     assert len(stored_endpoints) == 2
     urls = [ep["url"] for ep in stored_endpoints]
-    assert "https://hemory.net/vault/test-vault-789" in urls
+    assert "https://st-vault-789.hemory.net" in urls
     assert "http://192.168.1.50:8300" in urls
 
 
@@ -236,17 +236,17 @@ def test_redis_get_vault_registry_not_found():
 # --- Query Endpoint Tests ---
 
 def test_get_vault_endpoint_no_registration(client):
-    with patch('app.auth.api.RedisService') as mock_redis_cls:
-        mock_redis = MagicMock()
-        mock_redis_cls.return_value = mock_redis
-        mock_redis.list_vault_registries.return_value = []
-        
-        with patch('app.auth.api.verify_token', return_value="test-user"):
-            with patch('app.auth.api.config.default_vault_url', 'https://fallback.net'):
+    from app.shared.auth_middleware import verify_token
+    app.dependency_overrides[verify_token] = lambda: "test-user"
+    try:
+        with patch('app.auth.api.config.default_vault_url', 'https://fallback.net'):
+            with patch('app.vault.binding_service.BindingService.get_user_binding', return_value=None):
                 response = client.get(
                     "/api/v1/auth/session/vault-endpoint",
                     headers={"Authorization": "Bearer fake-token"}
                 )
+    finally:
+        app.dependency_overrides.pop(verify_token, None)
     
     assert response.status_code == 200
     data = response.json()
@@ -256,6 +256,8 @@ def test_get_vault_endpoint_no_registration(client):
 
 
 def test_get_vault_endpoint_with_registration(client):
+    from app.shared.auth_middleware import verify_token
+    binding = {"vault_id": "vault-123", "source": "self_hosted", "bound_at": "2026-02-17T10:00:00Z"}
     registry = {
         "vault_id": "vault-123",
         "endpoints": [
@@ -265,23 +267,22 @@ def test_get_vault_endpoint_with_registration(client):
         "registered_at": "2026-02-17T10:00:00Z",
     }
     
-    with patch('app.auth.api.RedisService') as mock_redis_cls:
-        mock_redis = MagicMock()
-        mock_redis_cls.return_value = mock_redis
-        mock_redis.list_vault_registries.return_value = [registry]
-        mock_redis.get_vault_health.return_value = None
-        
-        with patch('app.auth.api.verify_token', return_value="test-user"):
-            with patch('app.auth.api.config.default_vault_url', 'https://fallback.net'):
-                with patch('app.auth.api.get_endpoints_with_health') as mock_health:
-                    mock_health.return_value = [
-                        {"url": "https://vault.example.com:8443", "type": "tunnel", "healthy": True},
-                        {"url": "http://192.168.1.100:8300", "type": "lan", "healthy": None},
-                    ]
-                    response = client.get(
-                        "/api/v1/auth/session/vault-endpoint",
-                        headers={"Authorization": "Bearer fake-token"}
-                    )
+    app.dependency_overrides[verify_token] = lambda: "test-user"
+    try:
+        with patch('app.auth.api.config.default_vault_url', 'https://fallback.net'):
+            with patch('app.vault.binding_service.BindingService.get_user_binding', return_value=binding):
+                with patch('app.shared.redis.RedisService.get_vault_registry', return_value=registry):
+                    with patch('app.auth.api.get_endpoints_with_health') as mock_health:
+                        mock_health.return_value = [
+                            {"url": "https://vault.example.com:8443", "type": "tunnel", "healthy": True},
+                            {"url": "http://192.168.1.100:8300", "type": "lan", "healthy": None},
+                        ]
+                        response = client.get(
+                            "/api/v1/auth/session/vault-endpoint",
+                            headers={"Authorization": "Bearer fake-token"}
+                        )
+    finally:
+        app.dependency_overrides.pop(verify_token, None)
     
     assert response.status_code == 200
     data = response.json()

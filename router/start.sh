@@ -23,6 +23,6 @@ echo "  - Vault Reg:    /api/v1/vault/register"
 echo "  - Health:       /health"
 echo ""
 echo "Note: Vault proxy handled by nginx"
-echo "      /vault/{vaultId}/* → localhost:8034"
+echo "      https://{vaultId[-12:]}.hemory.net → localhost:8034"
 echo "=========================================="
 uvicorn app.main:app --host 0.0.0.0 --port 8033 --reload

@@ -27,7 +27,7 @@ class AuraAudioPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
         // 诊断：检查文件是否存在
         let fm = FileManager.default
         guard fm.fileExists(atPath: url.path) else {
-            print("❌ [AuraAudioPlayer] File not found: \(url.path)")
+            LogManager.shared.error(.app, "AuraAudioPlayer: play - file not found: \(url.path)")
             
             // 检查临时文件是否存在（以 _ 开头）
             let directory = url.deletingLastPathComponent()
@@ -35,19 +35,12 @@ class AuraAudioPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
             let tempFileName = "_\(fileName)"
             let tempURL = directory.appendingPathComponent(tempFileName)
             if fm.fileExists(atPath: tempURL.path) {
-                print("⚠️ [AuraAudioPlayer] Found temp file instead: \(tempURL.path)")
-                print("   Recording may not have been finalized properly")
+                LogManager.shared.warning(.app, "AuraAudioPlayer: play - found temp file instead: \(tempURL.path) (recording may not have been finalized)")
             }
             
             // 列出目录中的文件
             if let files = try? fm.contentsOfDirectory(atPath: directory.path) {
-                print("📂 [AuraAudioPlayer] Files in directory:")
-                for file in files.prefix(10) {
-                    print("   - \(file)")
-                }
-                if files.count > 10 {
-                    print("   ... and \(files.count - 10) more")
-                }
+                LogManager.shared.debug(.app, "AuraAudioPlayer: play - files in directory (\(files.count) total): \(files.prefix(10).joined(separator: ", "))")
             }
             
             playbackError = "File not found"
@@ -57,9 +50,9 @@ class AuraAudioPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
         // 诊断：检查文件大小
         if let attrs = try? fm.attributesOfItem(atPath: url.path),
            let size = attrs[.size] as? Int64 {
-            print("📁 [AuraAudioPlayer] File size: \(size) bytes")
+            LogManager.shared.debug(.app, "AuraAudioPlayer: play - file size: \(size) bytes")
             if size == 0 {
-                print("❌ [AuraAudioPlayer] File is empty")
+                LogManager.shared.error(.app, "AuraAudioPlayer: play - file is empty: \(url.lastPathComponent)")
                 playbackError = "File is empty"
                 return
             }
@@ -83,15 +76,13 @@ class AuraAudioPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 isPlaying = true
                 didFinishPlaying = false
                 startTimer()
-                print("▶️ [AuraAudioPlayer] Playing: \(url.lastPathComponent)")
+                LogManager.shared.info(.app, "AuraAudioPlayer: playing \(url.lastPathComponent), duration=\(String(format: "%.1f", audioPlayer?.duration ?? 0))s")
             } else {
                 throw NSError(domain: "AuraAudioPlayer", code: -1, userInfo: [NSLocalizedDescriptionKey: "Failed to start playback"])
             }
         } catch {
             let nsError = error as NSError
-            print("❌ [AuraAudioPlayer] Error playing audio: \(error)")
-            print("   Domain: \(nsError.domain), Code: \(nsError.code)")
-            print("   File: \(url.path)")
+            LogManager.shared.error(.app, "AuraAudioPlayer: play FAILED - \(url.lastPathComponent), domain=\(nsError.domain), code=\(nsError.code), error=\(error.localizedDescription)")
             playbackError = "Cannot play audio"
             cleanup()
         }
@@ -149,13 +140,13 @@ class AuraAudioPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
             self.didFinishPlaying = true
             self.stopTimer()
             self.audioPlayer = nil
-            print("✅ [AuraAudioPlayer] Playback finished")
+            LogManager.shared.info(.app, "AuraAudioPlayer: playback finished, success=\(flag)")
         }
     }
     
     func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: Error?) {
         DispatchQueue.main.async {
-            print("❌ [AuraAudioPlayer] Decode error: \(error?.localizedDescription ?? "unknown")")
+            LogManager.shared.error(.app, "AuraAudioPlayer: decode error: \(error?.localizedDescription ?? "unknown")")
             self.playbackError = "Playback error"
             self.isPlaying = false
             self.stopTimer()

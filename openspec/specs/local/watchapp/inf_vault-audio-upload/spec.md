@@ -84,6 +84,18 @@ Watch App SHALL 将录音文件通过 HTTP multipart/form-data 上传到 Vault �
 - **THEN** MUST 标记为永久失败，不加入重试队列
 - **THEN** MUST 记录错误日志供调试
 
+#### Scenario: 网络不可用时暂停队列处理
+- **WHEN** 上传失败且网络监控显示网络不可用
+- **THEN** MUST 立即暂停队列处理，设置状态为 offline
+- **THEN** MUST NOT 继续处理队列中的其他任务
+- **THEN** MUST 等待网络恢复后自动恢复队列处理
+
+#### Scenario: HTTP 502/504 视为网络错误
+- **WHEN** 上传请求返回 HTTP 502 Bad Gateway 或 504 Gateway Timeout
+- **THEN** MUST 将其归类为网络错误（networkError）而非服务器错误
+- **THEN** MUST 触发网络恢复等待策略，而非立即重试
+- **THEN** MUST 记录错误日志包含状态码和响应体前 200 字符
+
 ### Requirement: 幂等性保证
 上传队列 MUST 以 conv_id + segment_index 去重，避免重复上传。
 
@@ -103,12 +115,20 @@ Watch App SHALL 将录音文件通过 HTTP multipart/form-data 上传到 Vault �
 #### Scenario: 文件不存在时跳过上传
 - **WHEN** 上传触发时发现文件不存在或不可读
 - **THEN** MUST 从队列中移除该任务
+- **THEN** MUST 标记录音状态为 .failed，防止 syncUploadStatus 再次 re-enqueue
 - **THEN** MUST 记录警告日志
 
 #### Scenario: 文件损坏时跳过上传
 - **WHEN** 文件存在但无法读取或大小为 0
 - **THEN** MUST 从队列中移除该任务
+- **THEN** MUST 标记录音状态为 .failed，防止 syncUploadStatus 再次 re-enqueue
 - **THEN** MUST 记录错误日志
+
+#### Scenario: syncUploadStatus re-enqueue 时检查文件大小
+- **WHEN** syncUploadStatus() 准备 re-enqueue 一个录音
+- **THEN** MUST 检查文件是否存在
+- **THEN** MUST 检查文件大小是否大于 0
+- **THEN** 文件不存在或大小为 0 时跳过 re-enqueue 并记录日志
 
 ### Requirement: 网络状态监控
 系统 MUST 监控网络状态，网络恢复时自动处理离线队列。
@@ -123,26 +143,42 @@ Watch App SHALL 将录音文件通过 HTTP multipart/form-data 上传到 Vault �
 - **THEN** MUST 延迟 2 秒后开始处理离线队列
 - **THEN** MUST 避免同时处理多个上传任务（串行上传）
 
-### Requirement: App 生命周期自动触发上传同步
-系统 MUST 在 App 进入前台时自动触发上传状态同步和队列处理，确保后台上传正常工作。
+### Requirement: Vault URL 获取容错
+系统 MUST 在获取 Vault endpoint 失败时使用 fallback URL，避免阻塞上传流程。
 
-#### Scenario: App 启动时自动触发同步
+#### Scenario: fetchVaultEndpoints 失败时立即使用 fallback
+- **WHEN** getVaultURL() 调用 fetchVaultEndpoints() 失败（网络错误、HTTP 502 等）
+- **THEN** MUST 立即返回 fallback URL（从 WatchAuthManager.getVaultEndpoint() 获取）
+- **THEN** MUST 缓存 fallback URL 及其过期时间，避免重复获取
+- **THEN** MUST NOT 继续执行 LAN 探测或 tunnel 查找
+- **THEN** MUST 记录 warning 日志包含失败原因
+
+#### Scenario: uploadToVault 捕获 getVaultURL 异常
+- **WHEN** uploadToVault() 调用 getVaultURL() 时发生异常
+- **THEN** MUST 捕获异常并转换为 UploadError.networkError
+- **THEN** MUST 记录 error 日志包含异常信息
+- **THEN** MUST 触发正常的错误处理流程（重试或暂停队列）
+
+### Requirement: App 生命周期自动触发上传状态刷新
+系统 MUST 在 App 进入前台时自动触发上传状态刷新和队列处理，确保后台上传正常工作。
+
+#### Scenario: App 启动时自动触发上传状态刷新
 - **WHEN** App 启动且 scenePhase 变为 .active
 - **THEN** MUST 检查是否有有效 JWT token
 - **THEN** MUST 检查是否正在录音（录音中不触发）
-- **THEN** MUST 调用 syncUploadStatus() 同步服务端状态
+- **THEN** MUST 调用 syncUploadStatus() 刷新上传状态
 - **THEN** MUST 调用 forceRetryAll() 触发上传队列处理
 
-#### Scenario: 从后台返回前台时自动触发同步
+#### Scenario: 从后台返回前台时自动触发上传状态刷新
 - **WHEN** App 从后台返回前台且 scenePhase 变为 .active
 - **THEN** MUST 检查是否有有效 JWT token
 - **THEN** MUST 检查是否正在录音（录音中不触发）
-- **THEN** MUST 调用 syncUploadStatus() 同步服务端状态
+- **THEN** MUST 调用 syncUploadStatus() 刷新上传状态
 - **THEN** MUST 调用 forceRetryAll() 触发上传队列处理
 
-#### Scenario: 录音中不触发自动同步
+#### Scenario: 录音中不触发自动上传状态刷新
 - **WHEN** scenePhase 变为 .active 但正在录音
-- **THEN** MUST NOT 触发上传同步，避免干扰录音
+- **THEN** MUST NOT 触发上传状态刷新，避免干扰录音
 
 ### Requirement: 上传进度反馈
 系统 SHOULD 提供上传进度反馈供 UI 展示。
@@ -157,7 +193,7 @@ Watch App SHALL 将录音文件通过 HTTP multipart/form-data 上传到 Vault �
 - **THEN** MUST 发布待上传任务数量
 - **THEN** MUST 发布已上传任务数量
 
-### Requirement: 上传状态同步避免 UI 阻塞
+### Requirement: 上传状态刷新避免 UI 阻塞
 syncUploadStatus() MUST 使用批量操作避免频繁主线程 I/O，确保 UI 流畅。
 
 #### Scenario: 批量更新录音上传状态
@@ -184,3 +220,72 @@ VaultUploader 和 RecordingManager 的 @Published 属性 MUST 在主线程上更
 - **WHEN** 上传错误处理需要更新 status、pendingUploads 等 @Published 属性
 - **THEN** handleUploadError() MUST 标记为 @MainActor
 - **THEN** MUST NOT 在后台线程直接修改 @Published 属性
+
+### Requirement: 上传队列状态同步
+系统 MUST 确保上传队列状态与实际上传任务保持同步，避免并发破坏队列完整性。
+
+#### Scenario: forceRetryAll 不中断正在进行的上传
+- **WHEN** forceRetryAll() 被调用时队列正在处理上传任务
+- **THEN** MUST 检查 isProcessingQueue 标志
+- **THEN** MUST 跳过执行并记录日志 "forceRetryAll skipped — queue already processing"
+- **THEN** MUST NOT 重置 isProcessingQueue 标志
+- **THEN** MUST NOT 调用 processQueue() 触发新的队列处理
+
+#### Scenario: 上传成功时按 key 移除队列项
+- **WHEN** 文件上传成功需要从队列中移除
+- **THEN** MUST 使用 deduplicationKey 查找队列项：firstIndex(where: { $0.deduplicationKey == key })
+- **THEN** MUST 使用 remove(at: index) 移除找到的项
+- **THEN** MUST NOT 使用 removeFirst() 直接移除队首项（可能已被并发修改）
+
+#### Scenario: 上传失败时按 key 更新队列项
+- **WHEN** 文件上传失败需要更新重试计数或移除队列项
+- **THEN** MUST 使用 deduplicationKey 查找队列项：firstIndex(where: { $0.deduplicationKey == key })
+- **THEN** MUST 更新或移除找到的项
+- **THEN** MUST NOT 使用 pendingUploads[0] 直接访问队首项（可能已被并发修改）
+- **THEN** 如果队列项未找到，MUST 记录 warning 日志并跳过处理
+
+#### Scenario: processingKeys 去重检查不删除 in-flight 项
+- **WHEN** processNextItem() 扫描队列发现队首项正在被其他流程上传（key 在 processingKeys 中）
+- **THEN** MUST 使用 break 停止扫描，等待正在上传的任务完成
+- **THEN** MUST NOT 使用 removeFirst() 删除该项（会误删正在上传的任务）
+- **THEN** MUST 记录 warning 日志 "item already processing: {key}, stopping scan"
+
+#### Scenario: chunk 上传进度持久化按 key 查找
+- **WHEN** 分块上传过程中需要持久化 uploadId 或 uploadedChunks
+- **THEN** MUST 使用 deduplicationKey 查找队列项：firstIndex(where: { $0.deduplicationKey == upload.deduplicationKey })
+- **THEN** MUST 更新找到的项并调用 savePendingUploads()
+- **THEN** MUST NOT 使用 pendingUploads[0] 直接访问队首项（可能已被并发修改）
+
+#### Scenario: 队列项未找到时优雅降级
+- **WHEN** 按 key 查找队列项失败（firstIndex 返回 nil）
+- **THEN** MUST 记录 warning 日志 "upload item not found in queue: {key}"
+- **THEN** MUST 设置 isProcessingQueue = false
+- **THEN** MUST 调用 processNextItem() 继续处理队列
+- **THEN** MUST NOT 崩溃或抛出异常
+
+### Requirement: 0-byte 文件源头过滤
+系统 MUST 在录音注册和加载阶段过滤掉 0-byte 文件，防止它们进入上传队列。
+
+#### Scenario: 孤儿文件恢复时过滤空文件
+- **WHEN** fixOrphanedRecordings() 恢复孤儿文件并调用 finalizeOrphanedFile()
+- **THEN** MUST 检查恢复后的文件大小是否大于 0
+- **THEN** 文件大小为 0 时 MUST 删除该文件并跳过注册
+- **THEN** MUST 记录 warning 日志
+- **THEN** MUST NOT 将空文件注册到录音列表或加入上传队列
+
+#### Scenario: 录音列表加载时过滤空文件
+- **WHEN** RecordingManager.loadRecordings() 从持久化存储加载录音列表
+- **THEN** MUST 检查每个录音文件是否存在
+- **THEN** MUST 检查每个录音文件大小是否大于 0
+- **THEN** 文件不存在或大小为 0 时 MUST 从列表中移除并记录 warning 日志
+- **THEN** 有记录被清理时 MUST 保存更新后的列表
+
+### Requirement: chunk 上传进度持久化节流
+系统 SHOULD 减少 chunk 上传过程中的磁盘 I/O 频率，降低主线程压力。
+
+#### Scenario: 节流 savePendingUploads 调用
+- **WHEN** 分块上传过程中每个 chunk 完成
+- **THEN** SHOULD 每 3 个 chunk 或最后一个 chunk 时才调用 savePendingUploads()
+- **THEN** MUST 始终在内存中更新 uploadedChunks（不受节流影响）
+- **THEN** MUST 始终更新 UI 进度（uploadProgress、uploadSpeed、status 不受节流影响）
+- **THEN** 断点续传时最多丢失 2 个 chunk 的进度（可接受）

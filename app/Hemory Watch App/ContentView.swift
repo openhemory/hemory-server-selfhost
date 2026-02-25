@@ -56,7 +56,7 @@ struct ContentView: View {
             do {
                 _ = try await audioService.startRecording()
             } catch {
-                print("Recording failed: \(error)")
+                LogManager.shared.error(.app, "Recording failed: \(error.localizedDescription)")
             }
         }
     }

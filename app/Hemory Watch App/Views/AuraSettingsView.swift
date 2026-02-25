@@ -13,6 +13,9 @@ struct AuraSettingsView: View {
     // Auto resume setting
     @AppStorage("autoResumeAfterInterruption") private var autoResume = true
     
+    // Wi-Fi only upload setting
+    @AppStorage("wifiOnlyUpload") private var wifiOnlyUpload = false
+    
     // Navigation state
     @State private var showLogViewer = false
     @State private var showADTSGateTest = false
@@ -45,26 +48,18 @@ struct AuraSettingsView: View {
                             sublabel: "Auto-detect mic and resume after interruption",
                             isOn: $autoResume
                         )
-
-                        AuraSettingsItem(
-                            label: "Quality",
-                            value: "Voice Enhanced"
-                        )
-
-                        AuraSettingsItem(
-                            label: "Auto Sync",
-                            value: "Enabled"
-                        )
-
-                        AuraSettingsItem(
-                            label: "Storage",
-                            value: "Cloud + Local"
+                        
+                        // Wi-Fi Only Upload Toggle
+                        AuraSettingsToggle(
+                            label: "Wi-Fi Only",
+                            sublabel: "Pause uploads on cellular or hotspot",
+                            isOn: $wifiOnlyUpload
                         )
                         
                         // Logs button
                         AuraSettingsButton(
-                            label: "View Logs",
-                            sublabel: logsSublabel,
+                            label: "Diagnostics",
+                            sublabel: "发送日志到 iPhone",
                             icon: "doc.text"
                         ) {
                             showLogViewer = true
@@ -83,7 +78,7 @@ struct AuraSettingsView: View {
 
                         AuraSettingsItem(
                             label: "Version",
-                            value: "4.0 (Breathing Aura)"
+                            value: appVersion
                         )
                     }
                     .padding(.horizontal, 8)
@@ -100,15 +95,10 @@ struct AuraSettingsView: View {
         }
     }
     
-    private var logsSublabel: String {
-        let stats = LogManager.shared.getLogStats(for: Date())
-        if stats.total == 0 {
-            return "No logs today"
-        } else if stats.errors > 0 {
-            return "\(stats.total) entries, \(stats.errors) errors"
-        } else {
-            return "\(stats.total) entries today"
-        }
+    private var appVersion: String {
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"
+        return "\(version) (\(build))"
     }
 }
 

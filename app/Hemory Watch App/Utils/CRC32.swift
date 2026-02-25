@@ -45,20 +45,17 @@ struct CRC32 {
     }
     
     /// 计算文件的 CRC32C（流式读取，适合大文件）
-    static func calculate(at url: URL) -> UInt32? {
-        guard let handle = try? FileHandle(forReadingFrom: url) else {
-            return nil
-        }
+    /// 读取失败时抛出错误，避免静默使用错误的校验值
+    static func calculate(at url: URL) throws -> UInt32 {
+        let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
         
         var crc: UInt32 = 0xFFFFFFFF
         let bufferSize = 64 * 1024 // 64KB buffer
         
-        while autoreleasepool(invoking: {
-            guard let chunk = try? handle.read(upToCount: bufferSize),
-                  !chunk.isEmpty else {
-                return false
-            }
+        while true {
+            let chunk = try handle.read(upToCount: bufferSize)
+            guard let chunk, !chunk.isEmpty else { break }
             chunk.withUnsafeBytes { buffer in
                 guard let ptr = buffer.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
                 for i in 0..<buffer.count {
@@ -66,8 +63,7 @@ struct CRC32 {
                     crc = table[index] ^ (crc >> 8)
                 }
             }
-            return true
-        }) {}
+        }
         
         return crc ^ 0xFFFFFFFF
     }

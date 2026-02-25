@@ -26,7 +26,7 @@ Watch App SHALL 实现三层认证策略：录音无需认证、查看本地隐�
 - **THEN** 用户完成 Apple ID 登录后 MUST 允许访问本地隐私数据
 
 #### Scenario: 第三层 - 访问云端 API 需 token 验证
-- **WHEN** 用户尝试上传录音、请求转录、同步到 iPhone 等需要后端 API 的操作
+- **WHEN** 用户尝试上传录音、请求转录等需要后端 API 的操作
 - **THEN** App MUST 检查 Keychain 中是否有有效的 access_token
 - **THEN** 如果无 token 或 token 失效，App MUST 提示用户登录以获取 token
 - **THEN** 登录成功后 App MUST 使用 token 调用后端 API
@@ -43,7 +43,7 @@ Watch App SHALL 提供 Sign in with Apple 登录界面。
 
 #### Scenario: 已登录时完整功能
 - **WHEN** 用户已通过 Apple ID 登录且 Keychain 中有有效 token
-- **THEN** App MUST 允许访问所有功能（录音、列表、云端同步等）
+- **THEN** App MUST 允许访问所有功能（录音、列表、云端上传等）
 - **THEN** App MUST NOT 再次显示登录页
 
 #### Scenario: 仅 Apple 登录但无 token
@@ -95,7 +95,7 @@ Watch App SHALL 根据认证状态决定功能可用性，实现三层权限控�
 - **THEN** 用户可以选择登录或取消返回录音界面
 
 #### Scenario: 访问云端 API 时检查 token
-- **WHEN** 用户尝试上传录音、请求转录、同步等云端操作
+- **WHEN** 用户尝试上传录音、请求转录等云端操作
 - **THEN** App MUST 检查 Keychain 中是否有有效的 access_token
 - **THEN** 如果无 token 或 token 失效，App MUST 提示登录
 - **THEN** 登录成功后 App MUST 使用 token 调用后端 API

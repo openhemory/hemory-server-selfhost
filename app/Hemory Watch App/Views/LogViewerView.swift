@@ -2,7 +2,7 @@
 //  LogViewerView.swift
 //  Hemory Watch App
 //
-//  日志查看界面
+//  日志文件分享界面（不加载日志内容到内存）
 //
 
 import SwiftUI
@@ -14,9 +14,10 @@ struct LogViewerView: View {
     
     @Environment(\.dismiss) private var dismiss
     @State private var selectedDate = Date()
-    @State private var logContent: String = ""
     @State private var availableDates: [Date] = []
     @State private var sendStatus: SendStatus = .idle
+    @State private var fileSize: String = ""
+    @State private var hasLogFile = false
     
     private let logManager = LogManager.shared
     private let displayDateFormatter: DateFormatter = {
@@ -31,54 +32,46 @@ struct LogViewerView: View {
                 .ignoresSafeArea()
             
             VStack(spacing: 0) {
-                // Header
-                headerView
+                HStack {
+                    AuraCornerButton(icon: "chevron.left", color: AuraTheme.lavender) {
+                        dismiss()
+                    }
+                    
+                    Spacer()
+                    
+                    Text("Diagnostics")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(.white.opacity(0.9))
+                    
+                    Spacer()
+                    
+                    Color.clear.frame(width: 28, height: 28)
+                }
+                .padding(.horizontal, 12)
+                .padding(.top, -30)
+                .padding(.bottom, 6)
                 
-                // Date selector
-                dateSelectorView
-                
-                // Log content
-                logContentView
-                
-                // Send button
-                if !logContent.isEmpty {
-                    sendButtonView
+                ScrollView {
+                    VStack(spacing: 12) {
+                        dateSelectorView
+                        fileInfoView
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.bottom, 8)
                 }
             }
         }
         .toolbar(.hidden)
         .onAppear {
             loadAvailableDates()
-            loadLogContent()
+            updateFileInfo()
         }
-    }
-    
-    // MARK: - Header
-    
-    private var headerView: some View {
-        HStack {
-            AuraCornerButton(icon: "chevron.down", color: AuraTheme.lavender) {
-                dismiss()
-            }
-            
-            Spacer()
-            
-            Text("Logs")
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundColor(.white)
-            
-            Spacer()
-        }
-        .padding(.horizontal, 12)
-        .padding(.top, -30)
-        .padding(.bottom, 6)
     }
     
     // MARK: - Date Selector
     
     private var dateSelectorView: some View {
         HStack(spacing: 8) {
-            // Previous day button
             Button {
                 goToPreviousDay()
             } label: {
@@ -86,18 +79,17 @@ struct LogViewerView: View {
                     .font(.system(size: 10, weight: .bold))
                     .foregroundColor(canGoPrevious ? AuraTheme.amber : .gray.opacity(0.3))
             }
+            .buttonStyle(.plain)
             .disabled(!canGoPrevious)
             
             Spacer()
             
-            // Current date display
             Text(dateDisplayText)
                 .font(.system(size: 12, weight: .medium))
                 .foregroundColor(.white.opacity(0.9))
             
             Spacer()
             
-            // Next day button
             Button {
                 goToNextDay()
             } label: {
@@ -105,113 +97,131 @@ struct LogViewerView: View {
                     .font(.system(size: 10, weight: .bold))
                     .foregroundColor(canGoNext ? AuraTheme.amber : .gray.opacity(0.3))
             }
+            .buttonStyle(.plain)
             .disabled(!canGoNext)
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 8)
         .padding(.vertical, 8)
         .background(Color.white.opacity(0.05))
+        .cornerRadius(8)
     }
     
-    // MARK: - Log Content
+    // MARK: - File Info + Actions
     
-    private var logContentView: some View {
-        ScrollView {
-            if logContent.isEmpty {
-                VStack(spacing: 8) {
-                    Image(systemName: "doc.text")
-                        .font(.system(size: 24))
-                        .foregroundColor(.gray.opacity(0.5))
-                    Text("No logs for this date")
-                        .font(.system(size: 12))
-                        .foregroundColor(.gray.opacity(0.5))
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.top, 40)
-            } else {
-                LazyVStack(alignment: .leading, spacing: 2) {
-                    ForEach(logLines, id: \.self) { line in
-                        logLineView(line)
+    private var fileInfoView: some View {
+        VStack(spacing: 12) {
+            if hasLogFile {
+                Image(systemName: "doc.text.fill")
+                    .font(.system(size: 28))
+                    .foregroundColor(AuraTheme.lavender.opacity(0.7))
+                
+                Text(fileSize)
+                    .font(.system(size: 12))
+                    .foregroundColor(.white.opacity(0.5))
+                
+                // Send button
+                Button {
+                    sendLogToiPhone()
+                } label: {
+                    HStack(spacing: 6) {
+                        switch sendStatus {
+                        case .sending:
+                            ProgressView()
+                                .tint(.white)
+                        case .success:
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 11, weight: .bold))
+                            Text("已发送")
+                                .font(.system(size: 11, weight: .medium))
+                        case .failed:
+                            Image(systemName: "xmark")
+                                .font(.system(size: 11, weight: .bold))
+                            Text("发送失败")
+                                .font(.system(size: 11, weight: .medium))
+                        default:
+                            Image(systemName: "square.and.arrow.up")
+                                .font(.system(size: 11, weight: .bold))
+                            Text("发送到 iPhone")
+                                .font(.system(size: 11, weight: .medium))
+                        }
                     }
+                    .foregroundColor(.white)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+                    .background(
+                        sendStatus == .success ? Color.green.opacity(0.4) :
+                        sendStatus == .failed ? Color.red.opacity(0.4) :
+                        AuraTheme.lavender.opacity(0.3)
+                    )
+                    .cornerRadius(8)
                 }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 8)
+                .buttonStyle(.plain)
+                .disabled(sendStatus == .sending || sendStatus == .success)
+                
+                // Reset log button
+                Button {
+                    resetLog()
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "trash")
+                            .font(.system(size: 11, weight: .bold))
+                        Text("Reset Log")
+                            .font(.system(size: 11, weight: .medium))
+                    }
+                    .foregroundColor(.red.opacity(0.9))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+                    .background(Color.red.opacity(0.15))
+                    .cornerRadius(8)
+                }
+                .buttonStyle(.plain)
+            } else {
+                Image(systemName: "doc.text")
+                    .font(.system(size: 24))
+                    .foregroundColor(.gray.opacity(0.5))
+                Text("该日期无日志")
+                    .font(.system(size: 12))
+                    .foregroundColor(.gray.opacity(0.5))
             }
         }
+        .padding(.top, 8)
     }
     
-    private func logLineView(_ line: String) -> some View {
-        let isError = line.contains("[ERROR]")
-        let isWarning = line.contains("[WARN]")
-        
-        return Text(formatLogLine(line))
-            .font(.system(size: 9, design: .monospaced))
-            .foregroundColor(isError ? .red.opacity(0.9) : (isWarning ? .orange.opacity(0.9) : .white.opacity(0.7)))
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, 2)
-    }
+    // MARK: - Actions
     
-    // MARK: - Send Button
-    
-    private var sendButtonView: some View {
-        Button {
-            sendLogToiPhone()
-        } label: {
-            HStack(spacing: 6) {
-                switch sendStatus {
-                case .sending:
-                    ProgressView()
-                        .tint(.white)
-                case .success:
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 11, weight: .bold))
-                    Text("已发送")
-                        .font(.system(size: 11, weight: .medium))
-                case .failed:
-                    Image(systemName: "xmark")
-                        .font(.system(size: 11, weight: .bold))
-                    Text("发送失败")
-                        .font(.system(size: 11, weight: .medium))
-                default:
-                    Image(systemName: "square.and.arrow.up")
-                        .font(.system(size: 11, weight: .bold))
-                    Text("发送到 iPhone")
-                        .font(.system(size: 11, weight: .medium))
-                }
-            }
-            .foregroundColor(.white)
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 8)
-            .background(
-                sendStatus == .success ? Color.green.opacity(0.4) :
-                sendStatus == .failed ? Color.red.opacity(0.4) :
-                AuraTheme.lavender.opacity(0.3)
-            )
-            .cornerRadius(8)
-        }
-        .disabled(sendStatus == .sending || sendStatus == .success)
-        .padding(.horizontal, 12)
-        .padding(.bottom, 8)
+    private func resetLog() {
+        logManager.resetLog(for: selectedDate)
+        updateFileInfo()
     }
     
     private func sendLogToiPhone() {
         sendStatus = .sending
-        let result = WatchSessionManager.shared.transferLogFile(for: selectedDate)
-        switch result {
-        case .queued:
-            sendStatus = .success
-        case .failed:
-            sendStatus = .failed
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
-            sendStatus = .idle
+        
+        WatchSessionManager.shared.ensureSessionActive { activated in
+            guard activated else {
+                LogManager.shared.error(.upload, "LogViewerView: WCSession activation failed")
+                self.sendStatus = .failed
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                    self.sendStatus = .idle
+                }
+                return
+            }
+            
+            let result = WatchSessionManager.shared.transferLogFile(for: self.selectedDate)
+            switch result {
+            case .queued:
+                self.sendStatus = .success
+            case .failed(let reason):
+                LogManager.shared.error(.upload, "LogViewerView: send failed - \(reason)")
+                self.sendStatus = .failed
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                self.sendStatus = .idle
+            }
         }
     }
     
     // MARK: - Helpers
-    
-    private var logLines: [String] {
-        logContent.components(separatedBy: "\n").filter { !$0.isEmpty }
-    }
     
     private var dateDisplayText: String {
         if Calendar.current.isDateInToday(selectedDate) {
@@ -235,14 +245,14 @@ struct LogViewerView: View {
     private func goToPreviousDay() {
         if let newDate = Calendar.current.date(byAdding: .day, value: -1, to: selectedDate) {
             selectedDate = newDate
-            loadLogContent()
+            updateFileInfo()
         }
     }
     
     private func goToNextDay() {
         if let newDate = Calendar.current.date(byAdding: .day, value: 1, to: selectedDate) {
             selectedDate = newDate
-            loadLogContent()
+            updateFileInfo()
         }
     }
     
@@ -250,31 +260,26 @@ struct LogViewerView: View {
         availableDates = logManager.getAvailableLogDates()
     }
     
-    private func loadLogContent() {
-        logContent = logManager.getLogContent(for: selectedDate) ?? ""
+    private func updateFileInfo() {
+        if let url = logManager.getLogFileURL(for: selectedDate),
+           let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+           let size = attrs[.size] as? Int64 {
+            hasLogFile = true
+            fileSize = formatFileSize(size)
+        } else {
+            hasLogFile = false
+            fileSize = ""
+        }
     }
     
-    private func formatLogLine(_ line: String) -> String {
-        // 简化显示：只显示时间和消息
-        // 原格式: [2025-01-29 14:30:25.123] [INFO] [Recording] Message
-        // 简化为: 14:30:25 [INFO] Message
-        
-        if let timeRange = line.range(of: #"\d{2}:\d{2}:\d{2}"#, options: .regularExpression) {
-            let time = String(line[timeRange])
-            
-            // 提取级别和消息
-            if let levelStart = line.range(of: "] ["),
-               let levelEnd = line.range(of: "] [", range: levelStart.upperBound..<line.endIndex) {
-                let level = String(line[levelStart.upperBound..<levelEnd.lowerBound])
-                
-                if let moduleEnd = line.range(of: "] ", range: levelEnd.upperBound..<line.endIndex) {
-                    let message = String(line[moduleEnd.upperBound...])
-                    return "\(time) [\(level)] \(message)"
-                }
-            }
+    private func formatFileSize(_ bytes: Int64) -> String {
+        if bytes < 1024 {
+            return "\(bytes) B"
+        } else if bytes < 1024 * 1024 {
+            return String(format: "%.1f KB", Double(bytes) / 1024)
+        } else {
+            return String(format: "%.1f MB", Double(bytes) / (1024 * 1024))
         }
-        
-        return line
     }
 }
 

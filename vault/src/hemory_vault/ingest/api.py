@@ -2062,6 +2062,33 @@ def create_app() -> FastAPI:
     internal_timeline_router = create_internal_timeline_router(backend, internal_auth, _extract_auth_user_id)
     app.include_router(internal_timeline_router)
 
+    # --- User Config API ---
+    from hemory_vault.user_config.api import create_user_config_router
+    user_config_router = create_user_config_router(backend, auth, _extract_auth_user_id)
+    app.include_router(user_config_router)
+
+    # --- MCP API Key management (must be before /mcp mount) ---
+    from hemory_vault.mcp.api import create_mcp_keys_router
+    mcp_keys_router = create_mcp_keys_router(backend, auth, _extract_auth_user_id)
+    app.include_router(mcp_keys_router)
+
+    # --- MCP SSE Server ---
+    from hemory_vault.mcp.server import create_mcp_sse_app
+    mcp_app = create_mcp_sse_app(backend, config.vault_data_path)
+    app.mount("/mcp", mcp_app)
+
+    # --- Admin / Claim API ---
+    if config.admin_password:
+        from hemory_vault.admin.api import router as claim_router
+        from hemory_vault.admin.admin_page import router as admin_page_router
+        app.include_router(claim_router)
+        app.include_router(admin_page_router)
+        logger.info("Admin page and claim API enabled")
+    else:
+        # Still register claim/verify for Router callback even without admin page
+        from hemory_vault.admin.api import router as claim_router
+        app.include_router(claim_router)
+
     return app
 
 

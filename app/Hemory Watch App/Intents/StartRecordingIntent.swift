@@ -31,7 +31,7 @@ struct StartRecordingIntent: AppIntent {
         // Post notification to trigger recording in the app
         NotificationCenter.default.post(name: .startRecordingFromIntent, object: nil)
 
-        print("🎙️ StartRecordingIntent triggered")
+        LogManager.shared.info(.app, "StartRecordingIntent triggered")
 
         return .result()
     }
@@ -57,7 +57,7 @@ struct StopRecordingIntent: AppIntent {
             object: nil
         )
 
-        print("🛑 StopRecordingIntent triggered")
+        LogManager.shared.info(.app, "StopRecordingIntent triggered")
 
         return .result()
     }

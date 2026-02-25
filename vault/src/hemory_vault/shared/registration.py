@@ -15,8 +15,10 @@ Usage:
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import socket
+from pathlib import Path
 from typing import Sequence
 
 import httpx
@@ -42,14 +44,97 @@ _TYPE_EMOJI = {
 }
 
 
+def _is_running_in_docker() -> bool:
+    """Check if running inside a Docker container."""
+    import os
+
+    # Method 1: /.dockerenv
+    if os.path.exists("/.dockerenv"):
+        logger.info("[Docker detect] /.dockerenv exists -> Docker=True")
+        return True
+
+    # Method 2: /proc/1/cgroup (cgroup v1)
+    try:
+        with open("/proc/1/cgroup", "r") as f:
+            content = f.read()
+            if "docker" in content or "containerd" in content:
+                logger.info("[Docker detect] /proc/1/cgroup contains docker/containerd -> Docker=True")
+                return True
+    except FileNotFoundError:
+        pass
+
+    # Method 3: /proc/self/mountinfo (cgroup v2 / overlay)
+    try:
+        with open("/proc/self/mountinfo", "r") as f:
+            content = f.read()
+            if "docker" in content or "/overlay" in content:
+                logger.info("[Docker detect] /proc/self/mountinfo contains docker/overlay -> Docker=True")
+                return True
+    except FileNotFoundError:
+        pass
+
+    # Method 4: hostname looks like container ID (12+ hex chars)
+    hostname = socket.gethostname()
+    if len(hostname) >= 12 and all(c in "0123456789abcdef" for c in hostname):
+        logger.info("[Docker detect] hostname=%s looks like container ID -> Docker=True", hostname)
+        return True
+
+    logger.info("[Docker detect] No Docker indicators found -> Docker=False")
+    return False
+
+
 def detect_lan_ip() -> str | None:
-    """Detect the primary LAN IP address of this machine."""
+    """Detect the primary LAN IP address of the host.
+
+    When running inside Docker, resolves host.docker.internal to get the
+    host machine's LAN IP instead of the container's internal IP.
+    """
+    in_docker = _is_running_in_docker()
+    logger.info("[detect_lan_ip] in_docker=%s", in_docker)
+
+    if in_docker:
+        try:
+            host_ip = socket.gethostbyname("host.docker.internal")
+            logger.info("[detect_lan_ip] host.docker.internal resolved -> %s", host_ip)
+            return host_ip
+        except socket.gaierror as e:
+            logger.warning("[detect_lan_ip] host.docker.internal not resolvable: %s, falling back to socket", e)
+
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
             s.connect(("8.8.8.8", 80))
-            return s.getsockname()[0]
-    except Exception:
+            ip = s.getsockname()[0]
+            logger.info("[detect_lan_ip] socket detection -> %s", ip)
+            return ip
+    except Exception as e:
+        logger.warning("[detect_lan_ip] socket detection failed: %s", e)
         return None
+
+
+# --- Network settings persistence ---
+
+NETWORK_SETTINGS_FILE = "network_settings.json"
+
+
+def load_network_settings(vault_data_path: Path) -> dict:
+    """Load saved network settings from vault data root."""
+    settings_file = vault_data_path / NETWORK_SETTINGS_FILE
+    if settings_file.exists():
+        try:
+            data = json.loads(settings_file.read_text(encoding="utf-8"))
+            logger.info("[network_settings] loaded from %s: %s", settings_file, data)
+            return data
+        except Exception as e:
+            logger.warning("[network_settings] failed to read %s: %s", settings_file, e)
+    return {}
+
+
+def save_network_settings(vault_data_path: Path, settings: dict) -> None:
+    """Save network settings to vault data root."""
+    settings_file = vault_data_path / NETWORK_SETTINGS_FILE
+    settings_file.parent.mkdir(parents=True, exist_ok=True)
+    settings_file.write_text(json.dumps(settings, ensure_ascii=False, indent=2), encoding="utf-8")
+    logger.info("[network_settings] saved to %s: %s", settings_file, settings)
 
 
 def collect_endpoints(config: VaultConfig, vault_id: str) -> list[EndpointConfig]:
@@ -57,11 +142,12 @@ def collect_endpoints(config: VaultConfig, vault_id: str) -> list[EndpointConfig
     
     Always includes the Router tunnel endpoint as the first (primary) endpoint.
     Adds LAN endpoints based on listen address (excludes loopback).
+    If a LAN IP override is saved in network_settings.json, use it instead of auto-detect.
     """
     endpoints: list[EndpointConfig] = []
     
     # 1. Add Router tunnel endpoint (primary, always first)
-    tunnel_url = f"{config.router_public_url.rstrip('/')}/vault/{vault_id}"
+    tunnel_url = f"https://{vault_id[-12:]}.hemory.net"
     tunnel = EndpointConfig(url=tunnel_url, type=EndpointType.TUNNEL)
     endpoints.append(tunnel)
     logger.info("Added tunnel endpoint: %s", tunnel_url)
@@ -82,13 +168,19 @@ def collect_endpoints(config: VaultConfig, vault_id: str) -> list[EndpointConfig
         return endpoints
     
     if host == "0.0.0.0":
-        # Detect LAN IP only (skip loopback)
-        lan_ip = detect_lan_ip()
+        # Check for saved LAN IP override first
+        net_settings = load_network_settings(config.vault_data_path)
+        override_ip = net_settings.get("lan_ip")
+        if override_ip:
+            logger.info("Using saved LAN IP override: %s", override_ip)
+            lan_ip = override_ip
+        else:
+            lan_ip = detect_lan_ip()
         if lan_ip:
             lan = EndpointConfig(url=f"http://{lan_ip}:{port}", type=EndpointType.LAN)
             if not any(e.url == lan.url for e in endpoints):
                 endpoints.append(lan)
-                logger.info("Auto-detected LAN endpoint: %s", lan.url)
+                logger.info("LAN endpoint: %s", lan.url)
     else:
         # Specific IP binding
         auto = EndpointConfig(url=f"http://{host}:{port}", type=EndpointType.LAN)

@@ -24,11 +24,16 @@ struct HomeView: View {
     var safeAreaTop: CGFloat = 0
     var bottomPadding: CGFloat = 120
     var onOpenSettings: () -> Void = {}
-    var onOpenCalendar: () -> Void = {}
     
     @StateObject private var timelineViewModel = TimelineViewModel()
     @State private var showInsightModal = false
     @State private var showDatePicker = false
+    @State private var pullOffset: CGFloat = 0
+    @State private var isRefreshing = false
+    @State private var readyToRefresh = false
+    @State private var isDragging = false
+    @State private var hasScrolledToWakeHour = false
+    @State private var scrollProxy: ScrollViewProxy?
     @Environment(\.scenePhase) private var scenePhase
     
     private var currentHour: Int { Calendar.current.component(.hour, from: Date()) }
@@ -54,6 +59,15 @@ struct HomeView: View {
                 
                 ScrollView(showsIndicators: false) {
                     VStack(spacing: 0) {
+                        // UIScrollView 偏移量观察器（必须在 ScrollView 内部才能找到 UIScrollView）
+                        ScrollOffsetObserver(pullOffset: $pullOffset, isDragging: $isDragging)
+                            .frame(height: 0)
+                        
+                        // 离线提示 banner
+                        if timelineViewModel.isOffline {
+                            offlineBanner
+                        }
+                        
                         if isRecording {
                             recordingCard
                                 .padding(.horizontal, HemorySpacing.md)
@@ -65,6 +79,17 @@ struct HomeView: View {
                             .padding(.horizontal, HemorySpacing.md)
                             .padding(.bottom, HemorySpacing.sm)
                         
+                        // 健康数据图层开关
+                        if timelineViewModel.isHealthKitAvailable || timelineViewModel.isCalendarAuthorized {
+                            HealthLayerToggleView(
+                                showHeartRate: $timelineViewModel.showHeartRate,
+                                showStepCount: $timelineViewModel.showStepCount,
+                                showSleep: $timelineViewModel.showSleep,
+                                showCalendar: $timelineViewModel.showCalendar
+                            )
+                            .padding(.bottom, HemorySpacing.sm)
+                        }
+                        
                         // 时间线视图
                         if timelineViewModel.isLoading && timelineViewModel.segments.isEmpty {
                             loadingView
@@ -74,8 +99,43 @@ struct HomeView: View {
                     }
                     .padding(.bottom, bottomPadding)
                 }
+                .overlay(alignment: .top) {
+                    PullToRefreshHeader(pullOffset: pullOffset, isRefreshing: isRefreshing)
+                }
+                .onChange(of: pullOffset) { _, newValue in
+                    if newValue > PullToRefreshHeader.threshold {
+                        readyToRefresh = true
+                    }
+                }
+                .onChange(of: isDragging) { _, dragging in
+                    if !dragging && readyToRefresh && !isRefreshing {
+                        readyToRefresh = false
+                        isRefreshing = true
+                        Task {
+                            await timelineViewModel.refreshTimeline()
+                            isRefreshing = false
+                        }
+                    }
+                    if !dragging {
+                        readyToRefresh = false
+                    }
+                }
                 .task {
                     await timelineViewModel.loadTimeline()
+                    if !hasScrolledToWakeHour, let proxy = scrollProxy {
+                        hasScrolledToWakeHour = true
+                        scrollToWakeHour(proxy: proxy, source: "task(loadTimeline完成)")
+                    }
+                }
+                .onChange(of: timelineViewModel.currentDate) { _, _ in
+                    hasScrolledToWakeHour = false
+                    Task {
+                        await timelineViewModel.loadTimeline()
+                        if !hasScrolledToWakeHour, let proxy = scrollProxy {
+                            hasScrolledToWakeHour = true
+                            scrollToWakeHour(proxy: proxy, source: "onChange(日期切换)")
+                        }
+                    }
                 }
                 .onChange(of: scenePhase) { _, newPhase in
                     if newPhase == .active {
@@ -165,21 +225,6 @@ struct HomeView: View {
             Spacer()
             
             HStack(spacing: 12) {
-                // Rebuild Timeline Button
-                Button {
-                    Task { await timelineViewModel.rebuildTimeline() }
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundColor(.hemoryYellow)
-                        .frame(width: 36, height: 36)
-                        .background(Color.hemoryYellow.opacity(0.15))
-                        .clipShape(Circle())
-                        .overlay(
-                            Circle().stroke(Color.hemoryYellow.opacity(0.3), lineWidth: 1)
-                        )
-                }
-                
                 GlassButton(icon: "calendar") {
                     showDatePicker = true
                 }
@@ -227,24 +272,27 @@ struct HomeView: View {
         }
     }
     
+    // MARK: - Offline Banner
+    private var offlineBanner: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "wifi.slash")
+                .font(.system(size: 11))
+            Text("离线模式 · 显示缓存数据")
+                .font(.system(size: 11))
+        }
+        .foregroundColor(.hemoryYellow)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity)
+        .background(Color.hemoryYellow.opacity(0.08))
+    }
+    
     // MARK: - Date Summary Bar
     private var dateSummaryBar: some View {
         VStack(spacing: HemorySpacing.xs) {
             HStack(spacing: HemorySpacing.lg) {
                 summaryItem(icon: "waveform", value: "\(timelineViewModel.sessionCount)", label: "会话")
                 summaryItem(icon: "clock", value: formattedDuration, label: "时长")
-                summaryItem(icon: "person.2", value: "\(timelineViewModel.uniqueSpeakerCount)", label: "说话人")
-            }
-            
-            if timelineViewModel.isOffline {
-                HStack(spacing: 4) {
-                    Image(systemName: "wifi.slash")
-                        .font(.system(size: 10))
-                    Text("离线缓存")
-                        .font(HemoryFont.small(10))
-                }
-                .foregroundColor(.hemoryYellow)
-                .padding(.top, 4)
+                summaryItem(icon: "chart.bar.fill", value: "已覆盖\(timelineViewModel.coveragePercentage)%", label: "")
             }
         }
         .padding(.horizontal, HemorySpacing.md)
@@ -279,13 +327,11 @@ struct HomeView: View {
     
     // MARK: - Real Timeline View
     private var realTimelineView: some View {
-        let timeRange = calculateTimeRange()
-        
         return ScrollViewReader { proxy in
             ZStack(alignment: .topLeading) {
-                // Hour grid layer
+                // Hour grid layer — 固定 24 小时
                 VStack(spacing: 0) {
-                    ForEach(timeRange.start...timeRange.end, id: \.self) { hour in
+                    ForEach(0..<24, id: \.self) { hour in
                         let isToday = Calendar.current.isDateInToday(timelineViewModel.currentDate)
                         let isPast = isToday ? hour < currentHour : true
                         
@@ -297,44 +343,133 @@ struct HomeView: View {
                             onTap: {}
                         )
                     }
-                    
-                    HStack {
-                        Text(String(format: "%02d:00", timeRange.end))
-                            .font(.system(size: 12, weight: .medium, design: .monospaced))
-                            .foregroundColor(.hemoryGray600)
-                            .frame(width: 50, alignment: .leading)
-                        Rectangle()
-                            .fill(Color.hemoryGray800.opacity(0.6))
-                            .frame(height: 1)
+                }
+                
+                // Sleep overlay (transparent red blocks)
+                ForEach(timelineViewModel.sleepDisplaySamples) { sample in
+                    if !sample.isFallback && !timelineViewModel.showSleep {
+                        EmptyView()
+                    } else {
+                        sleepBlock(sample, rangeStart: 0)
                     }
-                    .padding(.horizontal, HemorySpacing.md)
-                    .padding(.top, 8)
                 }
                 
                 // Segment color blocks layer (background overlay)
                 ForEach(timelineViewModel.segments) { segment in
-                    segmentColorBlock(segment, rangeStart: timeRange.start)
+                    segmentColorBlock(segment, rangeStart: 0)
+                }
+                
+                // 前一天跨夜录音块（从 00:00 开始）
+                ForEach(timelineViewModel.crossMidnightSegments) { xmid in
+                    crossMidnightBlock(xmid)
+                }
+                
+                // Heart rate overlay
+                if timelineViewModel.showHeartRate && !timelineViewModel.healthData.heartRates.isEmpty {
+                    HeartRateOverlayView(samples: timelineViewModel.healthData.heartRates, hourHeight: TimelineConfig.hourHeight, leadingOffset: 60)
+                }
+                
+                // Step count overlay
+                if timelineViewModel.showStepCount && !timelineViewModel.healthData.stepCounts.isEmpty {
+                    StepCountOverlayView(samples: timelineViewModel.healthData.stepCounts, hourHeight: TimelineConfig.hourHeight, leadingOffset: 60)
+                }
+                
+                // Calendar overlay (above segments, below current time indicator)
+                if timelineViewModel.showCalendar && !timelineViewModel.calendarEvents.isEmpty {
+                    CalendarOverlayView(events: timelineViewModel.calendarEvents, hourHeight: TimelineConfig.hourHeight, leadingOffset: 60)
+                }
+                
+                // Current time indicator (topmost layer)
+                if Calendar.current.isDateInToday(timelineViewModel.currentDate) {
+                    CurrentTimeIndicator(minute: currentMinute)
+                        .offset(y: CGFloat(currentHour) * TimelineConfig.hourHeight + CGFloat(currentMinute) * TimelineConfig.pixelsPerMinute)
                 }
             }
             .onAppear {
-                if let first = timelineViewModel.segments.first {
-                    let hour = Calendar.current.component(.hour, from: first.startDate)
-                    proxy.scrollTo(max(timeRange.start, hour - 1), anchor: .top)
-                } else if Calendar.current.isDateInToday(timelineViewModel.currentDate) {
-                    proxy.scrollTo(max(timeRange.start, currentHour - 1), anchor: .top)
-                }
+                scrollProxy = proxy
             }
         }
     }
     
-    /// 纯色块，按时长比例计算高度，叠加在时间线背景上
-    private func segmentColorBlock(_ segment: TimelineSegment, rangeStart: Int) -> some View {
-        let startHour = Calendar.current.component(.hour, from: segment.startDate)
-        let startMinute = Calendar.current.component(.minute, from: segment.startDate)
+    private func scrollToWakeHour(proxy: ScrollViewProxy, source: String) {
+        let wakeTimeStr: String
+        if let wt = timelineViewModel.healthData.wakeTime {
+            let h = Calendar.current.component(.hour, from: wt)
+            let m = Calendar.current.component(.minute, from: wt)
+            wakeTimeStr = String(format: "%02d:%02d", h, m)
+        } else {
+            wakeTimeStr = "nil"
+        }
+        let defaultHour = timelineViewModel.defaultWakeHour
+        let udRaw = UserDefaults.standard.object(forKey: "timeline.defaultWakeHour")
+        let targetHour = timelineViewModel.wakeUpHour
+        let scrollTo = max(0, targetHour)
+        
+        print("========== [HomeView] 滚动调试 (\(source)) ==========")
+        print("  healthData.wakeTime = \(wakeTimeStr)")
+        print("  UserDefaults[timeline.defaultWakeHour] = \(String(describing: udRaw))")
+        print("  defaultWakeHour = \(defaultHour)")
+        print("  wakeUpHour (computed) = \(targetHour)")
+        print("  scrollTo id = \(scrollTo) (即 \(String(format: "%02d:00", scrollTo)) 行)")
+        print("  sleepSamples count = \(timelineViewModel.healthData.sleepSamples.count)")
+        print("  sleepDisplaySamples count = \(timelineViewModel.sleepDisplaySamples.count)")
+        print("  currentDate = \(timelineViewModel.dateString)")
+        print("==========================================")
+        
+        proxy.scrollTo(scrollTo, anchor: .top)
+    }
+    
+    /// 睡眠红色透明块（实际数据为实心，回退数据为虚线）
+    /// 跨天睡眠块截断到当天 23:59:59
+    private func sleepBlock(_ sample: SleepSample, rangeStart: Int) -> some View {
+        let startHour = Calendar.current.component(.hour, from: sample.startDate)
+        let startMinute = Calendar.current.component(.minute, from: sample.startDate)
         let minutesFromRangeStart = (startHour - rangeStart) * 60 + startMinute
         let yOffset = CGFloat(minutesFromRangeStart) * TimelineConfig.pixelsPerMinute
         
-        let durationMinutes = max(segment.durationMs / 60000, 2)
+        // 截断到当天 23:59:59
+        let maxMinutesInDay = (24 - rangeStart) * 60 - minutesFromRangeStart
+        let rawDurationMinutes = Int(sample.endDate.timeIntervalSince(sample.startDate) / 60)
+        let durationMinutes = min(rawDurationMinutes, maxMinutesInDay)
+        let height = max(CGFloat(durationMinutes) * TimelineConfig.pixelsPerMinute, 4)
+        
+        return Group {
+            if sample.isFallback {
+                // 小点块：无睡眠数据时的占位显示
+                RoundedRectangle(cornerRadius: 4)
+                    .strokeBorder(Color.hemoryRed.opacity(0.2), style: StrokeStyle(lineWidth: 1, dash: [2, 3]))
+                    .background(Color.hemoryRed.opacity(0.03))
+                    .clipShape(RoundedRectangle(cornerRadius: 4))
+                    .frame(height: height)
+                    .padding(.leading, 60)
+                    .padding(.trailing, HemorySpacing.md)
+                    .offset(y: yOffset)
+            } else {
+                // 实心块：有实际睡眠数据
+                Rectangle()
+                    .fill(Color.hemoryRed.opacity(0.15))
+                    .frame(height: height)
+                    .padding(.leading, 60)
+                    .padding(.trailing, HemorySpacing.md)
+                    .offset(y: yOffset)
+            }
+        }
+        .allowsHitTesting(false)
+    }
+    
+    /// 纯色块，按时长比例计算高度，叠加在时间线背景上
+    /// 跨天录音块截断到当天 23:59:59
+    private func segmentColorBlock(_ segment: TimelineSegment, rangeStart: Int) -> some View {
+        let cal = Calendar.current
+        let startHour = cal.component(.hour, from: segment.startDate)
+        let startMinute = cal.component(.minute, from: segment.startDate)
+        let minutesFromRangeStart = (startHour - rangeStart) * 60 + startMinute
+        let yOffset = CGFloat(minutesFromRangeStart) * TimelineConfig.pixelsPerMinute
+        
+        // 截断到当天 23:59:59
+        let maxMinutesInDay = (24 - rangeStart) * 60 - minutesFromRangeStart
+        let rawDurationMinutes = max(Int(segment.durationMs / 60000), 2)
+        let durationMinutes = min(rawDurationMinutes, maxMinutesInDay)
         let height = max(CGFloat(durationMinutes) * TimelineConfig.pixelsPerMinute, 6)
         
         let fillColor: Color = {
@@ -351,6 +486,28 @@ struct HomeView: View {
             .padding(.leading, 60)
             .padding(.trailing, HemorySpacing.md)
             .offset(y: yOffset)
+            .allowsHitTesting(false)
+    }
+    
+    /// 前一天跨夜录音块：从 00:00 开始，截断到当天范围
+    private func crossMidnightBlock(_ xmid: CrossMidnightSegment) -> some View {
+        let durationMinutes = min(xmid.durationMs / 60000, 24 * 60)
+        let height = max(CGFloat(durationMinutes) * TimelineConfig.pixelsPerMinute, 6)
+        
+        let fillColor: Color = {
+            switch xmid.status {
+            case .uploaded: return .hemoryBlue.opacity(0.12)
+            case .processed: return .hemoryBlue.opacity(0.2)
+            case .failed: return .hemoryRed.opacity(0.12)
+            }
+        }()
+        
+        return RoundedRectangle(cornerRadius: 4)
+            .fill(fillColor)
+            .frame(height: height)
+            .padding(.leading, 60)
+            .padding(.trailing, HemorySpacing.md)
+            .offset(y: 0) // 从 00:00 开始
             .allowsHitTesting(false)
     }
     
@@ -479,10 +636,6 @@ struct HourRow: View {
                     Rectangle()
                         .fill(Color.hemoryGray800.opacity(isPast ? 0.3 : 0.6))
                         .frame(height: 1)
-                    
-                    if isCurrentHour {
-                        CurrentTimeIndicator(minute: currentMinute)
-                    }
                 }
             }
             .padding(.horizontal, HemorySpacing.md)
