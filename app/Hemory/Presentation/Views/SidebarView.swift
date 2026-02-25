@@ -61,7 +61,7 @@ struct SidebarView: View {
                     Circle()
                         .fill(LinearGradient.hemoryPrimaryGradient)
                         .frame(width: 72, height: 72)
-                    Text("A")
+                    Text("H")
                         .font(.system(size: 28, weight: .bold))
                         .foregroundColor(.white)
                     
@@ -88,16 +88,16 @@ struct SidebarView: View {
             // User Info
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
-                    Text("Alex Chen")
+                    Text("Hemory")
                         .font(HemoryFont.title(22))
                         .foregroundColor(.white)
                     
-                    // PRO Badge
+                    // PRO Badge 🧪
                     HStack(spacing: 4) {
                         Image(systemName: "crown.fill")
                             .font(.system(size: 10))
                             .foregroundColor(.hemoryYellow)
-                        Text("PRO")
+                        Text("PRO 🧪")
                             .font(.system(size: 10, weight: .bold))
                     }
                     .padding(.horizontal, 8)
@@ -106,7 +106,7 @@ struct SidebarView: View {
                     .cornerRadius(HemoryRadius.sm)
                 }
                 
-                Text("ID: 8829_XP")
+                Text("ID: 8829_XP 🧪")
                     .font(HemoryFont.small())
                     .foregroundColor(.hemoryGray500)
             }
@@ -118,11 +118,11 @@ struct SidebarView: View {
     // MARK: - Stats Row
     private var statsRow: some View {
         HStack {
-            StatItem(value: "156", label: "会话")
+            StatItem(value: "156", label: "会话 🧪")
             Divider().frame(height: 30).background(Color.hemoryGray700)
-            StatItem(value: "42h", label: "时长")
+            StatItem(value: "42h", label: "时长 🧪")
             Divider().frame(height: 30).background(Color.hemoryGray700)
-            StatItem(value: "62%", label: "额度使用", valueColor: .hemoryBlue)
+            StatItem(value: "62%", label: "额度 🧪", valueColor: .hemoryBlue)
         }
         .padding(.horizontal, HemorySpacing.lg)
         .padding(.vertical, HemorySpacing.md)
@@ -179,12 +179,12 @@ struct SidebarView: View {
                 .padding(.top, HemorySpacing.md)
                 .padding(.bottom, HemorySpacing.sm)
             
-            MenuItem(icon: "person.fill", title: "个人资料") { }
-            MenuItem(icon: "gear", title: "通用设置") {
+            MenuItem(icon: "person.fill", title: "个人资料 🧪") { }
+            MenuItem(icon: "gear", title: "设置") {
                 isPresented = false
                 onOpenSettings()
             }
-            MenuItem(icon: "creditcard.fill", title: "订阅管理") { }
+            MenuItem(icon: "creditcard.fill", title: "订阅 🧪") { }
             
             Text("其他")
                 .font(HemoryFont.small())
@@ -194,7 +194,7 @@ struct SidebarView: View {
                 .padding(.top, HemorySpacing.md)
                 .padding(.bottom, HemorySpacing.sm)
             
-            MenuItem(icon: "questionmark.circle.fill", title: "帮助与反馈") { }
+            MenuItem(icon: "questionmark.circle.fill", title: "反馈 🧪") { }
         }
     }
     

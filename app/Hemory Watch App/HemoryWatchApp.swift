@@ -32,6 +32,8 @@ struct HemoryWatchApp: App {
         _ = WatchSessionManager.shared
         // Initialize ExtendedRuntimeManager early for background recording
         _ = ExtendedRuntimeManager.shared
+        // Initialize RecordingScheduleService early for schedule loading
+        RecordingScheduleService.shared.loadSchedule()
     }
 
     var body: some Scene {
@@ -55,6 +57,20 @@ struct HemoryWatchApp: App {
                     if newPhase == .active {
                         LogManager.shared.info(.app, "Scene became active")
                         WatchSessionManager.shared.ensureSessionActive()
+                        
+                        // 启动调度服务：加载规则、注册通知、启动前台定时器
+                        let scheduleService = RecordingScheduleService.shared
+                        scheduleService.loadSchedule()
+                        scheduleService.scheduleNotifications()
+                        scheduleService.startForegroundTimer()
+                        
+                        // 检查当前是否在调度时段内，是则触发自动开始
+                        if let schedule = scheduleService.schedule, schedule.enabled {
+                            let result = schedule.isInActiveSlot()
+                            if result.active {
+                                scheduleService.handleScheduleTrigger(action: "start", slotIndex: result.slotIndex ?? 0)
+                            }
+                        }
                         
                         // Check if we should resume recording from notification
                         if notificationDelegate.shouldResumeRecording {
@@ -80,10 +96,22 @@ struct HemoryWatchApp: App {
                             }
                         }
                     }
+                    
+                    // 离开前台时停止调度前台定时器
+                    if newPhase == .background || newPhase == .inactive {
+                        RecordingScheduleService.shared.stopForegroundTimer()
+                        RecordingScheduleService.shared.scheduleBackgroundRefresh()
+                    }
                 }
                 .onAppear {
                     setupNotifications()
                 }
+        }
+        .backgroundTask(.appRefresh("recordingScheduleRefresh")) {
+            await MainActor.run {
+                LogManager.shared.info(.app, "Background app refresh triggered for recording schedule")
+                RecordingScheduleService.shared.handleBackgroundRefresh()
+            }
         }
     }
 
@@ -122,11 +150,27 @@ class NotificationDelegate: NSObject, ObservableObject, UNUserNotificationCenter
     func userNotificationCenter(_ center: UNUserNotificationCenter,
                                didReceive response: UNNotificationResponse,
                                withCompletionHandler completionHandler: @escaping () -> Void) {
-        LogManager.shared.info(.app, "Notification tapped: \(response.notification.request.identifier)")
+        let notification = response.notification.request
+        LogManager.shared.info(.app, "Notification tapped: \(notification.identifier)")
         
-        if response.notification.request.content.categoryIdentifier == NotificationHelper.resumeCategory {
+        if notification.content.categoryIdentifier == NotificationHelper.resumeCategory {
             LogManager.shared.info(.app, "Resume recording requested from notification")
             shouldResumeRecording = true
+        }
+        
+        // 调度通知处理
+        let category = notification.content.categoryIdentifier
+        if category == RecordingScheduleService.startCategory || category == RecordingScheduleService.stopCategory {
+            let slotIndex = notification.content.userInfo["slotIndex"] as? Int ?? 0
+            let action = notification.content.userInfo["action"] as? String ?? ""
+            let actionId = response.actionIdentifier
+            
+            if actionId == UNNotificationDismissActionIdentifier {
+                LogManager.shared.info(.app, "Schedule notification dismissed by user")
+            } else {
+                LogManager.shared.info(.app, "Schedule notification action: \(action), slot=\(slotIndex)")
+                RecordingScheduleService.shared.handleScheduleTrigger(action: action, slotIndex: slotIndex)
+            }
         }
         
         completionHandler()
@@ -136,6 +180,17 @@ class NotificationDelegate: NSObject, ObservableObject, UNUserNotificationCenter
     func userNotificationCenter(_ center: UNUserNotificationCenter,
                                willPresent notification: UNNotification,
                                withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        // 调度通知在前台时直接处理，不显示 banner
+        let category = notification.request.content.categoryIdentifier
+        if category == RecordingScheduleService.startCategory || category == RecordingScheduleService.stopCategory {
+            let action = notification.request.content.userInfo["action"] as? String ?? ""
+            let slotIndex = notification.request.content.userInfo["slotIndex"] as? Int ?? 0
+            LogManager.shared.info(.app, "Schedule notification in foreground: action=\(action), slot=\(slotIndex)")
+            RecordingScheduleService.shared.handleScheduleTrigger(action: action, slotIndex: slotIndex)
+            completionHandler([])
+            return
+        }
+        
         // Show notification even when app is in foreground
         completionHandler([.banner, .sound])
     }
@@ -155,21 +210,46 @@ struct NotificationHelper {
             options: .foreground
         )
         
-        let category = UNNotificationCategory(
+        let resumeCategory = UNNotificationCategory(
             identifier: Self.resumeCategory,
             actions: [resumeAction],
             intentIdentifiers: [],
             options: []
         )
         
-        UNUserNotificationCenter.current().setNotificationCategories([category])
+        // 调度通知 categories — 开始和停止各有操作按钮
+        let scheduleStartAction = UNNotificationAction(
+            identifier: "SCHEDULE_START_ACTION",
+            title: "Start Recording",
+            options: .foreground
+        )
+        let scheduleStopAction = UNNotificationAction(
+            identifier: "SCHEDULE_STOP_ACTION",
+            title: "Stop Recording",
+            options: .foreground
+        )
+        
+        let scheduleStartCategory = UNNotificationCategory(
+            identifier: RecordingScheduleService.startCategory,
+            actions: [scheduleStartAction],
+            intentIdentifiers: [],
+            options: []
+        )
+        let scheduleStopCategory = UNNotificationCategory(
+            identifier: RecordingScheduleService.stopCategory,
+            actions: [scheduleStopAction],
+            intentIdentifiers: [],
+            options: []
+        )
+        
+        UNUserNotificationCenter.current().setNotificationCategories([resumeCategory, scheduleStartCategory, scheduleStopCategory])
         LogManager.shared.debug(.app, "Notification categories configured")
     }
     
     static func sendResumeNotification() {
         let content = UNMutableNotificationContent()
-        content.title = "Recording Interrupted"
-        content.body = "Tap to resume recording"
+        content.title = "Recording Paused"
+        content.body = "Ready when you are"
         content.sound = .default
         content.categoryIdentifier = Self.resumeCategory
         

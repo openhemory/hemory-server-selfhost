@@ -19,6 +19,7 @@ struct AuraSettingsView: View {
     // Navigation state
     @State private var showLogViewer = false
     @State private var showADTSGateTest = false
+    @State private var showScheduleDetail = false
 
     var body: some View {
         ZStack {
@@ -55,6 +56,15 @@ struct AuraSettingsView: View {
                             sublabel: "Pause uploads on cellular or hotspot",
                             isOn: $wifiOnlyUpload
                         )
+                        
+                        // Schedule status (read-only, tappable)
+                        AuraSettingsButton(
+                            label: "Schedule",
+                            sublabel: scheduleDisplayText,
+                            icon: "clock"
+                        ) {
+                            showScheduleDetail = true
+                        }
                         
                         // Logs button
                         AuraSettingsButton(
@@ -93,12 +103,22 @@ struct AuraSettingsView: View {
         .fullScreenCover(isPresented: $showADTSGateTest) {
             ADTSGateTestView()
         }
+        .fullScreenCover(isPresented: $showScheduleDetail) {
+            ScheduleDetailView()
+        }
     }
     
     private var appVersion: String {
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"
         return "\(version) (\(build))"
+    }
+    
+    private var scheduleDisplayText: String {
+        guard let schedule = RecordingSchedule.load(), schedule.enabled else {
+            return "Off — Edit on iPhone"
+        }
+        return "\(schedule.summaryText)\nEdit on iPhone"
     }
 }
 

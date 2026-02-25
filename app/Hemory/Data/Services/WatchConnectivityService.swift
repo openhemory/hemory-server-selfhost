@@ -27,6 +27,9 @@ class WatchConnectivityService: NSObject, ObservableObject {
         bound: Bool?
     )?
     
+    // Recording schedule pending sync (for retry on activation/watch state change)
+    private var pendingScheduleSync: RecordingSchedule?
+    
     // MARK: - Published State
     @Published var isReachable = false
     @Published var isPaired = false
@@ -68,8 +71,6 @@ class WatchConnectivityService: NSObject, ObservableObject {
     // MARK: - Auth Token Sync
     
     /// 将认证 token 同步到 Watch App
-    /// iPhone 登录成功后调用，Watch 收到后存储到 Keychain
-    /// 包含重试机制：session 未激活时暂存，激活后自动重试
     func syncTokensToWatch(
         accessToken: String,
         refreshToken: String,
@@ -145,6 +146,54 @@ class WatchConnectivityService: NSObject, ObservableObject {
             vaultEndpoint: pending.vaultEndpoint,
             bound: pending.bound
         )
+        
+        // 同步调度规则（确保 Watch 绑定后也能收到）
+        if let schedule = RecordingSchedule.load(), schedule.enabled {
+            syncScheduleToWatch(schedule)
+        }
+    }
+    
+    // MARK: - Recording Schedule Sync
+    
+    /// 将录音调度规则同步到 Watch
+    func syncScheduleToWatch(_ schedule: RecordingSchedule) {
+        guard let session = session else {
+            print("[WatchSync] No session, caching schedule sync for retry")
+            pendingScheduleSync = schedule
+            return
+        }
+        
+        guard session.activationState == .activated,
+              session.isPaired, session.isWatchAppInstalled else {
+            print("[WatchSync] Watch not available for schedule sync, caching for retry")
+            pendingScheduleSync = schedule
+            return
+        }
+        
+        // 即将发送，清除暂存
+        pendingScheduleSync = nil
+        
+        guard let data = try? JSONEncoder().encode(schedule),
+              let json = String(data: data, encoding: .utf8) else {
+            print("[WatchSync] Failed to encode schedule")
+            return
+        }
+        
+        let message: [String: Any] = [
+            "action": "syncRecordingSchedule",
+            "recordingSchedule": json,
+            "timestamp": Date().timeIntervalSince1970
+        ]
+        
+        session.transferUserInfo(message)
+        print("[WatchSync] Recording schedule synced via transferUserInfo")
+    }
+    
+    /// 重试暂存的调度同步
+    private func retryPendingScheduleSync() {
+        guard let schedule = pendingScheduleSync else { return }
+        print("[WatchSync] Retrying pending schedule sync")
+        syncScheduleToWatch(schedule)
     }
     
     // MARK: - Watch Log Storage
@@ -277,6 +326,7 @@ extension WatchConnectivityService: WCSessionDelegate {
             print("[WatchSync] Session activated: paired=\(session.isPaired), installed=\(session.isWatchAppInstalled)")
             
             retryPendingTokenSync()
+            retryPendingScheduleSync()
         }
     }
     
@@ -310,6 +360,7 @@ extension WatchConnectivityService: WCSessionDelegate {
             // Watch 配对/安装状态变化后，重试暂存的 token 同步
             if session.isPaired && session.isWatchAppInstalled {
                 retryPendingTokenSync()
+                retryPendingScheduleSync()
             }
         }
     }

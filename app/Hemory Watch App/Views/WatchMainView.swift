@@ -91,6 +91,13 @@ struct WatchMainView: View {
                     unboundPromptCard
                 }
             }
+            .overlay {
+                if viewModel.showScheduleStopOverlay {
+                    ScheduleStopOverlayView()
+                        .environmentObject(viewModel)
+                        .transition(.opacity)
+                }
+            }
 
         }
     }

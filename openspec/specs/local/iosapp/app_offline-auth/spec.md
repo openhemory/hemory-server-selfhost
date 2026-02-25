@@ -71,7 +71,7 @@ iOS App SHALL 使用 LocalAuthentication 框架进行离线身份验证。
 - **THEN** 用户 MUST 等待网络恢复后通过 Apple ID 登录
 
 ### Requirement: 离线模式功能限制
-iOS App SHALL 在离线模式下限制功能，仅允许浏览本地数据。
+iOS App SHALL 在离线模式下限制功能，仅允许浏览本地数据。离线模式下 SHALL 跳过所有需要有效 token 的服务调用。
 
 #### Scenario: 离线模式可用功能
 - **WHEN** `AppState.isOfflineMode == true`
@@ -87,6 +87,13 @@ iOS App SHALL 在离线模式下限制功能，仅允许浏览本地数据。
 - **THEN** App MUST 禁用 Agent 对话功能
 - **THEN** App MUST 禁用声纹识别功能
 - **THEN** App MUST 禁用 Watch 同步功能
+
+#### Scenario: 离线模式下跳过 Vault 同步
+- **WHEN** `AppState.isOfflineMode == true`
+- **WHEN** 主界面加载时（`MainView.onAppear`）
+- **THEN** App MUST 跳过 `UserConfigService.syncFromVault()` 调用
+- **THEN** App MUST NOT 调用任何需要有效 token 的网络请求
+- **THEN** 各服务调用 `ensureValidToken()` 失败时 MUST 静默降级，MUST NOT 触发登出
 
 #### Scenario: 离线模式 UI 标识
 - **WHEN** `AppState.isOfflineMode == true`

@@ -94,7 +94,7 @@ struct RectangularComplicationView: View {
         HStack(spacing: 8) {
             SaturnIcon(size: 28)
 
-            Text("Start Listening")
+            Text("Tap to Remember")
                 .font(.system(size: 16, weight: .bold))
                 .foregroundStyle(.white)
         }

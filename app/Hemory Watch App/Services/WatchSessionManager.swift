@@ -263,6 +263,21 @@ extension WatchSessionManager: WCSessionDelegate {
             NotificationCenter.default.post(name: Notification.Name("stopRecordingFromIntent"), object: nil)
             replyHandler?(["success": true])
             
+        case "syncRecordingSchedule":
+            LogManager.shared.info(.upload, "WatchSessionManager: syncRecordingSchedule received")
+            if let jsonString = message["recordingSchedule"] as? String,
+               let data = jsonString.data(using: .utf8),
+               let schedule = try? JSONDecoder().decode(RecordingSchedule.self, from: data) {
+                schedule.save()
+                LogManager.shared.info(.upload, "WatchSessionManager: schedule saved, enabled=\(schedule.enabled)")
+                DispatchQueue.main.async {
+                    NotificationCenter.default.post(name: .recordingScheduleUpdated, object: nil)
+                }
+            } else {
+                LogManager.shared.warning(.upload, "WatchSessionManager: failed to decode recording schedule")
+            }
+            replyHandler?(["status": "received"])
+            
         default:
             LogManager.shared.warning(.upload, "WatchSessionManager: unknown action: \(action)")
             replyHandler?(["status": "unknown action"])
@@ -273,4 +288,5 @@ extension WatchSessionManager: WCSessionDelegate {
 extension Notification.Name {
     static let startRecordingFromIntent = Notification.Name("startRecordingFromIntent")
     static let watchAuthTokensSynced = Notification.Name("watchAuthTokensSynced")
+    static let recordingScheduleUpdated = Notification.Name("recordingScheduleUpdated")
 }

@@ -4,16 +4,16 @@
 
 ## Purpose
 
-定义 Watch 主界面左下角的 3 方块上传状态指示器，提供录音上传状态的即时可见性，包括进度、成功、失败三种状态的视觉表现。
+定义 Watch 主界面左下角的 4 方块上传状态指示器，提供录音上传状态的即时可见性，包括进度、成功、失败三种状态的视觉表现。
 
 ## ADDED Requirements
 
-### Requirement: 主界面显示 3 方块上传状态指示器
-Watch 主界面（BreathingAuraView）左下角 MUST 显示一个由 3 个横向排列的方块组成的上传状态指示器。
+### Requirement: 主界面显示 4 方块上传状态指示器
+Watch 主界面（BreathingAuraView）左下角 MUST 显示一个由 4 个横向排列的方块组成的上传状态指示器。
 
 #### Scenario: 指示器显示在左下角
 - **WHEN** 用户在主界面（BreathingAuraView）
-- **THEN** 左下角显示 3 个横向排列的方块（每个方块尺寸 12x8pt，间距 4pt）
+- **THEN** 左下角显示 4 个横向排列的方块（每个方块尺寸 5x5pt，间距 4pt）
 - **AND** 指示器背景为半透明黑色（opacity 0.3），圆角 6pt，内边距 6pt
 
 #### Scenario: 指示器不遮挡时长显示
@@ -22,24 +22,24 @@ Watch 主界面（BreathingAuraView）左下角 MUST 显示一个由 3 个横向
 - **AND** 指示器与时长文字不重叠
 
 ### Requirement: 方块颜色根据上传状态动态变化
-指示器的 3 个方块 MUST 根据当前上传状态显示不同颜色：绿色表示已上传，红色表示失败，灰色表示待上传。
+指示器的 4 个方块 MUST 根据当前上传状态显示不同颜色：绿色表示已上传，红色表示失败，灰色表示待上传。
 
 #### Scenario: 无上传任务时显示全绿
 - **WHEN** 系统无待上传任务（`VaultUploader.pendingSegments + uploadedSegments == 0`）
-- **THEN** 3 个方块全部显示绿色（opacity 0.9）
+- **THEN** 4 个方块全部显示绿色（opacity 0.9）
 
 #### Scenario: 部分上传完成显示进度
 - **WHEN** 系统有上传任务且部分已完成（0 < 进度 < 100%）
-- **THEN** 根据进度百分比计算填充的绿色方块数量：`ceil(progress * 3)`
+- **THEN** 根据进度百分比计算填充的绿色方块数量：`ceil(progress * 4)`
 - **AND** 已完成的方块显示绿色（opacity 0.9），未完成的方块显示灰色（opacity 0.3）
 
 #### Scenario: 全部上传完成显示全绿
 - **WHEN** 所有上传任务完成（进度 = 100%）
-- **THEN** 3 个方块全部显示绿色（opacity 0.9）
+- **THEN** 4 个方块全部显示绿色（opacity 0.9）
 
 #### Scenario: 任何上传失败显示全红
 - **WHEN** 任何录音组中存在上传失败的录音（`RecordingViewModel.recordingGroups` 中任一 `recording.uploadStatus == .failed`）
-- **THEN** 3 个方块全部显示红色（opacity 0.9）
+- **THEN** 4 个方块全部显示红色（opacity 0.9）
 - **AND** 失败状态优先级高于进度状态
 
 ### Requirement: 正在上传时显示动态效果
@@ -75,4 +75,4 @@ Watch 主界面（BreathingAuraView）左下角 MUST 显示一个由 3 个横向
 #### Scenario: 计算整体上传进度
 - **WHEN** 系统需要显示上传进度
 - **THEN** 进度 = `VaultUploader.uploadedSegments / (uploadedSegments + pendingSegments)`
-- **AND** 方块数量 = `ceil(进度 * 3)`，确保有任何进度时至少显示 1 个绿块
+- **AND** 方块数量 = `ceil(进度 * 4)`，确保有任何进度时至少显示 1 个绿块

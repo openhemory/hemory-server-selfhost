@@ -15,6 +15,7 @@ struct SettingsView: View {
     var conflictCount: Int = 0
     
     @State private var showRecordingCardSettings = false
+    @State private var showRecordingScheduleSettings = false
     @State private var showWatchLogs = false
     @State private var showMCPServerShare = false
     @State private var healthKitAvailable = HKHealthStore.isHealthDataAvailable()
@@ -69,6 +70,7 @@ struct SettingsView: View {
                     VStack(spacing: HemorySpacing.lg) {
                         accountSection
                         deviceSection
+                        scheduleSection
                         dataSection
                         if healthKitAvailable {
                             healthSection
@@ -118,23 +120,23 @@ struct SettingsView: View {
                     Circle()
                         .fill(LinearGradient.hemoryPrimaryGradient)
                         .frame(width: 64, height: 64)
-                    Text("A")
+                    Text("H")
                         .font(.system(size: 24, weight: .bold))
                         .foregroundColor(.white)
                 }
                 
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
-                        Text("Alex Chen")
+                        Text("Hemory")
                             .font(HemoryFont.headline(18))
                             .foregroundColor(.white)
                         
-                        // PRO Badge
+                        // PRO Badge 🧪
                         HStack(spacing: 4) {
                             Image(systemName: "crown.fill")
                                 .font(.system(size: 10))
                                 .foregroundColor(.hemoryYellow)
-                            Text("PRO")
+                            Text("PRO 🧪")
                                 .font(.system(size: 10, weight: .bold))
                         }
                         .padding(.horizontal, 8)
@@ -143,7 +145,7 @@ struct SettingsView: View {
                         .cornerRadius(HemoryRadius.sm)
                     }
                     
-                    Text("alex@example.com")
+                    Text("hello@hemory.app 🧪")
                         .font(HemoryFont.caption())
                         .foregroundColor(.hemoryGray500)
                 }
@@ -173,8 +175,8 @@ struct SettingsView: View {
                         SettingsRow(
                             icon: "mic.fill",
                             iconColor: .hemoryBlue,
-                            title: "蓝牙录音卡",
-                            subtitle: "已连接 · 电量 85%"
+                            title: "录音卡",
+                            subtitle: "已连接 · 电量 85% 🧪"
                         )
                     }
                     
@@ -184,7 +186,7 @@ struct SettingsView: View {
                         icon: "iphone",
                         iconColor: .hemoryGreen,
                         title: "iPhone",
-                        subtitle: "本机录音"
+                        subtitle: "本机录音 🧪"
                     )
                     
                     Divider().background(Color.hemoryGray800).padding(.horizontal, HemorySpacing.md)
@@ -223,6 +225,34 @@ struct SettingsView: View {
         return files.isEmpty ? "暂无日志" : "\(files.count) 份日志"
     }
     
+    // MARK: - Schedule Section
+    private var scheduleSection: some View {
+        VStack(alignment: .leading, spacing: HemorySpacing.sm) {
+            Text("录音调度")
+                .font(HemoryFont.small())
+                .foregroundColor(.hemoryGray500)
+                .padding(.horizontal, 4)
+            
+            CardView(padding: 0) {
+                NavigationLink(destination: RecordingScheduleSettingsView()) {
+                    SettingsRow(
+                        icon: "clock.badge.checkmark",
+                        iconColor: .hemoryGreen,
+                        title: "录音调度",
+                        subtitle: scheduleSubtitle
+                    )
+                }
+            }
+        }
+    }
+    
+    private var scheduleSubtitle: String {
+        guard let schedule = RecordingSchedule.load(), schedule.enabled else {
+            return "未启用"
+        }
+        return schedule.summaryText
+    }
+    
     // MARK: - Data Section (P0 重点)
     private var dataSection: some View {
         VStack(alignment: .leading, spacing: HemorySpacing.sm) {
@@ -233,11 +263,11 @@ struct SettingsView: View {
             
             CardView(padding: 0) {
                 VStack(spacing: 0) {
-                    // iCloud 同步
+                    // iCloud 同步 🧪
                     SettingsRow(
                         icon: "icloud.fill",
                         iconColor: .hemoryBlue,
-                        title: "iCloud 同步",
+                        title: "iCloud 同步 🧪",
                         subtitle: nil,
                         trailing: {
                             AnyView(
@@ -263,25 +293,25 @@ struct SettingsView: View {
                     
                     Divider().background(Color.hemoryGray800).padding(.horizontal, HemorySpacing.md)
                     
-                    // 备份与恢复
+                    // 备份
                     SettingsRow(
                         icon: "externaldrive.fill",
                         iconColor: .hemoryGreen,
-                        title: "备份与恢复",
-                        subtitle: "上次备份: 3天前"
+                        title: "备份",
+                        subtitle: "上次备份: 3天前 🧪"
                     )
                     
                     Divider().background(Color.hemoryGray800).padding(.horizontal, HemorySpacing.md)
                     
-                    // MCP 服务器
+                    // MCP
                     Button {
                         showMCPServerShare = true
                     } label: {
                         SettingsRow(
                             icon: "server.rack",
                             iconColor: .hemoryPurple,
-                            title: "MCP 服务器",
-                            subtitle: "AI 工具数据访问"
+                            title: "MCP",
+                            subtitle: "AI 数据访问"
                         )
                     }
                 }
@@ -309,8 +339,8 @@ struct SettingsView: View {
                     SettingsRow(
                         icon: "heart.fill",
                         iconColor: .hemoryRed,
-                        title: "健康数据权限",
-                        subtitle: "在时间线上叠加心率、步数、睡眠"
+                        title: "健康数据",
+                        subtitle: "叠加心率、步数、睡眠"
                     )
                 }
             }
@@ -386,7 +416,7 @@ struct SettingsView: View {
                     SettingsRow(
                         icon: "bell.fill",
                         iconColor: .pink,
-                        title: "通知设置",
+                        title: "通知 🧪",
                         subtitle: nil
                     )
                     
@@ -395,7 +425,7 @@ struct SettingsView: View {
                     SettingsRow(
                         icon: "questionmark.circle.fill",
                         iconColor: .cyan,
-                        title: "帮助与反馈",
+                        title: "反馈 🧪",
                         subtitle: nil
                     )
                     
@@ -405,7 +435,7 @@ struct SettingsView: View {
                         icon: "info.circle.fill",
                         iconColor: .hemoryGray500,
                         title: "关于",
-                        subtitle: "v2.0.4"
+                        subtitle: "v\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0") (Build \(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"))"
                     )
                 }
             }

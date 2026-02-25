@@ -77,7 +77,9 @@ struct HemoryApp: App {
                                 BluetoothLogManager.shared.info("App launched, checking for saved device...")
                                 BluetoothManager.shared.tryAutoReconnect()
                             }
-                            Task { await UserConfigService.shared.syncFromVault() }
+                            if !appState.isOfflineMode {
+                                Task { await UserConfigService.shared.syncFromVault() }
+                            }
                         }
                 } else {
                     AuthView()
@@ -202,6 +204,9 @@ class AppState: ObservableObject {
             object: nil,
             queue: .main
         ) { [weak self] _ in
+            // 离线模式下忽略 token 失效通知，避免被踢回登录页
+            guard self?.isOfflineMode != true else { return }
+            
             // 同步捕获当前用户目录，同步删除持久化文件（不动内存状态）
             // 内存队列的清理交给后续 reinitialize()（新用户登录时调用）
             let currentDir = UserDirectoryBindingService.shared.getCurrentUserDirectory()

@@ -18,6 +18,21 @@ struct AuthView: View {
     @State private var isNetworkAvailable: Bool = true
     @State private var canUseBiometrics: Bool = false
     
+    private static let taglines: [(en: String, zh: String, features: String)] = [
+        ("Say it. Search it. Own it", "说出来，搜得到，永远是你的", "转录  搜索  数据主权"),
+        ("Speak naturally. Recall precisely", "自然地说，精准地忆", "录音  AI转录  精准回溯"),
+        ("Conversations go in. Answers come out", "对话进去，答案出来", "录音  转录  AI摘要  问答"),
+        ("Words in. Wisdom out", "话语进，智慧出", "录音  转录  AI洞察"),
+        ("Speak once. Never forget", "说过一次，再不会忘", "全天录音  永久存储  本地优先"),
+        ("Let every word work for you", "让每句话为你所用", "转录  声纹  摘要  搜索"),
+        ("Every conversation, captured", "每一场对话，尽收其中", "Watch全天录音  自动上传"),
+        ("Talk today. Search tomorrow", "今天聊，明天搜", "时间线  全文搜索"),
+        ("From spoken word to AI insight", "从口头表达到AI洞察", "录音  转录  声纹  AI摘要"),
+        ("Your words, always on call", "你的话，随叫随到", "离线可用  MCP随时调用"),
+    ]
+    
+    @State private var tagline = taglines.randomElement()!
+    
     private let networkMonitor = NWPathMonitor()
     
     /// 网络不可用时，仅在 Keychain 中存在 last_apple_user_id 时显示离线模式按钮
@@ -34,19 +49,28 @@ struct AuthView: View {
                 
                 // Logo
                 VStack(spacing: 16) {
-                    Image(systemName: "waveform.circle.fill")
-                        .font(.system(size: 80))
-                        .foregroundStyle(
-                            LinearGradient(colors: [.purple, .blue], startPoint: .topLeading, endPoint: .bottomTrailing)
-                        )
+                    Image("HemoryIcon")
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                        .frame(width: 100, height: 100)
+                        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
                     
                     Text("Hemory")
                         .font(.largeTitle.bold())
                         .foregroundColor(.white)
                     
-                    Text("智能音频管理与分析")
-                        .font(.subheadline)
-                        .foregroundColor(.gray)
+                    VStack(spacing: 6) {
+                        Text(tagline.en)
+                            .font(.subheadline)
+                            .foregroundColor(.gray)
+                        Text(tagline.zh)
+                            .font(.subheadline)
+                            .foregroundColor(.gray)
+                        Text(tagline.features)
+                            .font(.caption2)
+                            .foregroundColor(.gray.opacity(0.6))
+                    }
+                    .multilineTextAlignment(.center)
                 }
                 
                 Spacer()

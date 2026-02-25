@@ -39,6 +39,9 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
     // Interruption type for warning display
     @Published var interruptionType: InterruptionType = .audioInterrupted(reason: .unknown)
     
+    // Schedule stop overlay
+    @Published var showScheduleStopOverlay = false
+    
     // Auto-resume setting: controls both mic detection and actual resume
     var autoResumeAfterInterruption: Bool {
         get { UserDefaults.standard.object(forKey: "autoResumeAfterInterruption") as? Bool ?? true }
@@ -111,10 +114,38 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         setupSafetyMonitoring()
         setupExtendedRuntimeCallbacks()
         setupRecordingManagerObserver()
+        setupScheduleObservers()
         
         // 延迟执行后台任务，避免与 UI 首帧渲染争抢内存
         DispatchQueue.main.asyncAfter(deadline: .now() + 5.0) { [weak self] in
             self?.fixOrphanedRecordings()
+        }
+    }
+    
+    private func setupScheduleObservers() {
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleScheduledStart),
+            name: .scheduledRecordingStart,
+            object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleScheduledStop),
+            name: .scheduledRecordingStop,
+            object: nil
+        )
+    }
+    
+    @objc private func handleScheduledStart() {
+        DispatchQueue.main.async { [weak self] in
+            self?.startScheduledRecording()
+        }
+    }
+    
+    @objc private func handleScheduledStop() {
+        DispatchQueue.main.async { [weak self] in
+            self?.requestScheduledStop()
         }
     }
     
@@ -399,6 +430,31 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         // finalizeRecording() 需要这些字段来生成正确的 conv_id 和 segment_index
         // 会话状态在 resetRecordingState() 中统一重置
         WKInterfaceDevice.current().play(.stop)
+        
+        // 如果在调度时段内手动停止，标记避免自动重启
+        RecordingScheduleService.shared.markManualStop()
+    }
+    
+    // MARK: - Scheduled Recording
+    
+    /// 调度触发的录音启动入口
+    func startScheduledRecording() {
+        guard !isRecording, !isPreparing else {
+            LogManager.shared.debug(.recording, "startScheduledRecording: already recording or preparing, skip")
+            return
+        }
+        LogManager.shared.info(.recording, "startScheduledRecording: starting scheduled recording")
+        startRecording()
+    }
+    
+    /// 调度触发的停止请求 — 显示倒计时覆盖层
+    func requestScheduledStop() {
+        guard isRecording else {
+            LogManager.shared.debug(.recording, "requestScheduledStop: not recording, skip")
+            return
+        }
+        LogManager.shared.info(.recording, "requestScheduledStop: showing stop overlay")
+        showScheduleStopOverlay = true
     }
     
     /// 中断时停止录音，但保留会话状态以便恢复为子录音

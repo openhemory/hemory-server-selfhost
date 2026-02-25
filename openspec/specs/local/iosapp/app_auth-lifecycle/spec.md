@@ -59,14 +59,22 @@ iOS App SHALL 在 token 过期或缺失时要求用户通过 Sign in with Apple 
 - **THEN** App MUST NOT 提供离线模式入口（身份验证被服务端拒绝）
 
 ### Requirement: Token 失效立即登出
-iOS App SHALL 在 API 调用返回 401 时立即清空 token 并跳转到登录页。
+iOS App SHALL 在 API 调用返回 401 时立即清空 token 并跳转到登录页。离线模式下 SHALL 忽略 token 失效通知。
 
 #### Scenario: API 返回 401 触发登出
 - **WHEN** 任何 API 调用返回 HTTP 401
+- **WHEN** `AppState.isOfflineMode == false`
 - **THEN** App MUST 立即调用 `AuthManager.signOut()` 清空所有 token
 - **THEN** `AppState.isAuthenticated` MUST 设为 `false`
 - **THEN** App MUST 跳转到 `AuthView` 登录页
 - **THEN** App MUST NOT 尝试自动刷新 token
+
+#### Scenario: 离线模式下忽略 token 失效通知
+- **WHEN** `AppState.isOfflineMode == true`
+- **WHEN** `authSessionInvalidated` 通知被触发（由 `ensureValidToken()` 失败引起）
+- **THEN** App MUST 忽略该通知，MUST NOT 重置 `isAuthenticated`
+- **THEN** App MUST 保持在主界面，MUST NOT 跳转到登录页
+- **THEN** 离线模式下无有效 token 是预期行为，各服务调用 `ensureValidToken()` 失败后应静默降级
 
 #### Scenario: 非 401 错误不触发登出
 - **WHEN** API 调用返回 HTTP 500、503 或网络超时

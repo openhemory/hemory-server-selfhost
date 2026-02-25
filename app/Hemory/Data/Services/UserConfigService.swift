@@ -23,6 +23,24 @@ actor UserConfigService {
     
     static let defaultWakeHourKey = "timeline.defaultWakeHour"
     
+    // MARK: - Recording Schedule
+    
+    var recordingSchedule: RecordingSchedule? {
+        RecordingSchedule.load()
+    }
+    
+    func saveSchedule(_ schedule: RecordingSchedule) {
+        schedule.save()
+        Task { @MainActor in
+            WatchConnectivityService.shared.syncScheduleToWatch(schedule)
+        }
+        Task { await syncToVault() }
+    }
+    
+    func loadSchedule() -> RecordingSchedule? {
+        RecordingSchedule.load()
+    }
+    
     // MARK: - Local
     
     var defaultWakeHour: Int {
@@ -67,6 +85,16 @@ actor UserConfigService {
                     UserDefaults.standard.set(wakeHour, forKey: Self.defaultWakeHourKey)
                     logger.info("⚙️ [config] synced from vault: default_wake_hour=\(wakeHour)")
                 }
+                
+                if let scheduleDict = config["recording_schedule"],
+                   let scheduleData = try? JSONSerialization.data(withJSONObject: scheduleDict),
+                   let schedule = try? JSONDecoder().decode(RecordingSchedule.self, from: scheduleData) {
+                    schedule.save()
+                    logger.info("⚙️ [config] synced recording_schedule from vault")
+                    Task { @MainActor in
+                        WatchConnectivityService.shared.syncScheduleToWatch(schedule)
+                    }
+                }
             }
         } catch {
             logger.warning("⚙️ [config] sync from vault failed: \(error.localizedDescription)")
@@ -85,9 +113,15 @@ actor UserConfigService {
             return
         }
         
-        let body: [String: Any] = [
+        var body: [String: Any] = [
             "default_wake_hour": defaultWakeHour
         ]
+        
+        if let schedule = RecordingSchedule.load(),
+           let scheduleData = try? JSONEncoder().encode(schedule),
+           let scheduleDict = try? JSONSerialization.jsonObject(with: scheduleData) {
+            body["recording_schedule"] = scheduleDict
+        }
         
         var request = URLRequest(url: url)
         request.httpMethod = "PUT"

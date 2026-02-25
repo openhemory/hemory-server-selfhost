@@ -14,13 +14,13 @@ struct UploadIndicatorView: View {
     @State private var animationPhase: Int = 0
     @State private var animationTimer: Timer?
     
-    // 计算上传进度（0-3个方块）
+    // 计算上传进度（0-4个方块）
     private var progressBlocks: Int {
         let total = uploader.pendingSegments + uploader.uploadedSegments
-        guard total > 0 else { return 3 } // 无任务时全绿
+        guard total > 0 else { return 4 } // 无任务时全绿
         
         let progress = Double(uploader.uploadedSegments) / Double(total)
-        return Int(ceil(progress * 3))
+        return Int(ceil(progress * 4))
     }
     
     // 是否有失败的上传
@@ -37,7 +37,7 @@ struct UploadIndicatorView: View {
     
     var body: some View {
         HStack(spacing: 4) {
-            ForEach(0..<3, id: \.self) { index in
+            ForEach(0..<4, id: \.self) { index in
                 RoundedRectangle(cornerRadius: 2)
                     .fill(blockColor(for: index))
                     .frame(width: 5, height: 5)
@@ -85,7 +85,7 @@ struct UploadIndicatorView: View {
             let currentBlock = max(0, progressBlocks - 1)
             if index == currentBlock {
                 // 当前上传的方块：根据动画相位显示
-                return index == animationPhase % 3 ? 0.9 : 0.3
+                return index == animationPhase % 4 ? 0.9 : 0.3
             }
         }
         
