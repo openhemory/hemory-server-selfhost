@@ -8,6 +8,7 @@ import SwiftUI
 import AVFoundation
 import Combine
 import WatchKit
+import WidgetKit
 
 class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
     
@@ -293,17 +294,26 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         do {
             let audioSession = AVAudioSession.sharedInstance()
             
-            LogManager.shared.debug(.recording, "Audio session category: \(audioSession.category.rawValue)")
+            LogManager.shared.info(.recording, "startRecording: audioSession state - category=\(audioSession.category.rawValue), mode=\(audioSession.mode.rawValue), isOtherAudioPlaying=\(audioSession.isOtherAudioPlaying), sampleRate=\(audioSession.sampleRate), inputAvailable=\(audioSession.isInputAvailable), currentRoute.inputs=\(audioSession.currentRoute.inputs.map { "\($0.portType.rawValue)(\($0.portName))" }), currentRoute.outputs=\(audioSession.currentRoute.outputs.map { "\($0.portType.rawValue)(\($0.portName))" })")
             
-            // 确保设置正确的 category
-            try audioSession.setCategory(.playAndRecord, mode: .default, options: [])
-            try audioSession.setActive(true, options: [])
+            // segment split 时音频会话已在正确状态，跳过重配置避免后台 activate 失败
+            if isNewSession || audioSession.category != .playAndRecord {
+                try audioSession.setCategory(.playAndRecord, mode: .default, options: [])
+                try audioSession.setActive(true, options: [])
+                LogManager.shared.debug(.recording, "startRecording: audioSession activated, inputAvailable=\(audioSession.isInputAvailable)")
+            } else {
+                LogManager.shared.debug(.recording, "startRecording: reusing active audioSession for segment split")
+            }
             
             let recorder = try AVAudioRecorder(url: fileURL, settings: settings)
             recorder.delegate = self
             recorder.isMeteringEnabled = true
             
-            if recorder.prepareToRecord() && recorder.record() {
+            let prepareOK = recorder.prepareToRecord()
+            let recordOK = prepareOK ? recorder.record() : false
+            LogManager.shared.info(.recording, "startRecording: prepareToRecord=\(prepareOK), record=\(recordOK)")
+            
+            if prepareOK && recordOK {
                 audioRecorder = recorder
                 recordingStartTime = startTime
                 isRecording = true
@@ -314,6 +324,7 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
                 elapsedSeconds = 0
                 pausedDuration = 0
                 
+                WidgetSharedState.write(state: .recording, startTime: startTime)
                 startTimer()
                 startSafetyTimer()
                 // startFileSizeTimer() 已停用 - ADTS 不需要 sidecar
@@ -326,12 +337,13 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
                 // 写入元数据文件
                 writeRecordingMetadata()
             } else {
-                LogManager.shared.error(.recording, "prepareToRecord or record() returned false")
+                let audioSession = AVAudioSession.sharedInstance()
+                LogManager.shared.error(.recording, "startRecording FAILED: prepareToRecord=\(prepareOK), record=\(recordOK), fileExists=\(FileManager.default.fileExists(atPath: fileURL.path)), inputAvailable=\(audioSession.isInputAvailable), isOtherAudioPlaying=\(audioSession.isOtherAudioPlaying), category=\(audioSession.category.rawValue), route.inputs=\(audioSession.currentRoute.inputs.map { $0.portType.rawValue }), wasInterrupted=\(wasInterrupted), isSplittingSegment=\(isSplittingSegment)")
                 throw NSError(domain: "RecordingError", code: -1)
             }
         } catch {
             let nsError = error as NSError
-            LogManager.shared.error(.recording, "Start recording failed: \(nsError.domain) code=\(nsError.code) - \(error.localizedDescription)")
+            LogManager.shared.error(.recording, "Start recording failed: \(nsError.domain) code=\(nsError.code) - \(error.localizedDescription), isNewSession=\(isNewSession), wasInterrupted=\(wasInterrupted), sessionBase=\(sessionBaseFileName ?? "nil"), segment=\(sessionSegmentIndex), retryCount=\(retryCount)")
             
             // 如果是从中断恢复，使用增强的重试机制
             if wasInterrupted {
@@ -366,9 +378,19 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
             } else {
                 // 非中断恢复场景：使用原有的 3 次重试逻辑
                 let maxRetries = 3
-                if nsError.code == 560557684 && retryCount < maxRetries {
-                    LogManager.shared.warning(.recording, "Session activation failed, will retry in 1s (attempt \(retryCount + 1)/\(maxRetries))")
+                let isSegmentSplit = !isNewSession && sessionBaseFileName != nil
+                if (nsError.code == 560557684 || isSegmentSplit) && retryCount < maxRetries {
+                    let reason = isSegmentSplit ? "Segment start failed" : "Session activation failed"
+                    // 递增延迟：1.0s, 2.0s, 3.0s，给 watchOS 足够时间释放音频硬件
+                    let delay: TimeInterval = isSegmentSplit ? Double(retryCount + 1) * 1.0 : 1.0
+                    LogManager.shared.warning(.recording, "\(reason), will retry in \(delay)s (attempt \(retryCount + 1)/\(maxRetries))")
                     isPreparing = false
+                    // 清理失败的临时文件，为重试创造干净环境（不 deactivate 音频会话，后台无法重新 activate）
+                    if isSegmentSplit, let fn = pendingFileName {
+                        let tempURL = storage.tempRecordingURL(for: fn)
+                        try? FileManager.default.removeItem(at: tempURL)
+                        LogManager.shared.debug(.recording, "Retry cleanup: removed temp file \(fn)")
+                    }
                     if isNewSession {
                         sessionBaseFileName = nil
                         sessionSegmentIndex = 0
@@ -379,10 +401,11 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
                         sessionSegmentIndex -= 1
                         LogManager.shared.debug(.recording, "Rolled back segment index to \(sessionSegmentIndex) for retry")
                     }
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+                    DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
                         self?.startRecording(retryCount: retryCount + 1)
                     }
                 } else {
+                    LogManager.shared.error(.recording, "Start recording GIVING UP: retryCount=\(retryCount), errorCode=\(nsError.code), isSegmentSplit=\(isSegmentSplit), sessionBase=\(sessionBaseFileName ?? "nil"), segment=\(sessionSegmentIndex) — resetting state")
                     showRecordingError(error.localizedDescription)
                     resetRecordingState()
                 }
@@ -396,6 +419,7 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         pauseStartTime = Date()
         audioRecorder?.pause()
         stopTimer()
+        WidgetSharedState.write(state: .paused, elapsed: totalSessionElapsedSeconds)
         WKInterfaceDevice.current().play(.click)
     }
     
@@ -406,6 +430,7 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
             pausedDuration += Date().timeIntervalSince(pauseStart)
         }
         audioRecorder?.record()
+        WidgetSharedState.write(state: .recording, startTime: Date(), elapsed: totalSessionElapsedSeconds)
         startTimer()
         WKInterfaceDevice.current().play(.click)
     }
@@ -437,14 +462,49 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
     
     // MARK: - Scheduled Recording
     
-    /// 调度触发的录音启动入口
+    /// 调度触发的录音启动入口 — 等待初始化完成后再启动
     func startScheduledRecording() {
         guard !isRecording, !isPreparing else {
             LogManager.shared.debug(.recording, "startScheduledRecording: already recording or preparing, skip")
             return
         }
-        LogManager.shared.info(.recording, "startScheduledRecording: starting scheduled recording")
-        startRecording()
+        
+        if isInitialized {
+            LogManager.shared.info(.recording, "startScheduledRecording: starting scheduled recording")
+            startRecording()
+        } else {
+            LogManager.shared.info(.recording, "startScheduledRecording: waiting for initialization...")
+            waitForInitializationThenRecord()
+        }
+    }
+    
+    /// 等待初始化完成后启动录音，最多等 8 秒
+    private func waitForInitializationThenRecord() {
+        let maxWait: TimeInterval = 8.0
+        let interval: TimeInterval = 0.5
+        let startTime = Date()
+        
+        func check() {
+            guard !isRecording, !isPreparing else {
+                LogManager.shared.debug(.recording, "startScheduledRecording: already recording during wait, skip")
+                return
+            }
+            if isInitialized {
+                LogManager.shared.info(.recording, "startScheduledRecording: initialization complete, starting recording")
+                startRecording()
+            } else if Date().timeIntervalSince(startTime) >= maxWait {
+                LogManager.shared.warning(.recording, "startScheduledRecording: initialization timeout, starting anyway")
+                startRecording()
+            } else {
+                DispatchQueue.main.asyncAfter(deadline: .now() + interval) {
+                    check()
+                }
+            }
+        }
+        
+        DispatchQueue.main.asyncAfter(deadline: .now() + interval) {
+            check()
+        }
     }
     
     /// 调度触发的停止请求 — 显示倒计时覆盖层
@@ -459,9 +519,12 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
     
     /// 中断时停止录音，但保留会话状态以便恢复为子录音
     private func stopRecordingForInterruption() {
-        guard isRecording else { return }
-        LogManager.shared.info(.recording, "stopRecordingForInterruption called (preserving session)")
-        LogManager.shared.debug(.recording, "Session state - base: \(sessionBaseFileName ?? "nil"), segment: \(sessionSegmentIndex), elapsed: \(elapsedSeconds)s")
+        guard isRecording else {
+            LogManager.shared.warning(.recording, "stopRecordingForInterruption: not recording, skip")
+            return
+        }
+        let device = WKInterfaceDevice.current()
+        LogManager.shared.info(.recording, "=== STOP FOR INTERRUPTION === base=\(sessionBaseFileName ?? "nil"), segment=\(sessionSegmentIndex), elapsed=\(elapsedSeconds)s, totalSession=\(totalSessionElapsedSeconds)s, battery=\(Int(device.batteryLevel * 100))%, runtimeActive=\(extendedRuntimeManager.isRunning), interruptionType=\(interruptionType.title)")
         
         // 保存当前会话状态
         previousSegmentsDuration += elapsedSeconds
@@ -507,11 +570,13 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
     }
     
     func audioRecorderDidFinishRecording(_ recorder: AVAudioRecorder, successfully flag: Bool) {
-        LogManager.shared.info(.recording, "audioRecorderDidFinishRecording called, success: \(flag), isSplittingSegment: \(isSplittingSegment)")
+        LogManager.shared.info(.recording, "=== DELEGATE: audioRecorderDidFinishRecording === success=\(flag), isSplittingSegment=\(isSplittingSegment), hasCompletionHandler=\(splitCompletionHandler != nil), isRecording=\(isRecording), pendingFileName=\(pendingFileName ?? "nil")")
         
         // 如果是 segment 切分触发的，不执行 finalizeRecording
         guard !isSplittingSegment else {
-            LogManager.shared.debug(.recording, "Skipping finalizeRecording (segment splitting in progress)")
+            LogManager.shared.info(.recording, "DELEGATE: segment split mode - releasing recorder, keeping audio session active")
+            // 释放旧 recorder 引用，但保持音频会话 active（后台 deactivate 后无法重新 activate）
+            audioRecorder = nil
             // 事件驱动：在 delegate 真正回调时才释放标志
             isSplittingSegment = false
             let handler = splitCompletionHandler
@@ -524,6 +589,8 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
     }
     
     func audioRecorderEncodeErrorDidOccur(_ recorder: AVAudioRecorder, error: Error?) {
+        let nsError = error as? NSError
+        LogManager.shared.error(.recording, "=== ENCODE ERROR === error=\(error?.localizedDescription ?? "nil"), domain=\(nsError?.domain ?? "nil"), code=\(nsError?.code ?? 0), isRecording=\(isRecording), pendingFileName=\(pendingFileName ?? "nil"), sessionBase=\(sessionBaseFileName ?? "nil"), segment=\(sessionSegmentIndex)")
         DispatchQueue.main.async {
             self.showInterruptionWarning = true
             self.interruptionMessage = "Encoding error occurred"
@@ -644,6 +711,7 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
     }
     
     private func resetRecordingState() {
+        LogManager.shared.info(.recording, "=== RESET RECORDING STATE === previous: sessionBase=\(sessionBaseFileName ?? "nil"), segment=\(sessionSegmentIndex), elapsed=\(elapsedSeconds)s, wasInterrupted=\(wasInterrupted), pendingFileName=\(pendingFileName ?? "nil")")
         elapsedSeconds = 0
         recordingStartTime = nil
         pausedDuration = 0
@@ -659,6 +727,7 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         sessionStartTime = nil
         previousSegmentsDuration = 0
         wasInterrupted = false
+        WidgetSharedState.write(state: .ready)
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
     
@@ -725,7 +794,8 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
     
     private func autoSplitRecording() {
         guard isRecording else { return }
-        LogManager.shared.info(.recording, "RecordingViewModel: auto-splitting at \(elapsedSeconds)s (segment \(sessionSegmentIndex))")
+        let device = WKInterfaceDevice.current()
+        LogManager.shared.info(.recording, "=== AUTO SPLIT BEGIN === elapsed=\(elapsedSeconds)s, segment=\(sessionSegmentIndex), baseName=\(sessionBaseFileName ?? "nil"), totalSession=\(totalSessionElapsedSeconds)s, battery=\(Int(device.batteryLevel * 100))%, runtimeActive=\(extendedRuntimeManager.isRunning)")
         previousSegmentsDuration += elapsedSeconds
         
         // 保存当前会话状态（不重置 sessionBaseFileName）
@@ -737,8 +807,13 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         isSplittingSegment = true
         
         // 先设置 completion handler，再 stop()——因为 stop() 可能同步触发 delegate
+        // 延迟 0.3s 让 audio session 释放前一个 recorder 的资源，避免 prepareToRecord 失败
         splitCompletionHandler = { [weak self] in
-            self?.startRecording()
+            LogManager.shared.info(.recording, "autoSplit: splitCompletionHandler fired, scheduling startRecording in 1.0s")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+                LogManager.shared.info(.recording, "autoSplit: 1.0s delay elapsed, calling startRecording for next segment")
+                self?.startRecording()
+            }
         }
         
         // 停止当前录音但不重置会话
@@ -746,6 +821,7 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         isPaused = false
         stopTimer()
         stopSafetyTimer()
+        LogManager.shared.info(.recording, "autoSplit: calling audioRecorder.stop(), recorder=\(audioRecorder != nil)")
         audioRecorder?.stop()
         
         // 将已完成的文件加入 Vault 上传队列
@@ -756,6 +832,7 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         // 恢复会话状态
         sessionBaseFileName = savedBase
         sessionStartTime = savedStartTime
+        LogManager.shared.info(.recording, "=== AUTO SPLIT END === sessionBase=\(savedBase ?? "nil"), waiting for delegate callback")
     }
     
     private func startTimer() {
@@ -847,21 +924,27 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
     @objc private func handleAudioInterruption(_ notification: Notification) {
         guard let userInfo = notification.userInfo,
               let typeValue = userInfo[AVAudioSessionInterruptionTypeKey] as? UInt,
-              let type = AVAudioSession.InterruptionType(rawValue: typeValue) else { return }
+              let type = AVAudioSession.InterruptionType(rawValue: typeValue) else {
+            LogManager.shared.warning(.recording, "handleAudioInterruption: invalid notification, userInfo=\(notification.userInfo?.keys.map { String(describing: $0) } ?? [])")
+            return
+        }
+        
+        let audioSession = AVAudioSession.sharedInstance()
         
         if type == .began && isRecording {
-            LogManager.shared.warning(.recording, "=== AUDIO INTERRUPTION BEGAN === isRecording=\(isRecording), isPaused=\(isPaused), keys=\(userInfo.keys.map { String(describing: $0) }.joined(separator: ", "))")
+            let wasSuspendedValue = userInfo[AVAudioSessionInterruptionWasSuspendedKey] as? Bool
+            LogManager.shared.warning(.recording, "=== AUDIO INTERRUPTION BEGAN === isRecording=\(isRecording), isPaused=\(isPaused), pendingFileName=\(pendingFileName ?? "nil"), sessionBase=\(sessionBaseFileName ?? "nil"), segment=\(sessionSegmentIndex), elapsed=\(elapsedSeconds)s, totalSession=\(totalSessionElapsedSeconds)s, keys=\(userInfo.keys.map { String(describing: $0) }.joined(separator: ", ")), wasSuspended=\(wasSuspendedValue.map { String($0) } ?? "nil")")
             
             let reasonValue = userInfo[AVAudioSessionInterruptionReasonKey] as? UInt
             let reason = AudioInterruptionReason(from: reasonValue)
             
-            LogManager.shared.warning(.recording, "Interrupt reason value=\(reasonValue.map { String($0) } ?? "nil")")
+            LogManager.shared.warning(.recording, "Interrupt reason: value=\(reasonValue.map { String($0) } ?? "nil"), parsed=\(reason.displayName)")
             
             let device = WKInterfaceDevice.current()
             let batteryLevel = device.batteryLevel
             let isCharging = device.batteryState == .charging || device.batteryState == .full
             
-            LogManager.shared.info(.recording, "Interrupt battery=\(Int(batteryLevel * 100))%, charging=\(isCharging)")
+            LogManager.shared.info(.recording, "Interrupt context: battery=\(Int(batteryLevel * 100))%, charging=\(isCharging), runtimeActive=\(extendedRuntimeManager.isRunning), inputAvailable=\(audioSession.isInputAvailable), isOtherAudioPlaying=\(audioSession.isOtherAudioPlaying), route.inputs=\(audioSession.currentRoute.inputs.map { "\($0.portType.rawValue)(\($0.portName))" })")
             
             if !isCharging && batteryLevel >= 0 && batteryLevel <= lowBatteryThreshold {
                 LogManager.shared.warning(.recording, "Interrupt resolved: low battery caused interruption")
@@ -872,32 +955,26 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
                 interruptionType = .audioInterrupted(reason: reason)
             }
             
-            LogManager.shared.warning(.recording, "Interrupt finalType=\(interruptionType.title), canAutoResume=\(interruptionType.canAutoResume), autoResumeAfterInterruption=\(autoResumeAfterInterruption)")
+            LogManager.shared.warning(.recording, "Interrupt decision: finalType=\(interruptionType.title), canAutoResume=\(interruptionType.canAutoResume), autoResumeAfterInterruption=\(autoResumeAfterInterruption), wasInterrupted(before)=\(wasInterrupted)")
             
             showInterruptionWarning = true
             
             // 根据是否可自动恢复决定如何停止
             if autoResumeAfterInterruption && interruptionType.canAutoResume {
-                // 可恢复的中断：保留会话状态，恢复时作为子录音
-                // 自动恢复流程：
-                // 1. 停止录音并保存文件（stopRecordingForInterruption）
-                // 2. 启动麦克风可用性检测（startMicAvailabilityCheck）
-                // 3. 麦克风空闲 5 秒后自动调用 dismissWarningAndResume()
-                // 4. dismissWarningAndResume() 自动触发 startRecording() 恢复录音
+                LogManager.shared.info(.recording, "Interrupt: WILL auto-resume — stopping for interruption, then starting mic check")
                 stopRecordingForInterruption()
-                LogManager.shared.info(.recording, "Interrupt: starting mic availability check for auto-resume")
-                wasInterrupted = true  // 标记为中断恢复
-                autoResumeRetryCount = 0  // 重置重试计数器
+                LogManager.shared.info(.recording, "Interrupt: stopRecordingForInterruption done, starting mic availability check")
+                wasInterrupted = true
+                autoResumeRetryCount = 0
                 startMicAvailabilityCheck()
             } else {
-                // 不可恢复的中断：完全停止
+                LogManager.shared.info(.recording, "Interrupt: will NOT auto-resume (autoResume=\(autoResumeAfterInterruption), canAutoResume=\(interruptionType.canAutoResume)) — fully stopping recording")
                 stopRecording()
-                LogManager.shared.info(.recording, "Interrupt: NOT starting mic check (autoResume=\(autoResumeAfterInterruption), canAutoResume=\(interruptionType.canAutoResume))")
             }
-            LogManager.shared.warning(.recording, "=== INTERRUPTION HANDLING DONE ===")
+            LogManager.shared.warning(.recording, "=== INTERRUPTION HANDLING DONE === isRecording=\(isRecording), wasInterrupted=\(wasInterrupted)")
             
         } else if type == .ended {
-            LogManager.shared.info(.recording, "=== AUDIO INTERRUPTION ENDED === showInterruptionWarning=\(showInterruptionWarning), micCheckTimer=\(micCheckTimer != nil)")
+            LogManager.shared.info(.recording, "=== AUDIO INTERRUPTION ENDED === isRecording=\(isRecording), showInterruptionWarning=\(showInterruptionWarning), micCheckTimer=\(micCheckTimer != nil), wasInterrupted=\(wasInterrupted), inputAvailable=\(audioSession.isInputAvailable), isOtherAudioPlaying=\(audioSession.isOtherAudioPlaying)")
             
             if let options = userInfo[AVAudioSessionInterruptionOptionKey] as? UInt {
                 let interruptionOptions = AVAudioSession.InterruptionOptions(rawValue: options)
@@ -943,7 +1020,8 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
     }
     
     func dismissWarningAndResume() {
-        LogManager.shared.info(.recording, "=== DISMISS WARNING AND RESUME === autoResumeAfterInterruption=\(autoResumeAfterInterruption), canAutoResume=\(interruptionType.canAutoResume)")
+        let audioSession = AVAudioSession.sharedInstance()
+        LogManager.shared.info(.recording, "=== DISMISS WARNING AND RESUME === autoResume=\(autoResumeAfterInterruption), canAutoResume=\(interruptionType.canAutoResume), interruptionType=\(interruptionType.title), isRecording=\(isRecording), sessionBase=\(sessionBaseFileName ?? "nil"), segment=\(sessionSegmentIndex), inputAvailable=\(audioSession.isInputAvailable), runtimeActive=\(extendedRuntimeManager.isRunning)")
         
         wasInterrupted = true  // 标记为中断恢复（用于发送通知）
         NotificationHelper.cancelResumeNotification()  // 取消已发送的通知
@@ -1061,24 +1139,25 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         }
         
         // 持续空闲足够时间，尝试激活确认
-        LogManager.shared.info(.recording, "MicCheck: idle time reached, attempting session activation")
+        LogManager.shared.info(.recording, "MicCheck: idle time reached (\(String(format: "%.1f", idleDuration))s), attempting session activation, inputAvailable=\(session.isInputAvailable), route.inputs=\(session.currentRoute.inputs.map { "\($0.portType.rawValue)(\($0.portName))" })")
         do {
             try session.setCategory(.playAndRecord, mode: .default, options: [])
             try session.setActive(true, options: [])
             try session.setActive(false, options: .notifyOthersOnDeactivation)
             
-            LogManager.shared.info(.recording, "MicCheck: mic confirmed available after \(Int(micIdleRequiredSeconds))s idle, triggering auto-resume")
+            LogManager.shared.info(.recording, "MicCheck: session activation SUCCESS — mic confirmed available after \(String(format: "%.1f", idleDuration))s idle, triggering auto-resume")
             DispatchQueue.main.async { [weak self] in
                 self?.handleMicBecameAvailable()
             }
         } catch {
-            LogManager.shared.warning(.recording, "MicCheck: session activation failed: \(error.localizedDescription), resetting idle timer")
+            LogManager.shared.warning(.recording, "MicCheck: session activation FAILED: \(error.localizedDescription), inputAvailable=\(session.isInputAvailable), resetting idle timer")
             micIdleStartTime = nil
         }
     }
     
     private func handleMicBecameAvailable() {
-        LogManager.shared.info(.recording, "=== HANDLE MIC BECAME AVAILABLE === micCheckTimer=\(micCheckTimer != nil), showInterruptionWarning=\(showInterruptionWarning), autoResume=\(autoResumeAfterInterruption), canAutoResume=\(interruptionType.canAutoResume)")
+        let audioSession = AVAudioSession.sharedInstance()
+        LogManager.shared.info(.recording, "=== HANDLE MIC BECAME AVAILABLE === micCheckTimer=\(micCheckTimer != nil), showInterruptionWarning=\(showInterruptionWarning), autoResume=\(autoResumeAfterInterruption), canAutoResume=\(interruptionType.canAutoResume), isRecording=\(isRecording), inputAvailable=\(audioSession.isInputAvailable), isOtherAudioPlaying=\(audioSession.isOtherAudioPlaying), runtimeActive=\(extendedRuntimeManager.isRunning), sessionBase=\(sessionBaseFileName ?? "nil"), segment=\(sessionSegmentIndex)")
         
         // 防止重复调用：检查 timer 是否还在运行
         guard micCheckTimer != nil || showInterruptionWarning else {
@@ -1250,11 +1329,16 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
             let audioSession = AVAudioSession.sharedInstance()
             
             do {
-                // 1. 设置并激活音频会话
+                // 如果录音已经开始，跳过预热（避免竞争）
+                guard !self.isRecording else {
+                    LogManager.shared.debug(.recording, "Audio session warm-up skipped: already recording")
+                    DispatchQueue.main.async { self.isAudioSessionWarmedUp = true }
+                    return
+                }
+                
                 try audioSession.setCategory(.playAndRecord, mode: .default, options: [])
                 try audioSession.setActive(true, options: [])
                 
-                // 2. 预热 AAC 编码器 - 创建临时 recorder
                 let tempURL = FileManager.default.temporaryDirectory
                     .appendingPathComponent("warmup_\(UUID().uuidString).aac")
                 let settings: [String: Any] = [
@@ -1272,10 +1356,13 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
                 }
                 try? FileManager.default.removeItem(at: tempURL)
                 
-                // 3. 释放音频会话，避免持续占用音频硬件
-                try audioSession.setActive(false, options: .notifyOthersOnDeactivation)
+                // 再次检查：如果在预热过程中录音已启动，不要 deactivate session
+                if self.isRecording {
+                    LogManager.shared.info(.recording, "Audio session warm-up: skipping deactivate — recording started during warm-up")
+                } else {
+                    try audioSession.setActive(false, options: .notifyOthersOnDeactivation)
+                }
                 
-                // 4. 请求麦克风权限（不需要激活的音频会话）
                 if #available(watchOS 10.0, *) {
                     AVAudioApplication.requestRecordPermission { _ in }
                 } else {
@@ -1284,12 +1371,13 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
                 
                 DispatchQueue.main.async {
                     self.isAudioSessionWarmedUp = true
-                    LogManager.shared.debug(.recording, "Audio session warm-up complete (session deactivated)")
+                    LogManager.shared.debug(.recording, "Audio session warm-up complete (deactivated=\(!self.isRecording))")
                 }
                 
             } catch {
-                // 预热失败也要尝试释放会话
-                try? audioSession.setActive(false, options: .notifyOthersOnDeactivation)
+                if !self.isRecording {
+                    try? audioSession.setActive(false, options: .notifyOthersOnDeactivation)
+                }
                 LogManager.shared.warning(.recording, "Audio session warm-up failed: \(error.localizedDescription)")
             }
         }
@@ -1300,6 +1388,9 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
     private func fixOrphanedRecordings() {
         DispatchQueue.global(qos: .utility).async { [weak self] in
             guard let self = self else { return }
+            
+            // 获取当前正在录音的临时文件名，避免误删
+            let currentTempName: String? = self.pendingFileName.map { "_" + $0 }
             
             let fileManager = FileManager.default
             let tempDir = self.storage.tempDirectory
@@ -1317,9 +1408,10 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
                     options: [.skipsHiddenFiles]
                 )
                 
-                // 临时文件以 _ 开头
+                // 临时文件以 _ 开头，排除当前正在录音的文件
                 let orphanedFiles = files.filter { 
                     $0.pathExtension == "aac" && $0.lastPathComponent.hasPrefix("_")
+                    && $0.lastPathComponent != currentTempName
                 }
                 
                 if orphanedFiles.isEmpty {

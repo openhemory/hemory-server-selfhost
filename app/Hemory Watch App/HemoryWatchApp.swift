@@ -58,19 +58,8 @@ struct HemoryWatchApp: App {
                         LogManager.shared.info(.app, "Scene became active")
                         WatchSessionManager.shared.ensureSessionActive()
                         
-                        // 启动调度服务：加载规则、注册通知、启动前台定时器
-                        let scheduleService = RecordingScheduleService.shared
-                        scheduleService.loadSchedule()
-                        scheduleService.scheduleNotifications()
-                        scheduleService.startForegroundTimer()
-                        
-                        // 检查当前是否在调度时段内，是则触发自动开始
-                        if let schedule = scheduleService.schedule, schedule.enabled {
-                            let result = schedule.isInActiveSlot()
-                            if result.active {
-                                scheduleService.handleScheduleTrigger(action: "start", slotIndex: result.slotIndex ?? 0)
-                            }
-                        }
+                        // 统一调度入口：加载规则、注册通知、启动定时器、触发检查
+                        RecordingScheduleService.shared.handleSceneActive()
                         
                         // Check if we should resume recording from notification
                         if notificationDelegate.shouldResumeRecording {
@@ -99,8 +88,7 @@ struct HemoryWatchApp: App {
                     
                     // 离开前台时停止调度前台定时器
                     if newPhase == .background || newPhase == .inactive {
-                        RecordingScheduleService.shared.stopForegroundTimer()
-                        RecordingScheduleService.shared.scheduleBackgroundRefresh()
+                        RecordingScheduleService.shared.handleSceneInactive()
                     }
                 }
                 .onAppear {

@@ -23,6 +23,9 @@ class RecordingScheduleService: ObservableObject {
     private var foregroundTimer: Timer?
     private var scheduleObserver: NSObjectProtocol?
     
+    /// 当前前台会话是否已触发过 start，避免同一次前台期间重复触发
+    private var hasFiredStartThisSession = false
+    
     static let notificationCategory = "RECORDING_SCHEDULE"
     static let startCategory = "RECORDING_SCHEDULE_START"
     static let stopCategory = "RECORDING_SCHEDULE_STOP"
@@ -49,6 +52,39 @@ class RecordingScheduleService: ObservableObject {
         }
     }
     
+    // MARK: - Scene Lifecycle (统一入口)
+    
+    /// App 进入前台时调用 — 加载规则、注册通知、启动定时器、触发调度检查
+    func handleSceneActive() {
+        hasFiredStartThisSession = false
+        
+        loadSchedule()
+        
+        guard let schedule = schedule, schedule.enabled else {
+            LogManager.shared.info(.app, "RecordingScheduleService: schedule disabled or nil, skip")
+            return
+        }
+        
+        scheduleNotifications()
+        scheduleBackgroundRefresh()
+        startForegroundTimer()
+        
+        // 立即检查是否在活跃时段，触发一次 start
+        let result = schedule.isInActiveSlot()
+        if result.active {
+            let slotId = currentSlotId(slotIndex: result.slotIndex ?? 0)
+            activeSlotId = slotId
+            handleScheduleTrigger(action: "start", slotIndex: result.slotIndex ?? 0)
+        }
+    }
+    
+    /// App 离开前台时调用 — 停止定时器、注册后台刷新
+    func handleSceneInactive() {
+        hasFiredStartThisSession = false
+        stopForegroundTimer()
+        scheduleBackgroundRefresh()
+    }
+    
     // MARK: - Load & Reload
     
     func loadSchedule() {
@@ -69,9 +105,19 @@ class RecordingScheduleService: ObservableObject {
         // 首次启用时检查通知权限
         checkAndRequestNotificationPermission()
         
+        // 规则变更，重置防重标记
+        hasFiredStartThisSession = false
+        
         scheduleNotifications()
         scheduleBackgroundRefresh()
         startForegroundTimer()
+        
+        // 规则变更后立即检查当前时段
+        let result = schedule.isInActiveSlot()
+        if result.active {
+            activeSlotId = currentSlotId(slotIndex: result.slotIndex ?? 0)
+            handleScheduleTrigger(action: "start", slotIndex: result.slotIndex ?? 0)
+        }
         
         LogManager.shared.info(.app, "RecordingScheduleService: reloaded and rescheduled")
     }
@@ -262,9 +308,7 @@ class RecordingScheduleService: ObservableObject {
         foregroundTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
             self?.checkSchedule()
         }
-        
-        // 立即检查一次
-        checkSchedule()
+        // 不在这里立即 checkSchedule()，由 handleSceneActive() 统一触发
     }
     
     func stopForegroundTimer() {
@@ -304,12 +348,20 @@ class RecordingScheduleService: ObservableObject {
                 return
             }
             
+            // 同一次前台会话内不重复触发 start
+            if hasFiredStartThisSession {
+                LogManager.shared.debug(.app, "RecordingScheduleService: skipping start, already fired this session")
+                return
+            }
+            hasFiredStartThisSession = true
+            
             LogManager.shared.info(.app, "RecordingScheduleService: triggering scheduled start for slot \(slotIndex)")
             NotificationCenter.default.post(name: .scheduledRecordingStart, object: nil)
             
         } else if action == "stop" {
-            // 清除手动停止标记
+            // 清除手动停止标记和 start 防重标记，允许下一个时段触发
             manualStopSlotId = nil
+            hasFiredStartThisSession = false
             
             LogManager.shared.info(.app, "RecordingScheduleService: triggering scheduled stop for slot \(slotIndex)")
             NotificationCenter.default.post(name: .scheduledRecordingStop, object: nil)
