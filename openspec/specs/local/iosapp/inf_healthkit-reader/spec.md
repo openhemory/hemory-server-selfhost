@@ -108,4 +108,4 @@ iOS App SHALL 在无当日睡眠数据时提供回退值。
 - **WHEN** 计算 totalSleepMinutes
 - **THEN** MUST 只统计实际睡眠阶段（asleepCore + asleepDeep + asleepREM + asleepUnspecified）的时长
 - **THEN** MUST 排除 inBed 中的清醒时段
-- **THEN** MUST 提供 bedTime（第一个 inBed 开始时间）和 wakeTime（最后一个 inBed 结束时间）
+- **THEN** MUST 提供 bedTime（第一个 inBed 开始时间）和 wakeTime（当天中午 12:00 前结束的最后一个 inBed 样本的 endDate，即昨晚睡眠的早起时间；无符合条件的样本时返回 nil）

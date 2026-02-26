@@ -66,10 +66,22 @@ struct HealthDayData {
         sleepSamples.first(where: { $0.stage == .inBed })?.startDate
     }
     
-    /// 起床时间：最后一个 inBed 样本的结束时间
+    /// 起床时间：取昨晚睡眠（中午前结束）的最后一个 inBed 样本的 endDate
     var wakeTime: Date? {
-        sleepSamples.last(where: { $0.stage == .inBed })?.endDate
+        guard let dateValue = Self.dateFormatter.date(from: date) else {
+            return sleepSamples.first(where: { $0.stage == .inBed })?.endDate
+        }
+        let noon = Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, of: dateValue)!
+        return sleepSamples
+            .filter { $0.stage == .inBed && $0.endDate <= noon }
+            .last?.endDate
     }
+    
+    private static let dateFormatter: DateFormatter = {
+        let fmt = DateFormatter()
+        fmt.dateFormat = "yyyy-MM-dd"
+        return fmt
+    }()
     
     /// 实际睡眠时长，无数据时使用回退值（昨日均值或默认 7 小时）
     var estimatedSleepMinutes: Int {

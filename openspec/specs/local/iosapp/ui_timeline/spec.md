@@ -121,7 +121,7 @@ iOS App 时间线视图 SHALL 始终显示完整 24 小时，并正确处理跨�
 - **WHEN** 时间线视图首次显示
 - **THEN** MUST 等待所有数据加载完成（时间线 + 健康数据 + 日历事件）后再执行滚动
 - **THEN** MUST 自动滚动到起床时间对应的小时行（`wakeUpHour`）
-- **THEN** 起床时间 MUST 优先取 HealthKit 睡眠数据中最后一个 inBed 样本的 endDate 对应小时
+- **THEN** 起床时间 MUST 优先取 HealthKit 睡眠数据中当天中午 12:00 前结束的最后一个 inBed 样本的 endDate 对应小时（即昨晚睡眠的早起时间，排除今晚入睡段）
 - **THEN** 如果无睡眠数据，MUST 使用默认起床时间（UserDefaults `timeline.defaultWakeHour`，未设置时默认 7 点）
 - **THEN** 默认起床时间 MUST 使用 `object(forKey:)` nil 检查，支持用户设置为 0 点
 - **THEN** 默认起床时间 MUST 支持在设置页面自定义（0-23 小时）
