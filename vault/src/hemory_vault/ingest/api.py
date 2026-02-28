@@ -19,7 +19,7 @@ import crc32c as _crc32c
 from pathlib import Path
 from typing import Optional
 
-from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, HTTPException, Response, UploadFile
 from fastapi.responses import FileResponse
 
 from hemory_vault import __version__
@@ -109,6 +109,43 @@ def create_app() -> FastAPI:
     summarize_engine = SummarizeEngine(backend, config)
     processing_chain = ProcessingChain(config, voiceprint_mgr, summarize_engine)
 
+    # --- Task Scheduler ---
+    from hemory_vault.scheduler.db import init_task_db
+    from hemory_vault.scheduler.worker_pool import WorkerPool
+    from hemory_vault.scheduler.scheduler import TaskScheduler
+    from hemory_vault.scheduler.api import create_scheduler_router
+
+    task_db_path = config.task_db_path or (config.vault_data_path / ".tasks.db")
+    task_conn = init_task_db(task_db_path)
+    worker_pool = WorkerPool(
+        task_conn,
+        heartbeat_timeout_s=config.worker_heartbeat_timeout_s,
+    )
+    task_scheduler = TaskScheduler(task_conn, worker_pool, config)
+
+    # --- Orchestrator (Job/Step DAG) ---
+    from hemory_vault.orchestrator.db import init_jobs_db
+    from hemory_vault.orchestrator.engine import OrchestratorEngine
+    from hemory_vault.orchestrator.scheduler import OrchestratorWorkerPool, StepScheduler
+    from hemory_vault.orchestrator.circuit_breaker import CircuitBreakerRegistry
+    from hemory_vault.orchestrator.api import create_orchestrator_router
+
+    jobs_db_path = config.jobs_db_path or (config.vault_data_path / ".jobs.db")
+    jobs_conn = init_jobs_db(jobs_db_path)
+    orch_engine = OrchestratorEngine(jobs_conn)
+    orch_pool = OrchestratorWorkerPool(
+        jobs_conn,
+        heartbeat_timeout_s=config.worker_heartbeat_timeout_s,
+    )
+    breakers = CircuitBreakerRegistry()
+    breakers.register(
+        "azure_asr",
+        max_concurrent=config.azure_asr_max_concurrent,
+        failure_threshold=config.azure_asr_circuit_breaker_threshold,
+        cooldown_s=config.azure_asr_circuit_breaker_cooldown_s,
+    )
+    step_scheduler = StepScheduler(jobs_conn, orch_engine, orch_pool, breakers, config)
+
     # Auth dependency: dual (JWT + shared-secret) or legacy shared secret only
     if config.jwt_auth_enabled:
         init_jwt_verifier(config.router_jwks_url)
@@ -143,6 +180,20 @@ def create_app() -> FastAPI:
                 registrar = None
         else:
             logger.info("Vault endpoint registration disabled")
+
+        # --- Task Scheduler bootstrap & background tasks ---
+        try:
+            imported = await task_scheduler.bootstrap(config.vault_data_path)
+            if imported:
+                logger.info(f"Scheduler bootstrap: imported {imported} pending tasks")
+        except Exception as exc:
+            logger.error("Scheduler bootstrap failed: %s", exc)
+
+        await worker_pool.start_sync()
+        await task_scheduler.start_cleanup(interval_s=60.0)
+
+        # --- Orchestrator background tasks ---
+        await step_scheduler.start_cleanup(interval_s=60.0)
 
         # --- Background task cleanup ---
         import asyncio
@@ -179,6 +230,9 @@ def create_app() -> FastAPI:
                 await cleanup_task
             except asyncio.CancelledError:
                 pass
+        await task_scheduler.stop_cleanup()
+        await step_scheduler.stop_cleanup()
+        await worker_pool.stop_sync()
         if registrar is not None:
             await registrar.stop()
         voiceprint_mgr.unload_model()
@@ -190,6 +244,14 @@ def create_app() -> FastAPI:
         version=__version__,
         lifespan=lifespan,
     )
+
+    # --- Mount scheduler router ---
+    scheduler_router = create_scheduler_router(task_scheduler, worker_pool, config)
+    app.include_router(scheduler_router)
+
+    # --- Mount orchestrator router ---
+    orch_router = create_orchestrator_router(step_scheduler, orch_engine, orch_pool, config)
+    app.include_router(orch_router)
 
     # --- Helpers: enforce authenticated user_id & session ---
 
@@ -1104,15 +1166,48 @@ def create_app() -> FastAPI:
         except Exception as e:
             logger.warning(f"Timeline generation failed for {user_id}/{base_name}: {e}")
 
+        # Submit task via configured pipeline (mutually exclusive)
+        if config.task_pipeline == "scheduler":
+            try:
+                from hemory_vault.scheduler.models import TaskSubmitRequest as SchedTaskReq
+                await task_scheduler.submit_task(
+                    SchedTaskReq(
+                        type="transcription",
+                        params={"base_name": base_name, "user_id": user_id},
+                        priority="normal",
+                    ),
+                    user_id,
+                )
+                logger.info(f"Transcription task submitted for {user_id}/{base_name}")
+            except Exception as e:
+                logger.warning(f"Scheduler submit failed for {user_id}/{base_name}: {e}")
+        else:
+            try:
+                from hemory_vault.orchestrator.storage import build_fs_uri
+                audio_path = audio_file_path(user_id, base_name, 0)
+                resolved = backend.resolve_path(audio_path) if isinstance(backend, LocalStorageBackend) else None
+                if resolved and resolved.exists():
+                    audio_uri = build_fs_uri(resolved)
+                    job = orch_engine.create_job_dag(
+                        "transcription",
+                        user_id,
+                        {"base_name": base_name, "audio_uri": audio_uri},
+                    )
+                    logger.info(f"Orchestrator job {job.job_id} created for {user_id}/{base_name}")
+            except Exception as e:
+                logger.warning(f"Orchestrator job creation failed for {user_id}/{base_name}: {e}")
+
         return {"message": f"Audio upload finalized for {base_name}"}
 
-    # --- GET /ingest/tasks ---
+    # --- GET /ingest/tasks --- (DEPRECATED: use GET /api/tasks)
 
     @app.get(
         "/ingest/tasks",
         response_model=ListTasksResponse,
+        deprecated=True,
     )
     async def list_tasks(
+        response: Response,
         status: str = "pending",
         limit: int = 10,
         user_id: Optional[str] = None,
@@ -1120,9 +1215,10 @@ def create_app() -> FastAPI:
     ) -> ListTasksResponse:
         """List pending audio processing tasks.
 
-        For JWT-authenticated requests: only returns tasks for the authenticated user.
-        For Worker (shared-secret auth): can query all users or filter by user_id param.
+        DEPRECATED: Use GET /api/tasks instead.
         """
+        response.headers["Deprecation"] = "true"
+        response.headers["Link"] = '</api/tasks>; rel="successor-version"'
         if not isinstance(backend, LocalStorageBackend):
             raise HTTPException(
                 status_code=500,
@@ -1347,23 +1443,25 @@ def create_app() -> FastAPI:
             filename=local_path.name,
         )
 
-    # --- POST /ingest/tasks/{task_id}/claim ---
+    # --- POST /ingest/tasks/{task_id}/claim --- (DEPRECATED: use GET /internal/tasks/next)
 
     @app.post(
         "/ingest/tasks/{task_id:path}/claim",
         response_model=ClaimTaskResponse,
+        deprecated=True,
     )
     async def claim_task(
         task_id: str,
         req: ClaimTaskRequest,
+        response: Response,
         auth_user_id: Optional[str] | AuthInfo = Depends(auth),
     ) -> ClaimTaskResponse:
         """Claim a task for processing.
 
-        Updates task status to 'processing' and records worker_id.
-        Returns 409 if task is already claimed by another worker.
-        Allows takeover if heartbeat timeout exceeded (20 minutes).
+        DEPRECATED: Use GET /internal/tasks/next instead.
         """
+        response.headers["Deprecation"] = "true"
+        response.headers["Link"] = '</internal/tasks/next>; rel="successor-version"'
         # Session validation for write operations
         await _enforce_valid_session(auth_user_id)
         
@@ -1503,22 +1601,25 @@ def create_app() -> FastAPI:
             message=f"Task claimed by worker {req.worker_id}",
         )
 
-    # --- POST /ingest/tasks/{task_id}/heartbeat ---
+    # --- POST /ingest/tasks/{task_id}/heartbeat --- (DEPRECATED: use POST /internal/workers/{id}/heartbeat)
 
     @app.post(
         "/ingest/tasks/{task_id:path}/heartbeat",
         response_model=HeartbeatResponse,
+        deprecated=True,
     )
     async def heartbeat_task(
         task_id: str,
         req: HeartbeatRequest,
+        response: Response,
         auth_user_id: Optional[str] | AuthInfo = Depends(auth),
     ) -> HeartbeatResponse:
         """Update task heartbeat timestamp.
 
-        Returns 403 if worker_id doesn't match.
-        Returns 404 if task not found.
+        DEPRECATED: Use POST /internal/workers/{worker_id}/heartbeat instead.
         """
+        response.headers["Deprecation"] = "true"
+        response.headers["Link"] = '</internal/workers/{worker_id}/heartbeat>; rel="successor-version"'
         # Session validation for write operations
         await _enforce_valid_session(auth_user_id)
         
@@ -1588,22 +1689,25 @@ def create_app() -> FastAPI:
             message="Heartbeat updated",
         )
 
-    # --- POST /ingest/tasks/{task_id}/complete ---
+    # --- POST /ingest/tasks/{task_id}/complete --- (DEPRECATED: use POST /internal/tasks/{id}/complete)
 
     @app.post(
         "/ingest/tasks/{task_id:path}/complete",
         response_model=CompleteTaskResponse,
+        deprecated=True,
     )
     async def complete_task(
         task_id: str,
         req: CompleteTaskRequest,
+        response: Response,
         auth_user_id: Optional[str] | AuthInfo = Depends(auth),
     ) -> CompleteTaskResponse:
         """Mark task as completed.
 
-        Idempotent: returns 200 if already completed.
-        Returns 403 if worker_id doesn't match.
+        DEPRECATED: Use POST /internal/tasks/{task_id}/complete instead.
         """
+        response.headers["Deprecation"] = "true"
+        response.headers["Link"] = '</internal/tasks/{task_id}/complete>; rel="successor-version"'
         # Session validation for write operations
         await _enforce_valid_session(auth_user_id)
         
@@ -1678,21 +1782,25 @@ def create_app() -> FastAPI:
             message="Task marked as completed",
         )
 
-    # --- POST /ingest/tasks/{task_id}/fail ---
+    # --- POST /ingest/tasks/{task_id}/fail --- (DEPRECATED: use POST /internal/tasks/{id}/fail)
 
     @app.post(
         "/ingest/tasks/{task_id:path}/fail",
         response_model=FailTaskResponse,
+        deprecated=True,
     )
     async def fail_task(
         task_id: str,
         req: FailTaskRequest,
+        response: Response,
         auth_user_id: Optional[str] | AuthInfo = Depends(auth),
     ) -> FailTaskResponse:
         """Mark task as failed with error message.
 
-        Returns 403 if worker_id doesn't match.
+        DEPRECATED: Use POST /internal/tasks/{task_id}/fail instead.
         """
+        response.headers["Deprecation"] = "true"
+        response.headers["Link"] = '</internal/tasks/{task_id}/fail>; rel="successor-version"'
         # Session validation for write operations
         await _enforce_valid_session(auth_user_id)
         

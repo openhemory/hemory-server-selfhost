@@ -128,6 +128,68 @@ class VaultConfig(BaseSettings):
         description="LLM model identifier",
     )
 
+    # --- Task Orchestration ---
+    task_db_path: Optional[Path] = Field(
+        default=None,
+        description="Task database path. Default: {vault_data_path}/.tasks.db",
+    )
+    max_concurrent_tasks_global: int = Field(
+        default=100,
+        description="Global max concurrent tasks",
+    )
+    max_tasks_per_user: int = Field(
+        default=10,
+        description="Max concurrent tasks per user (fairness)",
+    )
+    worker_heartbeat_timeout_s: int = Field(
+        default=60,
+        description="Worker heartbeat timeout in seconds, mark offline after",
+    )
+    task_assignment_timeout_s: int = Field(
+        default=1200,
+        description="Task assignment timeout in seconds, re-queue after",
+    )
+    resource_profiles_order: list[str] = Field(
+        default=["cpu-only", "gpu-medium", "gpu-large"],
+        description="Resource profile ordering (low to high)",
+    )
+
+    # --- Orchestrator (Job/Step DAG) ---
+    jobs_db_path: Optional[Path] = Field(
+        default=None,
+        description="Jobs database path. Default: {vault_data_path}/.jobs.db",
+    )
+    max_concurrent_jobs_global: int = Field(
+        default=100,
+        description="Global max concurrent jobs",
+    )
+    max_jobs_per_user: int = Field(
+        default=10,
+        description="Max concurrent jobs per user",
+    )
+    step_lease_timeout_s: int = Field(
+        default=1200,
+        description="Step lease timeout in seconds, re-queue after",
+    )
+    task_pipeline: Literal["scheduler", "orchestrator"] = Field(
+        default="scheduler",
+        description="Which task pipeline to use: 'scheduler' (legacy) or 'orchestrator' (new DAG). Only one is active at a time.",
+    )
+
+    # --- External Cloud Protection ---
+    azure_asr_max_concurrent: int = Field(
+        default=5,
+        description="Max concurrent Azure ASR steps",
+    )
+    azure_asr_circuit_breaker_threshold: int = Field(
+        default=5,
+        description="Consecutive failures before circuit opens",
+    )
+    azure_asr_circuit_breaker_cooldown_s: int = Field(
+        default=60,
+        description="Circuit breaker cooldown in seconds",
+    )
+
     # --- Data Retention ---
     retention_days: Optional[int] = Field(
         default=None,
