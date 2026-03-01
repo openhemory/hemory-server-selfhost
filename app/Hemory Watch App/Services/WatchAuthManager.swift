@@ -261,6 +261,9 @@ actor WatchAuthManager {
     /// 记录当前 resolved URL 是否为 LAN 地址
     private var resolvedIsLAN: Bool = false
 
+    /// 当前 resolved Vault URL 是否为 LAN 地址（供上传层选择 chunk 策略）
+    var isResolvedLAN: Bool { resolvedIsLAN }
+
     func resolveVaultURL(forceRefresh: Bool = false) async -> String? {
         if !forceRefresh,
            let resolved = resolvedVaultURL,
@@ -356,6 +359,7 @@ actor WatchAuthManager {
         request.httpMethod = "GET"
         request.timeoutInterval = lanProbeTimeout
         do {
+            print("🌐 [NET-REQ] [LAN-PROBE] GET \(url)/health")
             let (data, response) = try await makeLANProbeSession().data(for: request)
             let httpResp = response as? HTTPURLResponse
             let status = httpResp?.statusCode ?? 0
@@ -402,6 +406,7 @@ actor WatchAuthManager {
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         request.timeoutInterval = 10
         
+        print("🌐 [NET-REQ] [WAN] GET \(urlString)")
         LogManager.shared.debug(.network, "WatchAuthManager: fetchVaultEndpoints GET \(urlString)")
         
         let (data, response) = try await URLSession.shared.data(for: request)
@@ -601,6 +606,7 @@ actor WatchAuthManager {
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         
         let bodySize = request.httpBody?.count ?? 0
+        print("🌐 [NET-REQ] [WAN] POST \(urlString) (\(bodySize) bytes)")
         LogManager.shared.info(.network, "WatchAuthManager: loginToBackend POST \(urlString), body=\(bodySize) bytes")
         
         let (data, response) = try await URLSession.shared.data(for: request)
@@ -634,6 +640,7 @@ actor WatchAuthManager {
         let body = ["refresh_token": refreshToken]
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         
+        print("🌐 [NET-REQ] [WAN] POST \(urlString)")
         LogManager.shared.debug(.network, "WatchAuthManager: refreshFromBackend POST \(urlString)")
         
         let (data, response) = try await URLSession.shared.data(for: request)
@@ -675,6 +682,7 @@ actor WatchAuthManager {
         request.httpMethod = "DELETE"
         request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
         
+        print("🌐 [NET-REQ] [WAN] DELETE \(urlString)")
         LogManager.shared.info(.network, "WatchAuthManager: logoutFromBackend DELETE \(urlString)")
         
         do {

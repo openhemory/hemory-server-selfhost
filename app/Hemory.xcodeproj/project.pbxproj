@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		06D23B0DD0EA9A5CB533E998 /* VoiceBandMeter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0AB8B7503E4FE84332560D8C /* VoiceBandMeter.swift */; };
 		082C7C37B0B69DCCFFE03755 /* BreathingAuraView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B69BED5C9ED04D988BEBD6D /* BreathingAuraView.swift */; };
 		12C223BDB002F5544A7ECD1D /* WatchMainView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49B7E086D214A70749497AD0 /* WatchMainView.swift */; };
 		1F3A95CD3ECE3FFD8A6CF9B1 /* WidgetKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 9FD2FBB4CB723C7F9BD99366 /* WidgetKit.framework */; };
@@ -104,7 +105,6 @@
 		HK05000100010001000100A1 /* SleepOverlayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = HK05000100010001000100A2 /* SleepOverlayView.swift */; };
 		HK06000100010001000100A1 /* HealthLayerToggleView.swift in Sources */ = {isa = PBXBuildFile; fileRef = HK06000100010001000100A2 /* HealthLayerToggleView.swift */; };
 		ILOG001001001001001001A1 /* iPhoneLogger.swift in Sources */ = {isa = PBXBuildFile; fileRef = ILOG001001001001001001A2 /* iPhoneLogger.swift */; };
-		NLOG001001001001001001A1 /* NetworkLogInterceptor.swift in Sources */ = {isa = PBXBuildFile; fileRef = NLOG001001001001001001A2 /* NetworkLogInterceptor.swift */; };
 		ILOG002001001001001001A1 /* iPhoneLogViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = ILOG002001001001001001A2 /* iPhoneLogViews.swift */; };
 		IMP0020010010010010010A1 /* AudioImportView.swift in Sources */ = {isa = PBXBuildFile; fileRef = IMP0010010010010010010A1 /* AudioImportView.swift */; };
 		IMP0020010010010010010A2 /* SubtitleImportView.swift in Sources */ = {isa = PBXBuildFile; fileRef = IMP0010010010010010010A2 /* SubtitleImportView.swift */; };
@@ -133,6 +133,7 @@
 		LOGV001001001001001001A1 /* LogViewerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = LOGV001001001001001001A2 /* LogViewerView.swift */; };
 		M4AR001001001001001001A1 /* M4ARepairService.swift in Sources */ = {isa = PBXBuildFile; fileRef = M4AR001001001001001001A2 /* M4ARepairService.swift */; };
 		MCP0010010010010010010A1 /* MCPServerShareView.swift in Sources */ = {isa = PBXBuildFile; fileRef = MCP0010010010010010010A2 /* MCPServerShareView.swift */; };
+		NLOG001001001001001001A1 /* NetworkLogInterceptor.swift in Sources */ = {isa = PBXBuildFile; fileRef = NLOG001001001001001001A2 /* NetworkLogInterceptor.swift */; };
 		PR01000100010001000100A1 /* PullToRefreshHeader.swift in Sources */ = {isa = PBXBuildFile; fileRef = PR01000100010001000100A2 /* PullToRefreshHeader.swift */; };
 		REC0020010010010010010B1 /* ADTSVerificationServiceiOS.swift in Sources */ = {isa = PBXBuildFile; fileRef = REC0010010010010010010B1 /* ADTSVerificationServiceiOS.swift */; };
 		REC0020010010010010010B2 /* RecordingModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = REC0010010010010010010B2 /* RecordingModels.swift */; };
@@ -239,6 +240,7 @@
 
 /* Begin PBXFileReference section */
 		0A1FCFB95B5EC9FF4809FD4F /* Recording.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Recording.swift; path = Models/Recording.swift; sourceTree = "<group>"; };
+		0AB8B7503E4FE84332560D8C /* VoiceBandMeter.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = VoiceBandMeter.swift; sourceTree = "<group>"; };
 		0B6BE3CC2EDC0C924694D4CF /* SwiftUI.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; path = SwiftUI.framework; sourceTree = "<group>"; };
 		1B2CB96D0FA828F744764E70 /* Assets.xcassets */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		248866B40A7CFD6EBFABBA35 /* MemoriesListView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MemoriesListView.swift; path = Views/MemoriesListView.swift; sourceTree = "<group>"; };
@@ -340,7 +342,6 @@
 		HK05000100010001000100A2 /* SleepOverlayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SleepOverlayView.swift; sourceTree = "<group>"; };
 		HK06000100010001000100A2 /* HealthLayerToggleView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HealthLayerToggleView.swift; sourceTree = "<group>"; };
 		ILOG001001001001001001A2 /* iPhoneLogger.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = iPhoneLogger.swift; sourceTree = "<group>"; };
-		NLOG001001001001001001A2 /* NetworkLogInterceptor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetworkLogInterceptor.swift; sourceTree = "<group>"; };
 		ILOG002001001001001001A2 /* iPhoneLogViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = iPhoneLogViews.swift; sourceTree = "<group>"; };
 		IMP0010010010010010010A1 /* AudioImportView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioImportView.swift; sourceTree = "<group>"; };
 		IMP0010010010010010010A2 /* SubtitleImportView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubtitleImportView.swift; sourceTree = "<group>"; };
@@ -368,6 +369,7 @@
 		LOGV001001001001001001A2 /* LogViewerView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = LogViewerView.swift; path = Views/LogViewerView.swift; sourceTree = "<group>"; };
 		M4AR001001001001001001A2 /* M4ARepairService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = M4ARepairService.swift; path = Services/M4ARepairService.swift; sourceTree = "<group>"; };
 		MCP0010010010010010010A2 /* MCPServerShareView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MCPServerShareView.swift; sourceTree = "<group>"; };
+		NLOG001001001001001001A2 /* NetworkLogInterceptor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetworkLogInterceptor.swift; sourceTree = "<group>"; };
 		PR01000100010001000100A2 /* PullToRefreshHeader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PullToRefreshHeader.swift; sourceTree = "<group>"; };
 		REC0010010010010010010B1 /* ADTSVerificationServiceiOS.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ADTSVerificationServiceiOS.swift; sourceTree = "<group>"; };
 		REC0010010010010010010B2 /* RecordingModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingModels.swift; sourceTree = "<group>"; };
@@ -670,6 +672,7 @@
 				HK02000100010001000100A2 /* HealthKitService.swift */,
 				CL02000100010001000100A2 /* CalendarService.swift */,
 				UC01000100010001000100A2 /* UserConfigService.swift */,
+				0AB8B7503E4FE84332560D8C /* VoiceBandMeter.swift */,
 			);
 			path = Services;
 			sourceTree = "<group>";
@@ -904,8 +907,6 @@
 				32879B132F52B15E0060E871 /* HemoryLiveActivity */,
 			);
 			name = HemoryLiveActivityExtension;
-			packageProductDependencies = (
-			);
 			productName = HemoryLiveActivityExtension;
 			productReference = 32879B102F52B15E0060E871 /* HemoryLiveActivityExtension.appex */;
 			productType = "com.apple.product-type.app-extension";
@@ -1191,6 +1192,7 @@
 				PR01000100010001000100A1 /* PullToRefreshHeader.swift in Sources */,
 				RSCH004001001001001001A1 /* RecordingSchedule.swift in Sources */,
 				RSCH005001001001001001A1 /* RecordingScheduleSettingsView.swift in Sources */,
+				06D23B0DD0EA9A5CB533E998 /* VoiceBandMeter.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

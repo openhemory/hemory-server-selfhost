@@ -47,6 +47,7 @@ class iPhoneRecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDeleg
     
     let audioMeter = AudioMeter()
     let spectrumAnalyzer = SpectrumAnalyzer(bandCount: 32)
+    private var voiceBandMeter: VoiceBandMeter?
     
     var autoResumeAfterInterruption: Bool {
         get { UserDefaults.standard.object(forKey: "autoResumeAfterInterruption") as? Bool ?? true }
@@ -217,6 +218,15 @@ class iPhoneRecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDeleg
                 self.startTimer()
                 self.startSafetyTimer()
                 self.spectrumAnalyzer.start()
+                
+                let meter = VoiceBandMeter()
+                if meter.start() {
+                    self.voiceBandMeter = meter
+                    self.spectrumAnalyzer.attachVoiceBandMeter(meter)
+                } else {
+                    iPhoneLogger.shared.warn("VoiceBandMeter 启动失败，回退到 recorder metering", category: "Recording")
+                }
+                
                 self.writeSessionMetadata(status: .recording)
                 
                 self.logger.info("Recording started: \(fileName), segment=\(self.sessionSegmentIndex)")
@@ -304,6 +314,8 @@ class iPhoneRecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDeleg
         meteringTimer = nil
         safetyTimer?.invalidate()
         safetyTimer = nil
+        voiceBandMeter?.stop()
+        voiceBandMeter = nil
         spectrumAnalyzer.stop()
         
         audioRecorder?.stop()
@@ -424,6 +436,8 @@ class iPhoneRecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDeleg
     func cancelRecording() {
         audioRecorder?.stop()
         audioRecorder = nil
+        voiceBandMeter?.stop()
+        voiceBandMeter = nil
         spectrumAnalyzer.stop()
         
         if let fileName = pendingFileName {
@@ -474,6 +488,8 @@ class iPhoneRecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDeleg
         timer = nil
         meteringTimer?.invalidate()
         meteringTimer = nil
+        voiceBandMeter?.stop()
+        voiceBandMeter = nil
         spectrumAnalyzer.stop()
         audioMeter.level = -160
         

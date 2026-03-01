@@ -46,6 +46,7 @@ struct HomeView: View {
     @State private var showAudioImportSheet = false
     @State private var showSubtitleImportSheet = false
     @State private var pendingFileURL: URL?
+    @State private var autoImportMessage: String?
     
     // MARK: - Indicator Drag State
     @State private var indicatorPinnedY: CGFloat? = nil
@@ -219,6 +220,26 @@ struct HomeView: View {
                 initialFileURL: pendingFileURL
             )
             .presentationDetents([.large])
+        }
+        .overlay(alignment: .top) {
+            if let message = autoImportMessage {
+                HStack(spacing: 8) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundColor(.green)
+                    Text(message)
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundColor(.white)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(
+                    Capsule()
+                        .fill(Color.hemoryGray800.opacity(0.95))
+                )
+                .padding(.top, safeAreaTop + 60)
+                .transition(.move(edge: .top).combined(with: .opacity))
+                .zIndex(200)
+            }
         }
     }
     
@@ -575,13 +596,58 @@ struct HomeView: View {
         
         switch action {
         case .audio(let fileURL):
-            tappedStartTime = defaultStart
-            pendingFileURL = fileURL
-            showAudioImportSheet = true
+            if let fileURL = fileURL {
+                autoImportFile(fileURL)
+            } else {
+                tappedStartTime = defaultStart
+                pendingFileURL = nil
+                showAudioImportSheet = true
+            }
         case .subtitle(let fileURL):
             tappedStartTime = defaultStart
             pendingFileURL = fileURL
             showSubtitleImportSheet = true
+        }
+    }
+    
+    /// 外部分享文件自动导入：quickImport + 后台转码，无需手动操作
+    private func autoImportFile(_ fileURL: URL) {
+        let accessGranted = fileURL.startAccessingSecurityScopedResource()
+        print("[HomeView] 自动导入: \(fileURL.lastPathComponent), securityAccess=\(accessGranted)")
+        
+        let startTime = Date()
+        
+        Task {
+            do {
+                let metadata = try await AudioImportProcessor.shared.quickImport(
+                    sourceURL: fileURL,
+                    startTime: startTime
+                )
+                
+                withAnimation(.easeInOut(duration: 0.3)) {
+                    autoImportMessage = "已导入: \(fileURL.lastPathComponent)"
+                }
+                
+                Task {
+                    try? await AudioImportProcessor.shared.processTranscode(
+                        sessionId: metadata.sessionId
+                    ) { _ in }
+                    await timelineViewModel.refreshTimeline()
+                }
+                
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                withAnimation(.easeInOut(duration: 0.3)) {
+                    autoImportMessage = nil
+                }
+            } catch {
+                print("[HomeView] 自动导入失败: \(error.localizedDescription)")
+                tappedStartTime = startTime
+                pendingFileURL = fileURL
+                showAudioImportSheet = true
+                return
+            }
+            
+            fileURL.stopAccessingSecurityScopedResource()
         }
     }
     

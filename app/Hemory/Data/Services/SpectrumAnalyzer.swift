@@ -8,6 +8,7 @@
 
 import Foundation
 import Combine
+import os
 
 final class SpectrumAnalyzer {
 
@@ -25,6 +26,14 @@ final class SpectrumAnalyzer {
 
     private var recentMax: Float = 0.01
     private var gainDecay: Float = 0.995
+    private var voiceBandMeter: VoiceBandMeter?
+    private var voiceLevelCancellable: AnyCancellable?
+    private var _latestVoiceLevel: Float = -160
+    private let voiceLevelLock = OSAllocatedUnfairLock()
+    private var latestVoiceLevel: Float {
+        get { voiceLevelLock.withLock { _latestVoiceLevel } }
+        set { voiceLevelLock.withLock { _latestVoiceLevel = newValue } }
+    }
 
     init(bandCount: Int = 32, waveformLength: Int = 48) {
         self.bandCount = bandCount
@@ -44,6 +53,21 @@ final class SpectrumAnalyzer {
         self.getLevel = levelProvider
     }
 
+    func attachVoiceBandMeter(_ meter: VoiceBandMeter) {
+        voiceBandMeter = meter
+        voiceLevelCancellable = meter.levelSubject
+            .sink { [weak self] level in
+                self?.latestVoiceLevel = level
+            }
+    }
+
+    func detachVoiceBandMeter() {
+        voiceLevelCancellable?.cancel()
+        voiceLevelCancellable = nil
+        voiceBandMeter = nil
+        latestVoiceLevel = -160
+    }
+
     func start() {
         guard !isRunning else { return }
         isRunning = true
@@ -60,6 +84,7 @@ final class SpectrumAnalyzer {
         timer?.invalidate()
         timer = nil
         isRunning = false
+        detachVoiceBandMeter()
 
         let zero = Array(repeating: Float(0), count: waveformLength)
         waveformBuffer = zero
@@ -68,10 +93,14 @@ final class SpectrumAnalyzer {
     }
 
     private func tick() {
-        guard let getLevel = getLevel else { return }
-
-        let levels = getLevel()
-        let db = max(-60, min(0, levels.avg))
+        let db: Float
+        if voiceBandMeter != nil {
+            db = max(-60, min(0, latestVoiceLevel))
+        } else {
+            guard let getLevel = getLevel else { return }
+            let levels = getLevel()
+            db = max(-60, min(0, levels.avg))
+        }
         // dB -> 线性，/40 比 /20 更敏感
         let linear = powf(10, db / 40)
 

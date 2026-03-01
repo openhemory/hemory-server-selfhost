@@ -8,6 +8,8 @@
 import SwiftUI
 import PhotosUI
 import UniformTypeIdentifiers
+import AVFoundation
+import CoreMedia
 
 struct AudioImportView: View {
     @Binding var isPresented: Bool
@@ -35,6 +37,7 @@ struct AudioImportView: View {
     @State private var completionSummary = ""
     @State private var isLoadingPhoto = false
     @State private var fileNameParsedDate: Date?
+    @State private var fileDuration: Double?
     
     init(isPresented: Binding<Bool>, initialStartTime: Date, initialFileURL: URL? = nil, onImportComplete: (() -> Void)? = nil) {
         self._isPresented = isPresented
@@ -54,7 +57,7 @@ struct AudioImportView: View {
                     if let parsed = fileNameParsedDate {
                         Button {
                             startTime = parsed
-                            endTime = parsed.addingTimeInterval(3600)
+                            endTime = parsed.addingTimeInterval(fileDuration ?? 3600)
                         } label: {
                             HStack(spacing: 4) {
                                 Image(systemName: "clock.arrow.circlepath")
@@ -67,7 +70,9 @@ struct AudioImportView: View {
                     }
                 }
                 .onChange(of: startTime) { _, newValue in
-                    if endTime <= newValue {
+                    if let dur = fileDuration {
+                        endTime = newValue.addingTimeInterval(dur)
+                    } else if endTime <= newValue {
                         endTime = newValue.addingTimeInterval(3600)
                     }
                 }
@@ -109,10 +114,22 @@ struct AudioImportView: View {
                                     Text("加载中...")
                                         .font(.system(size: 12))
                                         .foregroundColor(.secondary)
-                                } else if let size = selectedFileSize {
-                                    Text(size)
-                                        .font(.system(size: 12))
-                                        .foregroundColor(.secondary)
+                                } else {
+                                    HStack(spacing: 6) {
+                                        if let size = selectedFileSize {
+                                            Text(size)
+                                                .font(.system(size: 12))
+                                                .foregroundColor(.secondary)
+                                        }
+                                        if let dur = fileDuration {
+                                            Text("·")
+                                                .font(.system(size: 12))
+                                                .foregroundColor(.secondary)
+                                            Text(Self.formatDuration(dur))
+                                                .font(.system(size: 12))
+                                                .foregroundColor(.secondary)
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -267,6 +284,7 @@ struct AudioImportView: View {
         selectedFileName = url.lastPathComponent
         selectedFileSize = formatFileSize(fileSize)
         fileNameParsedDate = FileNameDateParser.parse(url.lastPathComponent)
+        updateEndTimeFromFile(url)
     }
     
     // MARK: - Supported Types
@@ -300,6 +318,7 @@ struct AudioImportView: View {
             selectedFileName = url.lastPathComponent
             selectedFileSize = formatFileSize(fileSize)
             fileNameParsedDate = FileNameDateParser.parse(url.lastPathComponent)
+            updateEndTimeFromFile(url)
         case .failure(let error):
             print("[AudioImportView] 文件选择失败: \(error.localizedDescription)")
         }
@@ -344,6 +363,7 @@ struct AudioImportView: View {
                 selectedFileSize = formatFileSize(fileSize)
                 isLoadingPhoto = false
             }
+            updateEndTimeFromFile(movie.url)
         } catch {
             await MainActor.run {
                 isLoadingPhoto = false
@@ -415,6 +435,25 @@ struct AudioImportView: View {
             showError = true
         } else {
             importCompleted = true
+        }
+    }
+    
+    // MARK: - Duration Detection
+    
+    private func updateEndTimeFromFile(_ url: URL) {
+        Task {
+            do {
+                let asset = AVFoundation.AVURLAsset(url: url)
+                let duration = try await asset.load(.duration)
+                let seconds = CMTimeGetSeconds(duration)
+                guard seconds > 0, seconds.isFinite else { return }
+                await MainActor.run {
+                    fileDuration = seconds
+                    endTime = startTime.addingTimeInterval(seconds)
+                }
+            } catch {
+                print("[AudioImportView] 获取时长失败: \(error.localizedDescription)")
+            }
         }
     }
     

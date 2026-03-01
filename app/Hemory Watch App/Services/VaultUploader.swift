@@ -555,6 +555,7 @@ class VaultUploader: ObservableObject {
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         request.timeoutInterval = 30
         
+        print("🌐 [NET-REQ] [\(urlRouteTag(urlString))] GET \(urlString)")
         LogManager.shared.debug(.network, "VaultUploader: fetchServerSegments GET \(urlString)")
         
         let (data, response) = try await URLSession.shared.data(for: request)
@@ -1033,11 +1034,12 @@ class VaultUploader: ObservableObject {
         let fileCRC32 = try CRC32.calculate(at: fileURL)
         let fileCRC32Hex = String(format: "%08x", fileCRC32)
         
-        // Chunk size: 256KB (reduced from 512KB to lower peak memory on Watch)
-        let chunkSize = 256 * 1024
+        // watchOS 内存有限（~30MB），统一 512KB 分片（multipart 组装会额外复制一份）
+        let isLAN = await WatchAuthManager.shared.isResolvedLAN
+        let chunkSize = 512 * 1024
         let totalChunks = (Int(fileSize) + chunkSize - 1) / chunkSize
         
-        LogManager.shared.info(.network, "VaultUploader: [3/5] Chunked upload: \(upload.fileName), \(fileSize) bytes (\(String(format: "%.2f", Double(fileSize) / 1024.0)) KB), \(totalChunks) chunks, crc32=\(fileCRC32Hex)")
+        LogManager.shared.info(.network, "VaultUploader: [3/5] Chunked upload: \(upload.fileName), \(fileSize) bytes (\(String(format: "%.2f", Double(fileSize) / 1024.0)) KB), \(totalChunks) chunks (chunkSize=\(chunkSize / 1024)KB, \(isLAN ? "LAN" : "WAN")), crc32=\(fileCRC32Hex)")
         
         // Step 1: Init chunked upload (or resume existing session)
         var uploadId = upload.uploadId
@@ -1184,6 +1186,7 @@ class VaultUploader: ObservableObject {
             request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
             request.timeoutInterval = 60
             
+            print("🌐 [NET-REQ] [\(self.urlRouteTag(urlString))] PUT \(urlString) chunk \(chunkIndex + 1)/\(totalChunks) (\(body.count) bytes)")
             LogManager.shared.debug(.network, "VaultUploader: [4/5] PUT \(urlString), chunk \(chunkIndex + 1)/\(totalChunks), body=\(body.count) bytes")
             
             let (respData, response) = try await uploadSession.upload(for: request, from: body)
@@ -1209,20 +1212,25 @@ class VaultUploader: ObservableObject {
             
             uploadedChunks.insert(chunkIndex)
             uploadedChunkCount += 1
-            await MainActor.run {
-                if let index = self.pendingUploads.firstIndex(where: { $0.deduplicationKey == upload.deduplicationKey }) {
-                    self.pendingUploads[index].uploadedChunks = uploadedChunks
-                    if uploadedChunkCount % 3 == 0 || uploadedChunks.count == totalChunks {
-                        self.savePendingUploads()
+            
+            // 减少 MainActor 切换频率：每 5 个 chunk 或最后一个 chunk 才更新 UI
+            let isLastChunk = uploadedChunks.count == totalChunks
+            if uploadedChunkCount % 5 == 0 || isLastChunk {
+                await MainActor.run {
+                    if let index = self.pendingUploads.firstIndex(where: { $0.deduplicationKey == upload.deduplicationKey }) {
+                        self.pendingUploads[index].uploadedChunks = uploadedChunks
+                        if uploadedChunkCount % 5 == 0 || isLastChunk {
+                            self.savePendingUploads()
+                        }
                     }
-                }
-                let progress = Double(uploadedChunks.count) / Double(totalChunks)
-                self.uploadProgress = progress
-                self.status = .uploading(progress: progress)
-                if let start = self.uploadStartTime {
-                    let elapsed = Date().timeIntervalSince(start)
-                    let bytesUploaded = uploadedChunks.count * chunkSize
-                    self.uploadSpeed = elapsed > 0 ? Double(bytesUploaded) / elapsed : 0
+                    let progress = Double(uploadedChunks.count) / Double(totalChunks)
+                    self.uploadProgress = progress
+                    self.status = .uploading(progress: progress)
+                    if let start = self.uploadStartTime {
+                        let elapsed = Date().timeIntervalSince(start)
+                        let bytesUploaded = uploadedChunks.count * chunkSize
+                        self.uploadSpeed = elapsed > 0 ? Double(bytesUploaded) / elapsed : 0
+                    }
                 }
             }
             
@@ -1342,6 +1350,15 @@ class VaultUploader: ObservableObject {
     
     // MARK: - HTTP Helpers
     
+    /// 判断 URL 是否为 LAN 地址
+    private func urlRouteTag(_ urlString: String) -> String {
+        let lower = urlString.lowercased()
+        if lower.contains("://10.") || lower.contains("://192.168.") || lower.contains("://172.") || lower.contains("://localhost") || lower.contains("://127.0.0.1") {
+            return "LAN"
+        }
+        return "WAN"
+    }
+
     /// Send a JSON request and return raw response
     private func jsonRequest(url: String, method: String, body: [String: Any], token: String) async throws -> (Data, URLResponse) {
         var request = URLRequest(url: URL(string: url)!)
@@ -1352,6 +1369,8 @@ class VaultUploader: ObservableObject {
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         
         let bodySize = request.httpBody?.count ?? 0
+        let tag = urlRouteTag(url)
+        print("🌐 [NET-REQ] [\(tag)] \(method) \(url) (\(bodySize) bytes)")
         LogManager.shared.debug(.network, "VaultUploader: jsonRequest \(method) \(url), body=\(bodySize) bytes")
         
         let result = try await URLSession.shared.data(for: request)

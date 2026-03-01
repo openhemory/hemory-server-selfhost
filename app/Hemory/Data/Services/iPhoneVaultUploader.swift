@@ -120,7 +120,6 @@ class iPhoneVaultUploader: ObservableObject {
 
     private let logger = Logger(subsystem: "app.hemory", category: "iPhoneUploader")
     private let maxRetries = 10
-    private let chunkSize = 512 * 1024 // 512KB
 
     // MARK: - Published State
 
@@ -606,8 +605,11 @@ class iPhoneVaultUploader: ObservableObject {
         let fileCRC32 = try CRC32.calculate(at: fileURL)
         let fileCRC32Hex = String(format: "%08x", fileCRC32)
 
+        // 动态 chunk 策略：LAN 用 2MB，WAN 用 512KB
+        let isLAN = await AuthManager.shared.isResolvedLAN
+        let chunkSize = isLAN ? (2 * 1024 * 1024) : (512 * 1024)
         let totalChunks = (Int(fileSize) + chunkSize - 1) / chunkSize
-        logger.info("Chunked upload: \(upload.fileName), \(fileSize) bytes, \(totalChunks) chunks, crc32=\(fileCRC32Hex)")
+        logger.info("Chunked upload: \(upload.fileName), \(fileSize) bytes, \(totalChunks) chunks (chunkSize=\(chunkSize / 1024)KB, \(isLAN ? "LAN" : "WAN")), crc32=\(fileCRC32Hex)")
 
         // 5. Init upload session (or resume)
         var uploadId = upload.uploadId
@@ -741,20 +743,23 @@ class iPhoneVaultUploader: ObservableObject {
             uploadedChunks.insert(chunkIndex)
             newChunkCount += 1
 
-            // Persist every 3 chunks or on last chunk
-            await MainActor.run {
-                if let index = self.pendingUploads.firstIndex(where: { $0.deduplicationKey == upload.deduplicationKey }) {
-                    self.pendingUploads[index].uploadedChunks = uploadedChunks
-                    if newChunkCount % 3 == 0 || uploadedChunks.count == totalChunks {
-                        self.savePendingUploads()
+            // 减少 MainActor 切换频率：每 5 个 chunk 或最后一个 chunk 才更新 UI
+            let isLastChunk = uploadedChunks.count == totalChunks
+            if newChunkCount % 5 == 0 || isLastChunk {
+                await MainActor.run {
+                    if let index = self.pendingUploads.firstIndex(where: { $0.deduplicationKey == upload.deduplicationKey }) {
+                        self.pendingUploads[index].uploadedChunks = uploadedChunks
+                        if newChunkCount % 5 == 0 || isLastChunk {
+                            self.savePendingUploads()
+                        }
                     }
-                }
-                let progress = Double(uploadedChunks.count) / Double(totalChunks)
-                self.uploadProgress = progress
-                if let start = self.uploadStartTime {
-                    let elapsed = Date().timeIntervalSince(start)
-                    let bytes = uploadedChunks.count * self.chunkSize
-                    self.uploadSpeed = elapsed > 0 ? Double(bytes) / elapsed : 0
+                    let progress = Double(uploadedChunks.count) / Double(totalChunks)
+                    self.uploadProgress = progress
+                    if let start = self.uploadStartTime {
+                        let elapsed = Date().timeIntervalSince(start)
+                        let bytes = uploadedChunks.count * chunkSize
+                        self.uploadSpeed = elapsed > 0 ? Double(bytes) / elapsed : 0
+                    }
                 }
             }
         }

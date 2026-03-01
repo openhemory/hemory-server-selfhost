@@ -376,6 +376,9 @@ actor AuthManager {
     /// 记录当前 resolved URL 是否为 LAN 地址
     private var resolvedIsLAN: Bool = false
 
+    /// 当前 resolved Vault URL 是否为 LAN 地址（供上传层选择 chunk 策略）
+    var isResolvedLAN: Bool { resolvedIsLAN }
+
     /// 解析 Vault URL：每次重新连接时刷新 endpoints，LAN 优先探测
     /// 所有需要 vault URL 的消费者统一调用此方法
     func resolveVaultURL(forceRefresh: Bool = false) async -> String? {

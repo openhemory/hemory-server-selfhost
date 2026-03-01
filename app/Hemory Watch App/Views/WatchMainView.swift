@@ -71,6 +71,12 @@ struct WatchMainView: View {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
                     viewModel.warmUpAudioSession()
                 }
+                
+                // 冷启动 deep link：onOpenURL 可能在 onChange 订阅前触发，
+                // 导致 shouldAutoRecord 初始值已为 true 但 onChange 不触发
+                if shouldAutoRecord {
+                    handleAutoRecord()
+                }
             }
             .onChange(of: shouldAutoRecord) { _, shouldRecord in
                 if shouldRecord {

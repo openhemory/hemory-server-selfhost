@@ -21,8 +21,10 @@ struct ScrollOffsetObserver: UIViewRepresentable {
     }
     
     func updateUIView(_ uiView: UIView, context: Context) {
-        DispatchQueue.main.async {
-            if context.coordinator.scrollView == nil {
+        // scrollView 是 weak ref，可能已被释放；每次都检查并重新绑定
+        if context.coordinator.scrollView == nil || context.coordinator.scrollView?.superview == nil {
+            context.coordinator.invalidateObservations()
+            DispatchQueue.main.async {
                 context.coordinator.findAndObserve(from: uiView)
             }
         }
@@ -52,7 +54,6 @@ struct ScrollOffsetObserver: UIViewRepresentable {
             while let parent = current {
                 if let sv = parent as? UIScrollView {
                     scrollView = sv
-                    print("🔍 [ScrollObserver] found UIScrollView: \(type(of: sv)), bounces=\(sv.bounces)")
                     
                     offsetObservation = sv.observe(\.contentOffset, options: [.new]) { [weak self] scrollView, change in
                         guard let offset = change.newValue else { return }
@@ -80,10 +81,18 @@ struct ScrollOffsetObserver: UIViewRepresentable {
             print("⚠️ [ScrollObserver] UIScrollView NOT found in hierarchy")
         }
         
-        deinit {
+        func invalidateObservations() {
             offsetObservation?.invalidate()
+            offsetObservation = nil
             draggingObservation?.invalidate()
+            draggingObservation = nil
             trackingObservation?.invalidate()
+            trackingObservation = nil
+            scrollView = nil
+        }
+        
+        deinit {
+            invalidateObservations()
         }
     }
 }
