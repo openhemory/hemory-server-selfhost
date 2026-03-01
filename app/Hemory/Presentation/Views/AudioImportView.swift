@@ -270,8 +270,10 @@ struct AudioImportView: View {
     
     private func prepopulateFile(_ url: URL) {
         releaseCurrentFile()
-        guard url.startAccessingSecurityScopedResource() else {
-            print("[AudioImportView] 预填充文件无法获取访问权限: \(url.lastPathComponent)")
+        let _ = url.startAccessingSecurityScopedResource()
+        
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            print("[AudioImportView] 预填充文件不存在: \(url.lastPathComponent)")
             errorMessage = "无法访问共享文件，请重新选择"
             showError = true
             return

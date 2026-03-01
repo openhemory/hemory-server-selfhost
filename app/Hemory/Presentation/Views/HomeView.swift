@@ -46,7 +46,7 @@ struct HomeView: View {
     @State private var showAudioImportSheet = false
     @State private var showSubtitleImportSheet = false
     @State private var pendingFileURL: URL?
-    @State private var autoImportMessage: String?
+
     
     // MARK: - Indicator Drag State
     @State private var indicatorPinnedY: CGFloat? = nil
@@ -221,26 +221,7 @@ struct HomeView: View {
             )
             .presentationDetents([.large])
         }
-        .overlay(alignment: .top) {
-            if let message = autoImportMessage {
-                HStack(spacing: 8) {
-                    Image(systemName: "checkmark.circle.fill")
-                        .foregroundColor(.green)
-                    Text(message)
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundColor(.white)
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                .background(
-                    Capsule()
-                        .fill(Color.hemoryGray800.opacity(0.95))
-                )
-                .padding(.top, safeAreaTop + 60)
-                .transition(.move(edge: .top).combined(with: .opacity))
-                .zIndex(200)
-            }
-        }
+
     }
     
     // MARK: - Background
@@ -596,58 +577,33 @@ struct HomeView: View {
         
         switch action {
         case .audio(let fileURL):
-            if let fileURL = fileURL {
-                autoImportFile(fileURL)
-            } else {
-                tappedStartTime = defaultStart
-                pendingFileURL = nil
-                showAudioImportSheet = true
-            }
+            tappedStartTime = defaultStart
+            pendingFileURL = copyToLocalIfNeeded(fileURL)
+            showAudioImportSheet = true
         case .subtitle(let fileURL):
             tappedStartTime = defaultStart
-            pendingFileURL = fileURL
+            pendingFileURL = copyToLocalIfNeeded(fileURL)
             showSubtitleImportSheet = true
         }
     }
     
-    /// 外部分享文件自动导入：quickImport + 后台转码，无需手动操作
-    private func autoImportFile(_ fileURL: URL) {
-        let accessGranted = fileURL.startAccessingSecurityScopedResource()
-        print("[HomeView] 自动导入: \(fileURL.lastPathComponent), securityAccess=\(accessGranted)")
+    /// 将外部分享的文件复制到 app 临时目录，避免安全作用域失效
+    private func copyToLocalIfNeeded(_ url: URL?) -> URL? {
+        guard let url = url else { return nil }
+        let accessGranted = url.startAccessingSecurityScopedResource()
+        defer { if accessGranted { url.stopAccessingSecurityScopedResource() } }
         
-        let startTime = Date()
-        
-        Task {
-            do {
-                let metadata = try await AudioImportProcessor.shared.quickImport(
-                    sourceURL: fileURL,
-                    startTime: startTime
-                )
-                
-                withAnimation(.easeInOut(duration: 0.3)) {
-                    autoImportMessage = "已导入: \(fileURL.lastPathComponent)"
-                }
-                
-                Task {
-                    try? await AudioImportProcessor.shared.processTranscode(
-                        sessionId: metadata.sessionId
-                    ) { _ in }
-                    await timelineViewModel.refreshTimeline()
-                }
-                
-                try? await Task.sleep(nanoseconds: 3_000_000_000)
-                withAnimation(.easeInOut(duration: 0.3)) {
-                    autoImportMessage = nil
-                }
-            } catch {
-                print("[HomeView] 自动导入失败: \(error.localizedDescription)")
-                tappedStartTime = startTime
-                pendingFileURL = fileURL
-                showAudioImportSheet = true
-                return
-            }
-            
-            fileURL.stopAccessingSecurityScopedResource()
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("import", isDirectory: true)
+        try? FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        let dest = tempDir.appendingPathComponent(url.lastPathComponent)
+        try? FileManager.default.removeItem(at: dest)
+        do {
+            try FileManager.default.copyItem(at: url, to: dest)
+            return dest
+        } catch {
+            print("[HomeView] 复制外部文件失败: \(error.localizedDescription)")
+            return url
         }
     }
     
