@@ -1,9 +1,11 @@
-FROM python:3.11-slim AS builder
+ARG BASE_IMAGE=python:3.11-slim
+
+FROM ${BASE_IMAGE} AS builder
 
 WORKDIR /app
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    gcc \
+    gcc python3-dev \
     && rm -rf /var/lib/apt/lists/*
 
 COPY pyproject.toml README.md ./
@@ -11,13 +13,17 @@ COPY src/ src/
 
 RUN pip install --no-cache-dir --prefix=/install .
 
-FROM python:3.11-slim
+FROM ${BASE_IMAGE}
 
 WORKDIR /app
 
+# Install FFmpeg + Python (CUDA base images don't include Python)
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ffmpeg \
-    && rm -rf /var/lib/apt/lists/*
+    python3 python3-pip \
+    && rm -rf /var/lib/apt/lists/* \
+    || true
+# Fallback: python:3.11-slim already has Python, apt install may skip
 
 COPY --from=builder /install /usr/local
 

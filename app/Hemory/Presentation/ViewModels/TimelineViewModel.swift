@@ -291,6 +291,7 @@ class TimelineViewModel: ObservableObject {
     }
     
     func refreshTimeline() async {
+        loadGeneration &+= 1
         let myGeneration = loadGeneration
         logger.info("🔄 [refreshTimeline] START: date=\(self.dateString) gen=\(myGeneration)")
         

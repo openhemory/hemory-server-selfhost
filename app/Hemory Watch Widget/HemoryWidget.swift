@@ -11,25 +11,42 @@ import SwiftUI
 // MARK: - Timeline Provider
 struct HemoryTimelineProvider: TimelineProvider {
     func placeholder(in context: Context) -> HemoryEntry {
-        HemoryEntry(date: Date())
+        HemoryEntry(date: Date(), state: .ready, recordingStartTime: nil, baseElapsed: 0)
     }
 
     func getSnapshot(in context: Context, completion: @escaping (HemoryEntry) -> Void) {
-        let entry = HemoryEntry(date: Date())
+        let shared = WidgetSharedState.read()
+        let entry = HemoryEntry(date: Date(), state: shared.state, recordingStartTime: shared.startTime, baseElapsed: shared.elapsed)
         completion(entry)
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<HemoryEntry>) -> Void) {
-        let entry = HemoryEntry(date: Date())
-        // 静态内容，不需要频繁刷新
-        let timeline = Timeline(entries: [entry], policy: .never)
-        completion(timeline)
+        let shared = WidgetSharedState.read()
+        
+        if shared.state == .recording, let startTime = shared.startTime {
+            // 录音中：生成未来 30 个条目（每分钟一个），让表盘时间动态更新
+            var entries: [HemoryEntry] = []
+            let now = Date()
+            for minuteOffset in 0..<30 {
+                let entryDate = Calendar.current.date(byAdding: .minute, value: minuteOffset, to: now)!
+                entries.append(HemoryEntry(date: entryDate, state: .recording, recordingStartTime: startTime, baseElapsed: shared.elapsed))
+            }
+            let timeline = Timeline(entries: entries, policy: .after(Calendar.current.date(byAdding: .minute, value: 30, to: now)!))
+            completion(timeline)
+        } else {
+            let entry = HemoryEntry(date: Date(), state: shared.state, recordingStartTime: nil, baseElapsed: shared.elapsed)
+            let timeline = Timeline(entries: [entry], policy: .never)
+            completion(timeline)
+        }
     }
 }
 
 // MARK: - Timeline Entry
 struct HemoryEntry: TimelineEntry {
     let date: Date
+    let state: WidgetRecordingState
+    let recordingStartTime: Date?
+    let baseElapsed: Int
 }
 
 // MARK: - Hemory Icon (代码绘制的气泡Logo)
@@ -49,26 +66,36 @@ struct HemoryWidgetEntryView: View {
     var body: some View {
         switch family {
         case .accessoryCircular:
-            CircularComplicationView()
+            CircularComplicationView(entry: entry)
         case .accessoryCorner:
             CornerComplicationView()
         case .accessoryRectangular:
-            RectangularComplicationView()
+            RectangularComplicationView(entry: entry)
         case .accessoryInline:
-            InlineComplicationView()
+            InlineComplicationView(entry: entry)
         default:
-            CircularComplicationView()
+            CircularComplicationView(entry: entry)
         }
     }
 }
 
 // MARK: - Circular Complication (表盘圆形)
 struct CircularComplicationView: View {
+    var entry: HemoryEntry
+
     var body: some View {
         ZStack {
             AccessoryWidgetBackground()
 
-            SaturnIcon(size: 28)
+            if entry.state == .recording {
+                SaturnIcon(size: 28)
+            } else if entry.state == .paused {
+                Image(systemName: "pause.circle")
+                    .font(.system(size: 28))
+                    .foregroundStyle(.yellow)
+            } else {
+                SaturnIcon(size: 28)
+            }
         }
         .widgetURL(URL(string: "himory://record"))
     }
@@ -90,13 +117,54 @@ struct CornerComplicationView: View {
 
 // MARK: - Rectangular Complication (矩形)
 struct RectangularComplicationView: View {
+    var entry: HemoryEntry
+
+    private var displayText: String {
+        switch entry.state {
+        case .recording:
+            let elapsed: Int
+            if let start = entry.recordingStartTime {
+                elapsed = entry.baseElapsed + Int(entry.date.timeIntervalSince(start))
+            } else {
+                elapsed = entry.baseElapsed
+            }
+            if elapsed < 60 { return "Listening" }
+            let hours = elapsed / 3600
+            let minutes = (elapsed % 3600) / 60
+            return String(format: "Listening %d:%02d", hours, minutes)
+        case .paused:
+            let hours = entry.baseElapsed / 3600
+            let minutes = (entry.baseElapsed % 3600) / 60
+            if entry.baseElapsed < 60 { return "Paused" }
+            return String(format: "Paused %d:%02d", hours, minutes)
+        case .ready:
+            return "Tap to Listen"
+        }
+    }
+
+    private var iconColor: Color {
+        switch entry.state {
+        case .recording: return .cyan
+        case .paused: return .yellow
+        case .ready: return .white
+        }
+    }
+
     var body: some View {
         HStack(spacing: 8) {
-            SaturnIcon(size: 28)
+            if entry.state == .recording {
+                SaturnIcon(size: 28)
+            } else if entry.state == .paused {
+                Image(systemName: "pause.circle.fill")
+                    .font(.system(size: 24))
+                    .foregroundStyle(.yellow)
+            } else {
+                SaturnIcon(size: 28)
+            }
 
-            Text("Tap to Remember")
-                .font(.system(size: 16, weight: .bold))
-                .foregroundStyle(.white)
+            Text(displayText)
+                .font(.system(size: 14, weight: .bold))
+                .foregroundStyle(iconColor)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .widgetURL(URL(string: "himory://record"))
@@ -105,10 +173,32 @@ struct RectangularComplicationView: View {
 
 // MARK: - Inline Complication (单行文字)
 struct InlineComplicationView: View {
+    var entry: HemoryEntry
+
+    private var displayText: String {
+        switch entry.state {
+        case .recording:
+            let elapsed: Int
+            if let start = entry.recordingStartTime {
+                elapsed = entry.baseElapsed + Int(entry.date.timeIntervalSince(start))
+            } else {
+                elapsed = entry.baseElapsed
+            }
+            if elapsed < 60 { return "Listening" }
+            let hours = elapsed / 3600
+            let minutes = (elapsed % 3600) / 60
+            return String(format: "Listening %d:%02d", hours, minutes)
+        case .paused:
+            return "Paused"
+        case .ready:
+            return "Hi,mory!"
+        }
+    }
+
     var body: some View {
         HStack(spacing: 4) {
             HemoryLogoView(size: 12, color: .cyan)
-            Text("Hi,mory!")
+            Text(displayText)
         }
         .foregroundStyle(.cyan)
         .widgetURL(URL(string: "himory://record"))
@@ -145,5 +235,5 @@ struct HemoryWidget: Widget {
 #Preview(as: .accessoryCircular) {
     HemoryWidget()
 } timeline: {
-    HemoryEntry(date: Date())
+    HemoryEntry(date: Date(), state: .ready, recordingStartTime: nil, baseElapsed: 0)
 }

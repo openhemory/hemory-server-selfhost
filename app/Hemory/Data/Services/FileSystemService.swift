@@ -43,7 +43,8 @@ actor FileSystemService {
             "voiceprints",
             "cache",
             "temp",
-            "timeline"
+            "timeline",
+            "audio"
         ]
         
         for dir in directories {

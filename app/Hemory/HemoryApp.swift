@@ -18,6 +18,8 @@ struct HemoryApp: App {
     @StateObject private var appState = AppState()
     
     init() {
+        // Register network log interceptor for all URLSession.shared requests
+        NetworkLogInterceptor.register()
         // Initialize WatchConnectivity early to establish connection
         _ = WatchConnectivityService.shared
     }
@@ -45,6 +47,36 @@ struct HemoryApp: App {
                     }
                 }
                 // 验证失败或取消：不做任何操作，用户留在登录页
+            }
+        }
+    }
+    
+    // MARK: - Incoming URL / File Share Handling
+    
+    private func handleIncomingURL(_ url: URL) {
+        // himory:// scheme
+        if url.scheme == "himory" {
+            switch url.host {
+            case "import-audio":
+                appState.pendingImportAction = .audio(fileURL: nil)
+            case "import-subtitle":
+                appState.pendingImportAction = .subtitle(fileURL: nil)
+            default:
+                break
+            }
+            return
+        }
+        
+        // File URL from system share / "Open In"
+        if url.isFileURL {
+            let ext = url.pathExtension.lowercased()
+            let audioExtensions = ["m4a", "mp3", "aac", "wav", "aiff", "mp4", "mov"]
+            let subtitleExtensions = ["srt", "txt", "md"]
+            
+            if audioExtensions.contains(ext) {
+                appState.pendingImportAction = .audio(fileURL: url)
+            } else if subtitleExtensions.contains(ext) {
+                appState.pendingImportAction = .subtitle(fileURL: url)
             }
         }
     }
@@ -86,6 +118,9 @@ struct HemoryApp: App {
                 }
             }
             .environmentObject(appState)
+            .onOpenURL { url in
+                handleIncomingURL(url)
+            }
             .preferredColorScheme(.dark)
             .task {
                 // Wait for token clear to complete before checking auth status
@@ -183,6 +218,7 @@ class AppState: ObservableObject {
     @Published var globalStatus: GlobalStatus = .idle
     @Published var showNetworkRecoveryPrompt = false  // 网络恢复提示标志
     @Published var showRouterUnavailablePrompt = false // router 不可用时的离线模式提示
+    @Published var pendingImportAction: ImportAction? = nil
     
     /// Apple Sign In 成功但 router 失败时，临时保存 credential 供离线模式使用
     var pendingAppleCredential: ASAuthorizationAppleIDCredential?
@@ -319,6 +355,13 @@ enum GlobalStatus {
     case transcribing(progress: Double)
     case syncing
     case conflict(count: Int)
+}
+
+// MARK: - Import Action
+
+enum ImportAction: Equatable {
+    case audio(fileURL: URL?)
+    case subtitle(fileURL: URL?)
 }
 
 // MARK: - Notifications

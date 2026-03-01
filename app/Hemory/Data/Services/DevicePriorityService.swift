@@ -29,6 +29,7 @@ class DevicePriorityService: ObservableObject {
     // 默认设备列表（仅包含已实现交互的设备）
     private let defaultDevices: [DeviceItem] = [
         DeviceItem(id: "card", name: "录音卡", icon: "mic.fill"),
+        DeviceItem(id: "iphone", name: "iPhone", icon: "iphone.gen3"),
     ]
     
     @Published var devices: [DeviceItem] = []

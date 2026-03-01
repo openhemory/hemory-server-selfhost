@@ -37,6 +37,10 @@ packages = ["src/hemory_worker"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 asyncio_mode = "auto"
+markers = [
+    "performance: 性能基准测试（需显式 -m performance 运行）",
+]
+addopts = "-m 'not performance'"
 
 [tool.ruff]
 line-length = 100

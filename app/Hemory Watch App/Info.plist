@@ -17,7 +17,7 @@
 	<key>CFBundlePackageType</key>
 	<string>$(PRODUCT_BUNDLE_PACKAGE_TYPE)</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.0</string>
+	<string>2.0</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
@@ -28,7 +28,16 @@
 		</dict>
 	</array>
 	<key>CFBundleVersion</key>
-	<string>1</string>
+	<string>27</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+	<key>NSHealthShareUsageDescription</key>
+	<string>Hemory 需要读取健康数据（心率、步数、睡眠）以丰富时间线记录</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Hemory 需要访问本地网络以连接您的 Vault 服务器，实现音频上传和时间线同步。</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Hemory 需要访问麦克风来录制音频</string>
 	<key>UIBackgroundModes</key>
@@ -43,19 +52,9 @@
 	</array>
 	<key>WKApplication</key>
 	<true/>
-	<key>WKBackgroundModes</key>
-	<array>
-		<string>physical-therapy</string>
-		<string>audio</string>
-	</array>
 	<key>WKCompanionAppBundleIdentifier</key>
 	<string>com.hemory.app</string>
 	<key>WKWatchOnly</key>
 	<false/>
-	<key>NSAppTransportSecurity</key>
-	<dict>
-		<key>NSAllowsLocalNetworking</key>
-		<true/>
-	</dict>
 </dict>
 </plist>

@@ -35,6 +35,14 @@ def test_app(test_vault_dir):
         cfg.router_jwks_url = ""
         cfg.session_validate_enabled = False
         cfg.registration_enabled = False
+        cfg.task_db_path = test_vault_dir / ".tasks.db"
+        cfg.max_concurrent_tasks_global = 100
+        cfg.max_tasks_per_user = 10
+        cfg.worker_heartbeat_timeout_s = 60
+        cfg.task_assignment_timeout_s = 1200
+        cfg.resource_profiles_order = ["cpu-only", "gpu-medium", "gpu-large"]
+        cfg.host = "0.0.0.0"
+        cfg.port = 8034
 
         app = create_app()
         yield TestClient(app)

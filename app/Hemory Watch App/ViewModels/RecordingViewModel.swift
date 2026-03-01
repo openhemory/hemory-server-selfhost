@@ -61,6 +61,7 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
     private var runtimeRestartCount = 0  // ExtendedRuntime 重启计数，防止无限循环
     private var isSplittingSegment = false  // 标记是否正在切分 segment（避免 delegate 干扰）
     private var splitCompletionHandler: (() -> Void)?  // delegate 回调后执行的后续操作
+    private var splitTimeoutWorkItem: DispatchWorkItem?  // delegate 超时保护
     
     private let recordingManager = RecordingManager.shared
     private let storage = StorageManager.shared
@@ -182,11 +183,15 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
     }
     
     private func setupExtendedRuntimeCallbacks() {
-        // Session 即将过期时自动切分录音
+        // Session 即将过期时（剩余 ~30s）：先续期 session，再切分录音
+        // 关键：必须在旧 session 过期前启动新 session，否则后台执行权限丢失
         extendedRuntimeManager.onSessionWillExpire = { [weak self] in
             guard let self = self, self.isRecording else { return }
-            LogManager.shared.warning(.runtime, "RecordingViewModel: extended runtime session expiring, auto-splitting...")
-            self.autoSplitRecording()
+            LogManager.shared.warning(.runtime, "RecordingViewModel: extended runtime session expiring (~30s left), renewing session FIRST then splitting...")
+            // 1. 强制启动新 session（旧 session 还有 ~30s，足够完成切分）
+            self.extendedRuntimeManager.startSession(force: true)
+            // 2. 执行无缝切分
+            self.seamlessSplitRecording()
         }
         
         // Session 意外结束时尝试重启（限制重试次数，避免无限循环）
@@ -321,10 +326,15 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
                 isPreparing = false  // 准备完成
                 wasInterrupted = false  // 成功开始录音，重置中断标志
                 
+                // 清理旧告警状态，避免残留的中断警告触发假恢复
+                showInterruptionWarning = false
+                interruptionMessage = ""
+                NotificationHelper.cancelResumeNotification()
+                
                 elapsedSeconds = 0
                 pausedDuration = 0
                 
-                WidgetSharedState.write(state: .recording, startTime: startTime)
+                WidgetSharedState.write(state: .recording, startTime: startTime, elapsed: previousSegmentsDuration)
                 startTimer()
                 startSafetyTimer()
                 // startFileSizeTimer() 已停用 - ADTS 不需要 sidecar
@@ -376,13 +386,14 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
                     }
                 }
             } else {
-                // 非中断恢复场景：使用原有的 3 次重试逻辑
+                // 非中断恢复场景：对 session activation 失败、prepareToRecord 失败、segment split 失败均重试
                 let maxRetries = 3
                 let isSegmentSplit = !isNewSession && sessionBaseFileName != nil
-                if (nsError.code == 560557684 || isSegmentSplit) && retryCount < maxRetries {
-                    let reason = isSegmentSplit ? "Segment start failed" : "Session activation failed"
+                let isRetryableError = nsError.code == 560557684 || nsError.code == -1 || isSegmentSplit
+                if isRetryableError && retryCount < maxRetries {
+                    let reason = isSegmentSplit ? "Segment start failed" : (nsError.code == -1 ? "prepareToRecord/record failed" : "Session activation failed")
                     // 递增延迟：1.0s, 2.0s, 3.0s，给 watchOS 足够时间释放音频硬件
-                    let delay: TimeInterval = isSegmentSplit ? Double(retryCount + 1) * 1.0 : 1.0
+                    let delay: TimeInterval = Double(retryCount + 1) * 1.0
                     LogManager.shared.warning(.recording, "\(reason), will retry in \(delay)s (attempt \(retryCount + 1)/\(maxRetries))")
                     isPreparing = false
                     // 清理失败的临时文件，为重试创造干净环境（不 deactivate 音频会话，后台无法重新 activate）
@@ -535,8 +546,10 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         // 标记正在切分，避免 delegate 干扰
         isSplittingSegment = true
         
-        // 先清除 handler，再 stop()——因为 stop() 可能同步触发 delegate
+        // 先清除 handler 和超时保护，再 stop()——因为 stop() 可能同步触发 delegate
         splitCompletionHandler = nil
+        splitTimeoutWorkItem?.cancel()
+        splitTimeoutWorkItem = nil
         
         isRecording = false
         isPaused = false
@@ -570,14 +583,32 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
     }
     
     func audioRecorderDidFinishRecording(_ recorder: AVAudioRecorder, successfully flag: Bool) {
-        LogManager.shared.info(.recording, "=== DELEGATE: audioRecorderDidFinishRecording === success=\(flag), isSplittingSegment=\(isSplittingSegment), hasCompletionHandler=\(splitCompletionHandler != nil), isRecording=\(isRecording), pendingFileName=\(pendingFileName ?? "nil")")
+        LogManager.shared.info(.recording, "=== DELEGATE: audioRecorderDidFinishRecording === success=\(flag), isSplittingSegment=\(isSplittingSegment), hasCompletionHandler=\(splitCompletionHandler != nil), isRecording=\(isRecording), pendingFileName=\(pendingFileName ?? "nil"), isCurrentRecorder=\(recorder === audioRecorder)")
         
-        // 如果是 segment 切分触发的，不执行 finalizeRecording
+        // 无缝切分场景：旧 recorder 的回调，self.audioRecorder 已指向新 recorder
+        // 直接忽略，不要清除 audioRecorder 引用
+        if recorder !== audioRecorder && audioRecorder != nil {
+            LogManager.shared.info(.recording, "DELEGATE: old recorder callback during seamless split - ignoring (new recorder already active)")
+            // 清理 split 状态（如果还在）
+            if isSplittingSegment {
+                splitTimeoutWorkItem?.cancel()
+                splitTimeoutWorkItem = nil
+                isSplittingSegment = false
+                let handler = splitCompletionHandler
+                splitCompletionHandler = nil
+                if let handler = handler {
+                    DispatchQueue.main.async { handler() }
+                }
+            }
+            return
+        }
+        
+        // Legacy split 场景：isSplittingSegment 标记下的旧流程
         guard !isSplittingSegment else {
-            LogManager.shared.info(.recording, "DELEGATE: segment split mode - releasing recorder, keeping audio session active")
-            // 释放旧 recorder 引用，但保持音频会话 active（后台 deactivate 后无法重新 activate）
+            LogManager.shared.info(.recording, "DELEGATE: legacy split mode - releasing recorder, keeping audio session active")
             audioRecorder = nil
-            // 事件驱动：在 delegate 真正回调时才释放标志
+            splitTimeoutWorkItem?.cancel()
+            splitTimeoutWorkItem = nil
             isSplittingSegment = false
             let handler = splitCompletionHandler
             splitCompletionHandler = nil
@@ -658,17 +689,8 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         
         resetRecordingState()
         
-        // 在后台线程计算 CRC32 并完成录音注册
+        // 在后台线程完成录音注册（CRC32 在 uploadToVault 时计算，避免重复 IO）
         Task.detached { [weak self] in
-            let crc32: UInt32?
-            do {
-                crc32 = try CRC32.calculate(at: finalURL)
-            } catch {
-                LogManager.shared.error(.recording, "Failed to compute CRC32 for \(capturedFileName): \(error.localizedDescription) — registering with nil checksum for later retry")
-                crc32 = nil
-            }
-            
-            // 上传到 Vault（CRC32 失败时仍入队，避免录音丢失）
             let baseName = capturedSessionBaseFileName ?? capturedFileName.replacingOccurrences(of: ".aac", with: "")
             let convId = "conv_\(baseName)"
             await VaultUploader.shared.enqueueUpload(
@@ -676,7 +698,8 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
                 segmentIndex: capturedSessionSegmentIndex,
                 fileName: capturedFileName,
                 recordedAt: capturedRecordingStartTime,
-                durationMs: capturedElapsedSeconds * 1000
+                durationMs: capturedElapsedSeconds * 1000,
+                isLastSegment: true
             )
             LogManager.shared.info(.recording, "Enqueued final segment for Vault upload: \(capturedFileName) (\(fileSize) bytes)")
             
@@ -690,7 +713,7 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
                 codec: "aac-lc",
                 channels: capturedChannels,
                 fileSize: fileSize,
-                crc32: crc32
+                crc32: nil
             )
             
             await MainActor.run {
@@ -721,6 +744,11 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         currentRecordingID = nil
         isPreparing = false
         audioRecorder = nil
+        // 清理 split 相关状态
+        splitTimeoutWorkItem?.cancel()
+        splitTimeoutWorkItem = nil
+        splitCompletionHandler = nil
+        isSplittingSegment = false
         // 重置会话状态（分段录音相关）
         sessionBaseFileName = nil
         sessionSegmentIndex = 0
@@ -732,7 +760,14 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
     }
     
     /// 将已完成的录音文件加入 Vault 上传队列，并注册到本地录音列表
-    private func enqueueCompletedSegment(fileName: String) {
+    /// 使用显式参数，避免在无缝切分时读到已被覆盖的实例变量
+    private func enqueueCompletedSegment(
+        fileName: String,
+        recordingID: UUID? = nil,
+        startTime: Date? = nil,
+        duration: Int? = nil,
+        segmentIndex: Int? = nil
+    ) {
         // 先 finalize 临时文件
         do {
             try storage.finalizeRecording(fileName: fileName)
@@ -748,91 +783,202 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
             return
         }
         
-        let crc32: UInt32?
-        do {
-            crc32 = try CRC32.calculate(at: finalURL)
-        } catch {
-            LogManager.shared.error(.recording, "Failed to compute CRC32 for segment \(fileName): \(error.localizedDescription) — registering with nil checksum for later retry")
-            crc32 = nil
-        }
+        let actualID = recordingID ?? pendingRecordingID ?? UUID()
+        let actualStartTime = startTime ?? recordingStartTime ?? Date()
+        let actualDuration = duration ?? elapsedSeconds
+        let actualSegmentIndex = segmentIndex ?? sessionSegmentIndex
         
-        // 注册到本地录音列表（CRC32 失败时仍注册，避免录音丢失于界面）
         let recording = Recording(
-            id: pendingRecordingID ?? UUID(),
+            id: actualID,
             fileName: fileName,
-            createdAt: recordingStartTime ?? Date(),
-            duration: TimeInterval(elapsedSeconds),
+            createdAt: actualStartTime,
+            duration: TimeInterval(actualDuration),
             sampleRate: Int(sampleRate),
             bitRate: bitRate,
             codec: "aac-lc",
             channels: channels,
             fileSize: fileSize,
-            crc32: crc32
+            crc32: nil
         )
         recordingManager.add(recording)
         
         // 更新元数据：标记 segment 完成
-        updateMetadataSegmentCompleted(duration: elapsedSeconds, fileSize: fileSize)
+        updateMetadataSegmentCompleted(duration: actualDuration, fileSize: fileSize, segmentIdx: actualSegmentIndex)
         
         // 加入 Vault 上传队列
         let baseName = sessionBaseFileName ?? fileName.replacingOccurrences(of: ".aac", with: "")
         let convId = "conv_\(baseName)"
         let uploadRecordedAt = sessionStartTime ?? Date()
-        let uploadDurationMs = elapsedSeconds * 1000
-        let uploadSegmentIndex = sessionSegmentIndex
+        let uploadDurationMs = actualDuration * 1000
         Task {
             await VaultUploader.shared.enqueueUpload(
                 convId: convId,
-                segmentIndex: uploadSegmentIndex,
+                segmentIndex: actualSegmentIndex,
                 fileName: fileName,
                 recordedAt: uploadRecordedAt,
-                durationMs: uploadDurationMs
+                durationMs: uploadDurationMs,
+                isLastSegment: false
             )
         }
         LogManager.shared.info(.recording, "Enqueued segment for Vault upload: \(fileName)")
     }
     
-    private func autoSplitRecording() {
+    /// 无缝切分录音：先创建新 recorder 并开始录音，再停止旧 recorder
+    /// 这样音频会话始终保持 active，避免后台 setActive 失败
+    private func seamlessSplitRecording() {
         guard isRecording else { return }
-        let device = WKInterfaceDevice.current()
-        LogManager.shared.info(.recording, "=== AUTO SPLIT BEGIN === elapsed=\(elapsedSeconds)s, segment=\(sessionSegmentIndex), baseName=\(sessionBaseFileName ?? "nil"), totalSession=\(totalSessionElapsedSeconds)s, battery=\(Int(device.batteryLevel * 100))%, runtimeActive=\(extendedRuntimeManager.isRunning)")
-        previousSegmentsDuration += elapsedSeconds
         
-        // 保存当前会话状态（不重置 sessionBaseFileName）
-        let savedBase = sessionBaseFileName
-        let savedStartTime = sessionStartTime
-        let savedFileName = pendingFileName
-        
-        // 标记正在切分，避免 delegate 干扰
-        isSplittingSegment = true
-        
-        // 先设置 completion handler，再 stop()——因为 stop() 可能同步触发 delegate
-        // 延迟 0.3s 让 audio session 释放前一个 recorder 的资源，避免 prepareToRecord 失败
-        splitCompletionHandler = { [weak self] in
-            LogManager.shared.info(.recording, "autoSplit: splitCompletionHandler fired, scheduling startRecording in 1.0s")
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
-                LogManager.shared.info(.recording, "autoSplit: 1.0s delay elapsed, calling startRecording for next segment")
-                self?.startRecording()
-            }
+        // 防重入
+        guard !isSplittingSegment else {
+            LogManager.shared.warning(.recording, "seamlessSplitRecording: already splitting, skip")
+            return
         }
         
-        // 停止当前录音但不重置会话
+        let device = WKInterfaceDevice.current()
+        LogManager.shared.info(.recording, "=== SEAMLESS SPLIT BEGIN === elapsed=\(elapsedSeconds)s, segment=\(sessionSegmentIndex), baseName=\(sessionBaseFileName ?? "nil"), totalSession=\(totalSessionElapsedSeconds)s, battery=\(Int(device.batteryLevel * 100))%, runtimeActive=\(extendedRuntimeManager.isRunning)")
+        
+        isSplittingSegment = true
+        
+        // 1. 保存旧 recorder 和文件信息
+        let oldRecorder = audioRecorder
+        let oldFileName = pendingFileName
+        let oldElapsed = elapsedSeconds
+        let oldRecordingID = pendingRecordingID
+        let oldStartTime = recordingStartTime
+        let oldSegmentIndex = sessionSegmentIndex
+        previousSegmentsDuration += oldElapsed
+        
+        // 2. 准备新 segment 的文件名
+        let savedBase = sessionBaseFileName
+        let savedStartTime = sessionStartTime
+        sessionSegmentIndex += 1
+        let newFileName = "\(sessionBaseFileName!)_\(String(format: "%02d", sessionSegmentIndex)).aac"
+        let newFileURL = storage.tempRecordingURL(for: newFileName)
+        let newRecordingID = UUID()
+        
+        LogManager.shared.info(.recording, "seamlessSplit: creating new recorder for segment \(sessionSegmentIndex), file=\(newFileName)")
+        
+        let settings: [String: Any] = [
+            AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
+            AVSampleRateKey: sampleRate,
+            AVNumberOfChannelsKey: channels,
+            AVEncoderBitRateKey: bitRate,
+            AVEncoderBitRateStrategyKey: AVAudioBitRateStrategy_VariableConstrained,
+            AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue
+        ]
+        
+        do {
+            // 3. 创建新 recorder（音频会话已 active，无需重新配置）
+            let newRecorder = try AVAudioRecorder(url: newFileURL, settings: settings)
+            newRecorder.delegate = self
+            newRecorder.isMeteringEnabled = true
+            
+            let prepareOK = newRecorder.prepareToRecord()
+            let recordOK = prepareOK ? newRecorder.record() : false
+            
+            LogManager.shared.info(.recording, "seamlessSplit: new recorder prepareToRecord=\(prepareOK), record=\(recordOK)")
+            
+            guard prepareOK && recordOK else {
+                throw NSError(domain: "SeamlessSplit", code: -1, userInfo: [NSLocalizedDescriptionKey: "New recorder failed to start"])
+            }
+            
+            // 4. 新 recorder 已在录音，现在安全地停止旧 recorder
+            //    设置 delegate 忽略旧 recorder 的回调
+            audioRecorder = newRecorder
+            pendingRecordingID = newRecordingID
+            pendingFileName = newFileName
+            currentRecordingID = newRecordingID
+            currentSegmentIndex = sessionSegmentIndex
+            recordingStartTime = Date()
+            elapsedSeconds = 0
+            pausedDuration = 0
+            
+            // 停止旧 recorder（delegate 回调会被 isSplittingSegment 拦截）
+            LogManager.shared.info(.recording, "seamlessSplit: stopping old recorder")
+            oldRecorder?.stop()
+            
+            // 5. 重启 timer 和 safety timer
+            stopTimer()
+            stopSafetyTimer()
+            startTimer()
+            startSafetyTimer()
+            
+            // 6. 续期 ExtendedRuntimeSession（如果不是从 onSessionWillExpire 调用的话）
+            runtimeRestartCount = 0
+            
+            // 7. 将旧文件加入上传队列（异步，不阻塞切分）
+            isSplittingSegment = false
+            splitCompletionHandler = nil
+            splitTimeoutWorkItem?.cancel()
+            splitTimeoutWorkItem = nil
+            
+            if let fileName = oldFileName {
+                enqueueCompletedSegment(
+                    fileName: fileName,
+                    recordingID: oldRecordingID,
+                    startTime: oldStartTime,
+                    duration: oldElapsed,
+                    segmentIndex: oldSegmentIndex
+                )
+            }
+            
+            // 写入新 segment 的元数据
+            writeRecordingMetadata()
+            
+            WidgetSharedState.write(state: .recording, startTime: Date(), elapsed: previousSegmentsDuration)
+            
+            LogManager.shared.info(.recording, "=== SEAMLESS SPLIT SUCCESS === new segment=\(sessionSegmentIndex), file=\(newFileName), totalSession=\(totalSessionElapsedSeconds)s")
+            
+        } catch {
+            // 无缝切分失败，回退 segment index 并尝试旧方式
+            LogManager.shared.error(.recording, "seamlessSplit FAILED: \(error.localizedDescription), falling back to legacy split")
+            sessionSegmentIndex -= 1
+            isSplittingSegment = false
+            sessionBaseFileName = savedBase
+            sessionStartTime = savedStartTime
+            
+            // 回退：用旧的 stop-then-restart 方式，但加强重试
+            legacySplitRecording(oldRecorder: oldRecorder, oldFileName: oldFileName)
+        }
+    }
+    
+    /// 旧方式切分（仅作为 seamlessSplit 失败时的 fallback）
+    /// 停止旧 recorder 后重启新录音，带增强重试
+    private func legacySplitRecording(oldRecorder: AVAudioRecorder?, oldFileName: String?) {
+        let savedBase = sessionBaseFileName
+        let savedStartTime = sessionStartTime
+        
+        LogManager.shared.warning(.recording, "legacySplit: stopping old recorder and restarting")
+        
         isRecording = false
         isPaused = false
         stopTimer()
         stopSafetyTimer()
-        LogManager.shared.info(.recording, "autoSplit: calling audioRecorder.stop(), recorder=\(audioRecorder != nil)")
-        audioRecorder?.stop()
         
-        // 将已完成的文件加入 Vault 上传队列
-        if let fileName = savedFileName {
+        isSplittingSegment = true
+        splitCompletionHandler = nil
+        splitTimeoutWorkItem?.cancel()
+        splitTimeoutWorkItem = nil
+        
+        oldRecorder?.stop()
+        audioRecorder = nil
+        
+        if let fileName = oldFileName {
             enqueueCompletedSegment(fileName: fileName)
         }
         
-        // 恢复会话状态
         sessionBaseFileName = savedBase
         sessionStartTime = savedStartTime
-        LogManager.shared.info(.recording, "=== AUTO SPLIT END === sessionBase=\(savedBase ?? "nil"), waiting for delegate callback")
+        isSplittingSegment = false
+        
+        // 立即尝试重启（不等 delegate），后台场景下越快越好
+        LogManager.shared.info(.recording, "legacySplit: attempting startRecording immediately")
+        startRecording()
+    }
+    
+    /// 兼容旧调用点（timer 触发）
+    private func autoSplitRecording() {
+        seamlessSplitRecording()
     }
     
     private func startTimer() {
@@ -1007,7 +1153,17 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
     func dismissWarning() {
         LogManager.shared.info(.recording, "dismissWarning called (user cancelled, resetting session)")
         stopMicAvailabilityCheck()
-        // 用户选择不恢复，重置会话状态
+        
+        // 用户放弃恢复，会话结束 — 触发 finalize 让服务端开始处理已上传的 segments
+        let baseName = sessionBaseFileName
+        if let baseName = baseName {
+            LogManager.shared.info(.recording, "dismissWarning: finalizing session \(baseName) on server")
+            Task {
+                await VaultUploader.shared.finalizeSession(baseName: baseName)
+            }
+        }
+        
+        // 重置会话状态
         sessionBaseFileName = nil
         sessionSegmentIndex = 0
         sessionStartTime = nil
@@ -1022,6 +1178,15 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
     func dismissWarningAndResume() {
         let audioSession = AVAudioSession.sharedInstance()
         LogManager.shared.info(.recording, "=== DISMISS WARNING AND RESUME === autoResume=\(autoResumeAfterInterruption), canAutoResume=\(interruptionType.canAutoResume), interruptionType=\(interruptionType.title), isRecording=\(isRecording), sessionBase=\(sessionBaseFileName ?? "nil"), segment=\(sessionSegmentIndex), inputAvailable=\(audioSession.isInputAvailable), runtimeActive=\(extendedRuntimeManager.isRunning)")
+        
+        // 防重入：如果已经在录音或准备中，只清告警并返回
+        if isRecording || isPreparing {
+            LogManager.shared.info(.recording, "dismissWarningAndResume: already recording/preparing, clearing warning only")
+            showInterruptionWarning = false
+            interruptionMessage = ""
+            NotificationHelper.cancelResumeNotification()
+            return
+        }
         
         wasInterrupted = true  // 标记为中断恢复（用于发送通知）
         NotificationHelper.cancelResumeNotification()  // 取消已发送的通知
@@ -1329,9 +1494,9 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
             let audioSession = AVAudioSession.sharedInstance()
             
             do {
-                // 如果录音已经开始，跳过预热（避免竞争）
-                guard !self.isRecording else {
-                    LogManager.shared.debug(.recording, "Audio session warm-up skipped: already recording")
+                // 如果录音已经开始或正在准备，跳过预热（避免竞争）
+                guard !self.isRecording && !self.isPreparing && !(self.audioRecorder?.isRecording ?? false) else {
+                    LogManager.shared.debug(.recording, "Audio session warm-up skipped: recording or preparing")
                     DispatchQueue.main.async { self.isAudioSessionWarmedUp = true }
                     return
                 }
@@ -1356,9 +1521,9 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
                 }
                 try? FileManager.default.removeItem(at: tempURL)
                 
-                // 再次检查：如果在预热过程中录音已启动，不要 deactivate session
-                if self.isRecording {
-                    LogManager.shared.info(.recording, "Audio session warm-up: skipping deactivate — recording started during warm-up")
+                // 再次检查：如果在预热过程中录音已启动或正在准备，不要 deactivate session
+                if self.isRecording || self.isPreparing || (self.audioRecorder?.isRecording ?? false) {
+                    LogManager.shared.info(.recording, "Audio session warm-up: skipping deactivate — recording/preparing active during warm-up")
                 } else {
                     try audioSession.setActive(false, options: .notifyOthersOnDeactivation)
                 }
@@ -1375,7 +1540,7 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
                 }
                 
             } catch {
-                if !self.isRecording {
+                if !self.isRecording && !self.isPreparing {
                     try? audioSession.setActive(false, options: .notifyOthersOnDeactivation)
                 }
                 LogManager.shared.warning(.recording, "Audio session warm-up failed: \(error.localizedDescription)")
@@ -1468,14 +1633,6 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
                 return
             }
             
-            let crc32: UInt32?
-            do {
-                crc32 = try CRC32.calculate(at: finalURL)
-            } catch {
-                LogManager.shared.error(.recording, "finalizeOrphanedFile: Failed to compute CRC32 for \(fileName): \(error.localizedDescription) — registering with nil checksum for later retry")
-                crc32 = nil
-            }
-            
             let attrs = try fileManager.attributesOfItem(atPath: finalURL.path)
             let createdAt = attrs[.creationDate] as? Date ?? Date()
             
@@ -1488,8 +1645,9 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
                 LogManager.shared.warning(.recording, "finalizeOrphanedFile: AVAudioFile failed for \(fileName), estimated duration=\(String(format: "%.1f", duration))s from fileSize")
             }
             
-            LogManager.shared.info(.recording, "finalizeOrphanedFile: \(fileName) - fileSize=\(fileSize) bytes, duration=\(String(format: "%.1f", duration))s, crc32=\(crc32.map { String(format: "%08x", $0) } ?? "nil")")
+            LogManager.shared.info(.recording, "finalizeOrphanedFile: \(fileName) - fileSize=\(fileSize) bytes, duration=\(String(format: "%.1f", duration))s")
             
+            // CRC32 在 uploadToVault 时计算，避免重复 IO
             let recording = Recording(
                 id: UUID(),
                 fileName: fileName,
@@ -1500,7 +1658,7 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
                 codec: "aac-lc",
                 channels: self.channels,
                 fileSize: fileSize,
-                crc32: crc32,
+                crc32: nil,
                 uploadStatus: .pending
             )
             
@@ -1519,7 +1677,8 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
                     segmentIndex: recording.segmentIndex,
                     fileName: fileName,
                     recordedAt: createdAt,
-                    durationMs: durationMs
+                    durationMs: durationMs,
+                    isLastSegment: true
                 )
             }
             LogManager.shared.info(.recording, "finalizeOrphanedFile: enqueued \(fileName) for Vault upload (convId=\(convId), segment=\(recording.segmentIndex), durationMs=\(durationMs))")
@@ -1584,16 +1743,17 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
     }
     
     /// 更新元数据中指定 segment 的完成信息
-    private func updateMetadataSegmentCompleted(duration: Int, fileSize: Int64) {
+    private func updateMetadataSegmentCompleted(duration: Int, fileSize: Int64, segmentIdx: Int? = nil) {
         guard let baseName = sessionBaseFileName,
               var metadata = storage.readMetadata(for: baseName) else { return }
         
-        if let index = metadata.segments.firstIndex(where: { $0.segmentIndex == sessionSegmentIndex }) {
+        let targetIdx = segmentIdx ?? sessionSegmentIndex
+        if let index = metadata.segments.firstIndex(where: { $0.segmentIndex == targetIdx }) {
             metadata.segments[index].duration = duration
             metadata.segments[index].fileSize = fileSize
             metadata.segments[index].status = .completed
             storage.writeMetadata(metadata)
-            LogManager.shared.info(.recording, "Updated segment \(sessionSegmentIndex) status=completed in \(baseName).json")
+            LogManager.shared.info(.recording, "Updated segment \(targetIdx) status=completed in \(baseName).json")
         }
     }
     

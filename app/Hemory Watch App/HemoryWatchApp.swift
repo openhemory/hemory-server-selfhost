@@ -156,8 +156,13 @@ class NotificationDelegate: NSObject, ObservableObject, UNUserNotificationCenter
             if actionId == UNNotificationDismissActionIdentifier {
                 LogManager.shared.info(.app, "Schedule notification dismissed by user")
             } else {
-                LogManager.shared.info(.app, "Schedule notification action: \(action), slot=\(slotIndex)")
-                RecordingScheduleService.shared.handleScheduleTrigger(action: action, slotIndex: slotIndex)
+                // 用户点击通知或操作按钮 — 直接触发，绕过防重和时段检查
+                LogManager.shared.info(.app, "Schedule notification tapped: action=\(action), slot=\(slotIndex), actionId=\(actionId)")
+                if action == "start" {
+                    NotificationCenter.default.post(name: .scheduledRecordingStart, object: nil)
+                } else if action == "stop" {
+                    NotificationCenter.default.post(name: .scheduledRecordingStop, object: nil)
+                }
             }
         }
         

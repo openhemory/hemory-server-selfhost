@@ -35,6 +35,22 @@ struct HomeView: View {
     @State private var hasScrolledToWakeHour = false
     @State private var scrollProxy: ScrollViewProxy?
     @Environment(\.scenePhase) private var scenePhase
+    @EnvironmentObject private var appState: AppState
+    @ObservedObject private var recordingVM = iPhoneRecordingViewModel.shared
+    
+    // MARK: - Timeline Tap Interaction State
+    @State private var showTimelineActionMenu = false
+    @State private var showCalendarEventAlert = false
+    @State private var tappedCalendarEventTitle = ""
+    @State private var tappedStartTime: Date = Date()
+    @State private var showAudioImportSheet = false
+    @State private var showSubtitleImportSheet = false
+    @State private var pendingFileURL: URL?
+    
+    // MARK: - Indicator Drag State
+    @State private var indicatorPinnedY: CGFloat? = nil
+    @State private var isDraggingIndicator = false
+    @State private var dragBaseY: CGFloat = 0
     
     private var currentHour: Int { Calendar.current.component(.hour, from: Date()) }
     private var currentMinute: Int { Calendar.current.component(.minute, from: Date()) }
@@ -57,21 +73,26 @@ struct HomeView: View {
                     .padding(.horizontal, HemorySpacing.md)
                 }
                 
+                // 录音状态卡片 — 从顶部按钮下方展开
+                if recordingVM.isSessionActive || recordingVM.showInterruptionWarning {
+                    RecordingCardView(viewModel: recordingVM)
+                        .padding(.horizontal, HemorySpacing.md)
+                        .padding(.vertical, HemorySpacing.xs)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                        .animation(.easeInOut(duration: 0.25), value: recordingVM.isSessionActive)
+                }
+                
+                // 日历选择器已移至 overlay 层，避免被遮罩拦截点击
+                
                 ScrollView(showsIndicators: false) {
                     VStack(spacing: 0) {
-                        // UIScrollView 偏移量观察器（必须在 ScrollView 内部才能找到 UIScrollView）
+                        // UIScrollView 偏移量观察器
                         ScrollOffsetObserver(pullOffset: $pullOffset, isDragging: $isDragging)
                             .frame(height: 0)
                         
                         // 离线提示 banner
                         if timelineViewModel.isOffline {
                             offlineBanner
-                        }
-                        
-                        if isRecording {
-                            recordingCard
-                                .padding(.horizontal, HemorySpacing.md)
-                                .padding(.bottom, HemorySpacing.md)
                         }
                         
                         // 日期摘要栏
@@ -99,9 +120,6 @@ struct HomeView: View {
                     }
                     .padding(.bottom, bottomPadding)
                 }
-                .overlay(alignment: .top) {
-                    PullToRefreshHeader(pullOffset: pullOffset, isRefreshing: isRefreshing)
-                }
                 .onChange(of: pullOffset) { _, newValue in
                     if newValue > PullToRefreshHeader.threshold {
                         readyToRefresh = true
@@ -120,6 +138,9 @@ struct HomeView: View {
                         readyToRefresh = false
                     }
                 }
+                .overlay(alignment: .top) {
+                    PullToRefreshHeader(pullOffset: pullOffset, isRefreshing: isRefreshing)
+                }
                 .task {
                     await timelineViewModel.loadTimeline()
                     if !hasScrolledToWakeHour, let proxy = scrollProxy {
@@ -129,6 +150,7 @@ struct HomeView: View {
                 }
                 .onChange(of: timelineViewModel.currentDate) { _, _ in
                     hasScrolledToWakeHour = false
+                    indicatorPinnedY = nil
                     Task {
                         await timelineViewModel.loadTimeline()
                         if !hasScrolledToWakeHour, let proxy = scrollProxy {
@@ -142,14 +164,61 @@ struct HomeView: View {
                         Task { await timelineViewModel.loadTimeline() }
                     }
                 }
+                .onChange(of: recordingVM.isSessionActive) { _, newValue in
+                    withAnimation { isRecording = newValue }
+                }
+                .onChange(of: appState.pendingImportAction) { _, action in
+                    guard let action = action else { return }
+                    appState.pendingImportAction = nil
+                    consumeImportAction(action)
+                }
+                .onAppear {
+                    if let action = appState.pendingImportAction {
+                        appState.pendingImportAction = nil
+                        consumeImportAction(action)
+                    }
+                }
             }
             
             if showInsightModal {
                 InsightModal(isPresented: $showInsightModal, segments: timelineViewModel.segments)
             }
         }
-        .sheet(isPresented: $showDatePicker) {
-            datePickerSheet
+        .overlay {
+            if showDatePicker {
+                ZStack {
+                    Color.black.opacity(0.3)
+                        .ignoresSafeArea()
+                        .onTapGesture { withAnimation(.easeInOut(duration: 0.25)) { showDatePicker = false } }
+                    
+                    VStack {
+                        datePickerCard
+                            .padding(.horizontal, HemorySpacing.md)
+                            .padding(.top, safeAreaTop + 60)
+                        Spacer()
+                    }
+                }
+                .transition(.opacity)
+                .zIndex(99)
+            }
+        }
+        .sheet(isPresented: $showAudioImportSheet, onDismiss: { pendingFileURL = nil }) {
+            AudioImportView(
+                isPresented: $showAudioImportSheet,
+                initialStartTime: tappedStartTime,
+                initialFileURL: pendingFileURL
+            ) {
+                Task { await timelineViewModel.refreshTimeline() }
+            }
+            .presentationDetents([.large])
+        }
+        .sheet(isPresented: $showSubtitleImportSheet, onDismiss: { pendingFileURL = nil }) {
+            SubtitleImportView(
+                isPresented: $showSubtitleImportSheet,
+                initialStartTime: tappedStartTime,
+                initialFileURL: pendingFileURL
+            )
+            .presentationDetents([.large])
         }
     }
     
@@ -229,16 +298,30 @@ struct HomeView: View {
                     showDatePicker = true
                 }
                 
-                Button {
-                    withAnimation { isRecording.toggle() }
-                } label: {
-                    Image(systemName: isRecording ? "stop.fill" : "mic.fill")
+                if recordingVM.isSessionActive {
+                    // 录音中：纯状态指示，不可点击
+                    Image(systemName: "mic.fill")
                         .font(.system(size: 18))
                         .foregroundColor(.white)
                         .frame(width: 40, height: 40)
-                        .background(isRecording ? Color.hemoryRed : Color.hemoryBlue)
+                        .background(Color.hemoryBlue)
                         .clipShape(Circle())
-                        .shadow(color: isRecording ? .hemoryRed.opacity(0.5) : .hemoryBlue.opacity(0.3), radius: 8)
+                        .shadow(color: .hemoryBlue.opacity(0.5), radius: 8)
+                        .opacity(recordingVM.isPaused ? 0.6 : 1.0)
+                        .modifier(PulseModifier(animate: recordingVM.isRecording && !recordingVM.isPaused))
+                } else {
+                    Button {
+                        recordingVM.startRecording()
+                        withAnimation { isRecording = true }
+                    } label: {
+                        Image(systemName: "mic.fill")
+                            .font(.system(size: 18))
+                            .foregroundColor(.white)
+                            .frame(width: 40, height: 40)
+                            .background(Color.hemoryBlue)
+                            .clipShape(Circle())
+                            .shadow(color: .hemoryBlue.opacity(0.3), radius: 8)
+                    }
                 }
             }
         }
@@ -252,8 +335,8 @@ struct HomeView: View {
         CardView {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
-                    Circle().fill(Color.hemoryRed).frame(width: 8, height: 8)
-                    Text("录音中").font(HemoryFont.caption()).foregroundColor(.hemoryRed)
+                    Circle().fill(Color.hemoryBlue).frame(width: 8, height: 8)
+                    Text("录音中").font(HemoryFont.caption()).foregroundColor(.hemoryBlue)
                     Spacer()
                     Text("00:32").font(.system(size: 14, design: .monospaced)).foregroundColor(.white)
                 }
@@ -379,14 +462,209 @@ struct HomeView: View {
                     CalendarOverlayView(events: timelineViewModel.calendarEvents, hourHeight: TimelineConfig.hourHeight, leadingOffset: 60)
                 }
                 
-                // Current time indicator (topmost layer)
-                if Calendar.current.isDateInToday(timelineViewModel.currentDate) {
-                    CurrentTimeIndicator(minute: currentMinute)
-                        .offset(y: CGFloat(currentHour) * TimelineConfig.hourHeight + CGFloat(currentMinute) * TimelineConfig.pixelsPerMinute)
+                // Tap interaction overlay (captures taps, moves indicator then acts)
+                Color.clear
+                    .frame(height: 24 * TimelineConfig.hourHeight)
+                    .contentShape(Rectangle())
+                    .onTapGesture { location in
+                        let y = location.y
+                        let clampedY = max(0, min(24 * TimelineConfig.hourHeight - 1, y))
+                        withAnimation(.easeOut(duration: 0.2)) {
+                            indicatorPinnedY = clampedY
+                        }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.22) {
+                            handleTimelineTap(at: clampedY)
+                        }
+                    }
+                
+                // Current time indicator (topmost layer, draggable)
+                let isToday = Calendar.current.isDateInToday(timelineViewModel.currentDate)
+                let currentTimeY: CGFloat = isToday
+                    ? CGFloat(currentHour) * TimelineConfig.hourHeight + CGFloat(currentMinute) * TimelineConfig.pixelsPerMinute
+                    : 10 * TimelineConfig.hourHeight // 非当天默认 10:00
+                let indicatorY = indicatorPinnedY ?? currentTimeY
+                let totalMinutes = max(0, min(24 * 60 - 1, Int(indicatorY / TimelineConfig.pixelsPerMinute)))
+                let displayHour = totalMinutes / 60
+                let displayMinute = totalMinutes % 60
+                
+                CurrentTimeIndicator(hour: displayHour, minute: displayMinute, isDragging: isDraggingIndicator)
+                    .frame(height: 44)
+                    .contentShape(Rectangle())
+                    .offset(y: indicatorY - 22)
+                    .highPriorityGesture(
+                        DragGesture(minimumDistance: 4, coordinateSpace: .local)
+                            .onChanged { value in
+                                if !isDraggingIndicator {
+                                    isDraggingIndicator = true
+                                    dragBaseY = indicatorPinnedY ?? currentTimeY
+                                }
+                                indicatorPinnedY = max(0, min(24 * TimelineConfig.hourHeight - 1, dragBaseY + value.translation.height))
+                            }
+                            .onEnded { _ in
+                                isDraggingIndicator = false
+                                if let y = indicatorPinnedY {
+                                    let minutes = minutesFromY(y)
+                                    tappedStartTime = roundToHalfHour(minutes)
+                                    withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
+                                        showTimelineActionMenu = true
+                                    }
+                                }
+                            }
+                    )
+                    .zIndex(10)
+                
+                // Inline action menu (positioned near indicator)
+                if showTimelineActionMenu {
+                    let menuAbove = indicatorY > 12 * TimelineConfig.hourHeight
+                    let menuY = menuAbove ? indicatorY - 8 : indicatorY + 8
+                    
+                    // Dismiss backdrop
+                    Color.clear
+                        .frame(height: 24 * TimelineConfig.hourHeight)
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            withAnimation(.easeOut(duration: 0.2)) {
+                                showTimelineActionMenu = false
+                            }
+                        }
+                        .zIndex(15)
+                    
+                    TimelineActionMenu(
+                        onImportAudio: {
+                            withAnimation(.easeOut(duration: 0.15)) { showTimelineActionMenu = false }
+                            showAudioImportSheet = true
+                        },
+                        onImportSubtitle: {
+                            withAnimation(.easeOut(duration: 0.15)) { showTimelineActionMenu = false }
+                            showSubtitleImportSheet = true
+                        },
+                        onDismiss: {
+                            withAnimation(.easeOut(duration: 0.2)) { showTimelineActionMenu = false }
+                        }
+                    )
+                    .offset(y: menuY)
+                    .transition(.scale(scale: 0.85, anchor: menuAbove ? .bottom : .top).combined(with: .opacity))
+                    .zIndex(20)
                 }
             }
             .onAppear {
                 scrollProxy = proxy
+            }
+        }
+        .alert("日程详情", isPresented: $showCalendarEventAlert) {
+            Button("知道了", role: .cancel) {}
+        } message: {
+            Text("\(tappedCalendarEventTitle)\n\n日程详情 - 即将支持")
+        }
+        .alert("录音太短", isPresented: $recordingVM.showTooShortHint) {
+            Button("知道了", role: .cancel) {}
+        } message: {
+            Text("录音时长不足 10 秒，已自动丢弃")
+        }
+    }
+    
+    /// 消费导入动作（onChange 和 onAppear 共用）
+    private func consumeImportAction(_ action: ImportAction) {
+        let now = Date()
+        let cal = Calendar.current
+        let minute = cal.component(.minute, from: now)
+        let roundedMinute = minute < 30 ? 0 : 30
+        var components = cal.dateComponents([.year, .month, .day, .hour], from: now)
+        components.minute = roundedMinute
+        let defaultStart = cal.date(from: components) ?? now
+        
+        switch action {
+        case .audio(let fileURL):
+            tappedStartTime = defaultStart
+            pendingFileURL = fileURL
+            showAudioImportSheet = true
+        case .subtitle(let fileURL):
+            tappedStartTime = defaultStart
+            pendingFileURL = fileURL
+            showSubtitleImportSheet = true
+        }
+    }
+    
+    /// 命中检测结果
+    private enum TapHitResult {
+        case conversation(TimelineSegment)
+        case crossMidnight(CrossMidnightSegment)
+        case calendarEvent(CalendarEvent)
+        case emptyTime(Date)
+    }
+    
+    /// y 坐标换算为当天的分钟数
+    private func minutesFromY(_ y: CGFloat) -> Int {
+        let minutes = Int(y / TimelineConfig.pixelsPerMinute)
+        return max(0, min(minutes, 24 * 60 - 1))
+    }
+    
+    /// 将分钟数取整到最近的整点或半点
+    private func roundToHalfHour(_ totalMinutes: Int) -> Date {
+        let hour = totalMinutes / 60
+        let minute = totalMinutes % 60
+        let roundedMinute = minute < 30 ? 0 : 30
+        var components = Calendar.current.dateComponents([.year, .month, .day], from: timelineViewModel.currentDate)
+        components.hour = hour
+        components.minute = roundedMinute
+        components.second = 0
+        return Calendar.current.date(from: components) ?? timelineViewModel.currentDate
+    }
+    
+    /// 检测点击位置命中了什么
+    private func hitTest(minutes: Int) -> TapHitResult {
+        let cal = Calendar.current
+        
+        // 优先级 1: 对话块（convId 不为空的 segment）
+        for segment in timelineViewModel.segments {
+            guard segment.convId != nil else { continue }
+            let startMin = cal.component(.hour, from: segment.startDate) * 60 + cal.component(.minute, from: segment.startDate)
+            let endMin = cal.component(.hour, from: segment.endDate) * 60 + cal.component(.minute, from: segment.endDate)
+            let effectiveEnd = max(endMin, startMin + 1)
+            if minutes >= startMin && minutes < effectiveEnd {
+                return .conversation(segment)
+            }
+        }
+        
+        // 优先级 2: 跨午夜录音块（从 00:00 开始到 endDate）
+        for xmid in timelineViewModel.crossMidnightSegments {
+            let endMin = cal.component(.hour, from: xmid.endDate) * 60 + cal.component(.minute, from: xmid.endDate)
+            if minutes >= 0 && minutes < max(endMin, 1) {
+                return .crossMidnight(xmid)
+            }
+        }
+        
+        // 优先级 3: 日程块
+        for event in timelineViewModel.calendarEvents {
+            let startMin = cal.component(.hour, from: event.startDate) * 60 + cal.component(.minute, from: event.startDate)
+            let endMin = cal.component(.hour, from: event.endDate) * 60 + cal.component(.minute, from: event.endDate)
+            let effectiveEnd = event.isAllDay ? 24 * 60 : max(endMin, startMin + 1)
+            if minutes >= startMin && minutes < effectiveEnd {
+                return .calendarEvent(event)
+            }
+        }
+        
+        // 优先级 3: 空白时间区域
+        return .emptyTime(roundToHalfHour(minutes))
+    }
+    
+    /// 处理时间线点击（indicator 已移动到位）
+    private func handleTimelineTap(at y: CGFloat) {
+        let minutes = minutesFromY(y)
+        let result = hitTest(minutes: minutes)
+        
+        switch result {
+        case .conversation:
+            break
+        case .crossMidnight:
+            break
+        case .calendarEvent(let event):
+            tappedCalendarEventTitle = event.title
+            showCalendarEventAlert = true
+        case .emptyTime(let startTime):
+            tappedStartTime = startTime
+            withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
+                showTimelineActionMenu = true
             }
         }
     }
@@ -457,20 +735,26 @@ struct HomeView: View {
         .allowsHitTesting(false)
     }
     
-    /// 纯色块，按时长比例计算高度，叠加在时间线背景上
+    /// 纯色块，严格按 startTime ~ endTime 对齐时间线
     /// 跨天录音块截断到当天 23:59:59
     private func segmentColorBlock(_ segment: TimelineSegment, rangeStart: Int) -> some View {
         let cal = Calendar.current
         let startHour = cal.component(.hour, from: segment.startDate)
         let startMinute = cal.component(.minute, from: segment.startDate)
-        let minutesFromRangeStart = (startHour - rangeStart) * 60 + startMinute
-        let yOffset = CGFloat(minutesFromRangeStart) * TimelineConfig.pixelsPerMinute
+        let startSecond = cal.component(.second, from: segment.startDate)
+        let startTotalMinutes = CGFloat((startHour - rangeStart) * 60 + startMinute) + CGFloat(startSecond) / 60.0
+        let yOffset = startTotalMinutes * TimelineConfig.pixelsPerMinute
+        
+        let endHour = cal.component(.hour, from: segment.endDate)
+        let endMinute = cal.component(.minute, from: segment.endDate)
+        let endSecond = cal.component(.second, from: segment.endDate)
+        let endTotalMinutes = CGFloat((endHour - rangeStart) * 60 + endMinute) + CGFloat(endSecond) / 60.0
         
         // 截断到当天 23:59:59
-        let maxMinutesInDay = (24 - rangeStart) * 60 - minutesFromRangeStart
-        let rawDurationMinutes = max(Int(segment.durationMs / 60000), 2)
-        let durationMinutes = min(rawDurationMinutes, maxMinutesInDay)
-        let height = max(CGFloat(durationMinutes) * TimelineConfig.pixelsPerMinute, 6)
+        let maxMinutes = CGFloat((24 - rangeStart) * 60)
+        let clampedEnd = min(endTotalMinutes, maxMinutes)
+        let rawHeight = (clampedEnd - startTotalMinutes) * TimelineConfig.pixelsPerMinute
+        let height = max(rawHeight, 6)
         
         let fillColor: Color = {
             switch segment.status {
@@ -489,10 +773,15 @@ struct HomeView: View {
             .allowsHitTesting(false)
     }
     
-    /// 前一天跨夜录音块：从 00:00 开始，截断到当天范围
+    /// 前一天跨夜录音块：从 00:00 开始，截断到 endDate
     private func crossMidnightBlock(_ xmid: CrossMidnightSegment) -> some View {
-        let durationMinutes = min(xmid.durationMs / 60000, 24 * 60)
-        let height = max(CGFloat(durationMinutes) * TimelineConfig.pixelsPerMinute, 6)
+        let cal = Calendar.current
+        let endHour = cal.component(.hour, from: xmid.endDate)
+        let endMinute = cal.component(.minute, from: xmid.endDate)
+        let endSecond = cal.component(.second, from: xmid.endDate)
+        let endTotalMinutes = CGFloat(endHour * 60 + endMinute) + CGFloat(endSecond) / 60.0
+        let clampedMinutes = min(endTotalMinutes, CGFloat(24 * 60))
+        let height = max(clampedMinutes * TimelineConfig.pixelsPerMinute, 6)
         
         let fillColor: Color = {
             switch xmid.status {
@@ -575,44 +864,48 @@ struct HomeView: View {
         .frame(height: 300)
     }
     
-    // MARK: - Date Picker Sheet
-    private var datePickerSheet: some View {
-        NavigationView {
-            VStack {
-                DatePicker(
-                    "选择日期",
-                    selection: Binding(
-                        get: { timelineViewModel.currentDate },
-                        set: { date in
-                            timelineViewModel.goToDate(date)
-                            showDatePicker = false
-                        }
-                    ),
-                    displayedComponents: .date
-                )
-                .datePickerStyle(.graphical)
-                .tint(.hemoryBlue)
-                .padding()
-                
+    // MARK: - Date Picker Card (从顶部展开，与录音卡片同风格)
+    private var datePickerCard: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Button("取消") { withAnimation(.easeInOut(duration: 0.25)) { showDatePicker = false } }
+                    .font(HemoryFont.body())
+                    .foregroundColor(.hemoryBlue)
                 Spacer()
-            }
-            .background(Color.hemoryBackground)
-            .navigationTitle("选择日期")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { showDatePicker = false }
+                Text("选择日期")
+                    .font(HemoryFont.headline())
+                    .foregroundColor(.white)
+                Spacer()
+                Button("今天") {
+                    timelineViewModel.goToDate(Date())
+                    withAnimation(.easeInOut(duration: 0.25)) { showDatePicker = false }
                 }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("今天") {
-                        timelineViewModel.goToDate(Date())
-                        showDatePicker = false
+                .font(HemoryFont.body())
+                .foregroundColor(.hemoryBlue)
+            }
+            .padding(.horizontal, HemorySpacing.md)
+            .padding(.top, 12)
+            .padding(.bottom, 4)
+            
+            DatePicker(
+                "选择日期",
+                selection: Binding(
+                    get: { timelineViewModel.currentDate },
+                    set: { date in
+                        timelineViewModel.goToDate(date)
                     }
-                }
-            }
+                ),
+                displayedComponents: .date
+            )
+            .datePickerStyle(.graphical)
+            .tint(.hemoryBlue)
+            .padding(.horizontal, HemorySpacing.sm)
+            .padding(.bottom, HemorySpacing.sm)
         }
-        .presentationDetents([.medium])
-        .preferredColorScheme(.dark)
+        .background(
+            RoundedRectangle(cornerRadius: 16)
+                .fill(Color.hemoryCard.opacity(0.95))
+        )
     }
 }
 
@@ -650,39 +943,84 @@ struct HourRow: View {
 
 // MARK: - Current Time Indicator
 struct CurrentTimeIndicator: View {
+    let hour: Int
     let minute: Int
-    
-    private var topOffset: CGFloat {
-        CGFloat(minute) * TimelineConfig.pixelsPerMinute
-    }
+    var isDragging: Bool = false
     
     var body: some View {
         HStack(spacing: 0) {
-            // Time badge
-            Text(String(format: "%02d:%02d", Calendar.current.component(.hour, from: Date()), minute))
+            Text(String(format: "%02d:%02d", hour, minute))
                 .font(.system(size: 10, weight: .bold, design: .monospaced))
                 .foregroundColor(.white)
                 .padding(.horizontal, 6)
                 .padding(.vertical, 2)
                 .background(Color.hemoryRed)
                 .cornerRadius(4)
+                .scaleEffect(isDragging ? 1.15 : 1.0)
             
-            // Red line
             Rectangle()
                 .fill(Color.hemoryRed)
-                .frame(height: 1)
-                .shadow(color: .hemoryRed.opacity(0.5), radius: 4)
+                .frame(height: isDragging ? 2 : 1)
+                .shadow(color: .hemoryRed.opacity(0.5), radius: isDragging ? 6 : 4)
             
-            // Dot
             Circle()
                 .fill(Color.hemoryRed)
                 .frame(width: 6, height: 6)
         }
-        .offset(y: topOffset)
+        .animation(.easeInOut(duration: 0.15), value: isDragging)
     }
 }
 
 
+
+// MARK: - Timeline Action Menu
+struct TimelineActionMenu: View {
+    let onImportAudio: () -> Void
+    let onImportSubtitle: () -> Void
+    let onDismiss: () -> Void
+    
+    var body: some View {
+        VStack(spacing: 0) {
+            menuRow(icon: "waveform.badge.plus", label: "导入录音", action: onImportAudio)
+            
+            Divider()
+                .background(Color.hemoryGray700.opacity(0.4))
+            
+            menuRow(icon: "text.badge.plus", label: "导入对话字幕", action: onImportSubtitle)
+        }
+        .background(
+            RoundedRectangle(cornerRadius: 14)
+                .fill(.ultraThinMaterial)
+                .shadow(color: .black.opacity(0.35), radius: 20, y: 8)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14)
+                        .stroke(Color.white.opacity(0.08), lineWidth: 0.5)
+                )
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .frame(width: 200)
+        .padding(.leading, 60)
+    }
+    
+    private func menuRow(icon: String, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: icon)
+                    .font(.system(size: 16))
+                    .foregroundColor(.hemoryBlue)
+                    .frame(width: 24)
+                Text(label)
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundColor(.white)
+                Spacer()
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
 
 // MARK: - AI Insight Modal
 struct InsightModal: View {

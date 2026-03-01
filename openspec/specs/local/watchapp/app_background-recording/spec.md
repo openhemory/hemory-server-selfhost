@@ -7,12 +7,33 @@
 ### Requirement: 30 分钟自动分段录音
 Watch App MUST 每 30 分钟自动切分录音，生成独立的子录音文件。
 
-#### Scenario: 30 分钟自动切分
+#### Scenario: 30 分钟无缝切分
 - **WHEN** 录音持续时间达到 30 分钟（1800 秒）
-- **THEN** MUST 停止当前录音并保存文件
-- **THEN** MUST 将已完成的文件加入上传队列
-- **THEN** MUST 在 0.5 秒内新建下一个子录音继续录制
+- **THEN** MUST 执行无缝切分（seamlessSplitRecording）
+- **THEN** MUST 先创建新 AVAudioRecorder 并调用 record() 开始录音
+- **THEN** MUST 确认新 recorder 成功录音后，再停止旧 AVAudioRecorder
+- **THEN** MUST NOT 在切分过程中 deactivate 或重新 activate 音频会话（音频会话始终保持 active）
+- **THEN** MUST 在停止旧 recorder 前将 audioRecorder 引用指向新 recorder（确保 delegate 回调正确路由）
+- **THEN** MUST 将旧 recorder 的已完成文件加入上传队列（使用切分前捕获的旧 segment 参数）
 - **THEN** 用户感知不到切分中断
+
+#### Scenario: 无缝切分时 delegate 回调处理
+- **WHEN** 旧 recorder 被停止后触发 audioRecorderDidFinishRecording delegate
+- **GIVEN** audioRecorder 已指向新 recorder
+- **THEN** MUST 通过 `recorder !== audioRecorder` 检查识别为旧 recorder 的回调
+- **THEN** MUST 忽略旧 recorder 的回调，不执行 finalizeRecording
+- **THEN** MUST NOT 清除 audioRecorder 引用（已指向新 recorder）
+
+#### Scenario: 无缝切分失败时降级为 legacy 切分
+- **WHEN** 无缝切分中新 AVAudioRecorder 创建或 record() 失败
+- **THEN** MUST 回滚 sessionSegmentIndex
+- **THEN** MUST 降级为 legacySplitRecording（停止旧 recorder 后立即调用 startRecording）
+- **THEN** legacySplitRecording MUST 不等待 delegate 回调，立即尝试重启录音
+
+#### Scenario: 无缝切分参数捕获
+- **WHEN** 执行无缝切分
+- **THEN** MUST 在覆盖实例变量前捕获旧 segment 的所有参数（recordingID、startTime、elapsed、segmentIndex）
+- **THEN** MUST 将捕获的旧参数传递给 enqueueCompletedSegment，避免读到已被新 segment 覆盖的值
 
 #### Scenario: 文件命名规则
 - **WHEN** 新录音会话开始
@@ -38,11 +59,11 @@ Watch App MUST 每 30 分钟自动切分录音，生成独立的子录音文件�
 - **THEN** MUST 立即停止录音并保存当前文件
 - **THEN** MUST 将文件加入上传队列
 
-#### Scenario: ExtendedRuntimeSession 过期时保存
-- **WHEN** ExtendedRuntimeSession 即将过期
-- **THEN** MUST 立即保存当前录音
-- **THEN** MUST 将文件加入上传队列
-- **THEN** MUST 新建子录音并重新启动 ExtendedRuntimeSession
+#### Scenario: ExtendedRuntimeSession 过期时无缝切分
+- **WHEN** ExtendedRuntimeSession 即将过期（onSessionWillExpire，剩余 ~30 秒）
+- **THEN** MUST 先调用 startSession(force: true) 强制创建新 session（在旧 session 过期前续期后台执行权限）
+- **THEN** MUST 再执行无缝切分（seamlessSplitRecording）
+- **THEN** MUST NOT 等旧 session 过期后再创建新 session（后台执行权限会丢失）
 
 ### Requirement: 中断恢复时新建子录音
 异常中断恢复后 MUST 自动新建下一个子录音继续录制，通过自动触发恢复按钮实现（无需用户手动点击）。
@@ -107,6 +128,13 @@ Watch App MUST 每 30 分钟自动切分录音，生成独立的子录音文件�
 - **WHEN** 麦克风检测停止且不在录音中
 - **THEN** MUST 调用 extendedRuntimeManager.stopSession()
 
+#### Scenario: ExtendedRuntimeSession 强制续期
+- **WHEN** 调用 startSession(force: true) 强制续期
+- **THEN** MUST 无条件 invalidate 旧 session 并创建新 session（即使旧 session 仍在 running 状态）
+- **THEN** 新 session 的 didStart delegate MUST 通过 `===` 检查只处理当前 session 的回调
+- **THEN** 旧 session 的 didInvalidateWith delegate MUST 通过 `===` 检查忽略，不清理新 session 的状态
+- **THEN** 旧 session 的 onSessionDidEnd 回调 MUST NOT 触发（避免误判为意外结束并重试）
+
 #### Scenario: 用户手动恢复（通知点击）
 - **WHEN** 用户点击通知恢复录音
 - **THEN** MUST 取消已发送的通知
@@ -136,6 +164,7 @@ Watch App MUST 在启动时自动检测并恢复强制中断产生的临时录�
 #### Scenario: 检测临时文件
 - **WHEN** App 启动时
 - **THEN** MUST 扫描录音目录下所有以 `_` 开头的 `.aac` 文件（临时文件标记）
+- **THEN** MUST 排除当前正在录音的临时文件（与 pendingFileName 匹配的文件），避免误删活跃录音
 - **THEN** MUST 对每个临时文件执行 ADTS 完整性校验
 
 #### Scenario: ADTS 完整性校验与截断恢复

@@ -154,7 +154,12 @@ iPhoneRecordingViewModel SHALL 在 App 启动时自动检测并恢复强制中�
 - **WHEN** 检测到孤儿 ADTS 文件
 - **THEN** MUST 解析 ADTS 帧头（syncword 0xFFF），定位最后一个完整帧
 - **THEN** 尾部不完整帧 MUST 截断
-- **THEN** 恢复成功后 MUST 移除 `_` 前缀，入队上传
+- **THEN** 恢复成功后 MUST 移除 `_` 前缀
+- **THEN** MUST 通过 `AVURLAsset.load(.duration)` 读取恢复后音频文件的实际时长
+- **THEN** MUST 读取已有的 session JSON（`{baseName}.json`），如不存在则从文件名解析 `sessionStartTime` 创建新 JSON
+- **THEN** MUST 更新 JSON 中对应 segment 的 `duration`、`fileSize`、`status`（设为 `.completed`）
+- **THEN** MUST 将更新后的 JSON 写入磁盘
+- **THEN** JSON 更新完成后 MUST 入队上传，`recordedAt` 使用 JSON 中的 `sessionStartTime`
 
 #### Scenario: 恢复失败处理
 - **WHEN** ADTS 文件没有任何完整帧
@@ -218,3 +223,20 @@ iPhoneRecordingViewModel SHALL 将录音文件存储在 iPhone 专属子目录�
 - **WHEN** `audio/iphone/` 目录已有导入文件
 - **THEN** 录音文件 MUST 与导入文件共存
 - **THEN** 通过文件名格式区分：录音文件为 `yyyyMMdd_HHmmss[_NN].aac`，导入文件为 `recording_yyyy-MM-dd_HH-mm-ss.m4a` 或 `import_*.m4a`
+
+### Requirement: iPhone 每日日志系统
+iPhoneLogger SHALL 提供按天存储的日志系统，支持删除后自动重建。
+
+#### Scenario: 日志文件删除后重建
+- **WHEN** 用户通过日志列表删除当天的日志文件
+- **THEN** `deleteLog()` MUST 检测被删除的文件是否为当前缓存的日志文件
+- **THEN** 如果是当前缓存文件，MUST 关闭 `cachedFileHandle` 并清除 `cachedDateString`
+- **THEN** 下次写入日志时 MUST 自动创建新的日志文件并重建 file handle
+
+#### Scenario: 网络请求日志拦截
+- **WHEN** App 启动
+- **THEN** MUST 通过 `NetworkLogInterceptor.register()` 注册 URLProtocol 拦截器
+- **THEN** 所有 `URLSession.shared` 的请求 MUST 被自动拦截并写入 iPhoneLogger（category: "Network"）
+- **THEN** 自定义 URLSession（如 `iPhoneVaultUploader`、`NetworkUploadService`）MUST 通过 `NetworkLogInterceptor.configuration()` 注入拦截器
+- **THEN** 日志 MUST 记录请求方法、URL、body 大小、响应状态码、响应大小和耗时（毫秒）
+- **THEN** 拦截器内部转发 MUST 使用独立的 URLSession（不带拦截器），避免无限递归

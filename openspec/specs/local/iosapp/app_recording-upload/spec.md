@@ -7,6 +7,7 @@ iPhone 录音上传服务 SHALL 在录音完成后自动将文件加入上传队
 - **WHEN** 录音分段完成（`finalizeRecording()` 成功）
 - **THEN** MUST 在后台线程调用上传入队
 - **THEN** `convId` MUST 为 `"conv_" + sessionBaseFileName`（如 `conv_20260227_143000`）
+- **THEN** `recordedAt` MUST 使用 `sessionStartTime`（会话开始时间），MUST NOT 使用录音结束时的 `Date()` 或 `recording.createdAt`
 - **THEN** MUST 携带 `segmentIndex`、文件路径、文件大小、CRC32 校验和
 - **THEN** MUST 按 `convId + segmentIndex` 去重，避免重复入队
 - **THEN** MUST NOT 阻塞主线程

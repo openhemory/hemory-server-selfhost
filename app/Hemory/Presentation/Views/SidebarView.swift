@@ -11,7 +11,9 @@ struct SidebarView: View {
     @Binding var isPresented: Bool
     var onOpenSettings: () -> Void = {}
     @ObservedObject private var devicePriorityService = DevicePriorityService.shared
+    @ObservedObject private var debugMode = DebugModeManager.shared
     @State private var showRecordingCardFiles = false
+    @State private var showIPhoneImportedFiles = false
     
     var body: some View {
         ZStack(alignment: .leading) {
@@ -157,12 +159,17 @@ struct SidebarView: View {
         .fullScreenCover(isPresented: $showRecordingCardFiles) {
             RecordingCardFilesView(isPresented: $showRecordingCardFiles)
         }
+        .fullScreenCover(isPresented: $showIPhoneImportedFiles) {
+            iPhoneRecordingsView(isPresented: $showIPhoneImportedFiles)
+        }
     }
     
     private func handleDeviceTap(_ device: DeviceItem) {
         switch device.id {
         case "card":
             showRecordingCardFiles = true
+        case "iphone":
+            showIPhoneImportedFiles = true
         default:
             break
         }
@@ -195,6 +202,21 @@ struct SidebarView: View {
                 .padding(.bottom, HemorySpacing.sm)
             
             MenuItem(icon: "questionmark.circle.fill", title: "反馈 🧪") { }
+            
+            Toggle(isOn: $debugMode.isEnabled) {
+                HStack(spacing: 12) {
+                    Image(systemName: "ladybug.fill")
+                        .font(.system(size: 18))
+                        .foregroundColor(.hemoryGray500)
+                        .frame(width: 24)
+                    Text("Debug 模式")
+                        .font(HemoryFont.body())
+                        .foregroundColor(.hemoryGray400)
+                }
+            }
+            .tint(.hemoryBlue)
+            .padding(.horizontal, HemorySpacing.lg)
+            .padding(.vertical, 12)
         }
     }
     

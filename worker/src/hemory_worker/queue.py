@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import signal
 import time
 from dataclasses import dataclass, field
 from typing import Callable, Coroutine, Optional
@@ -170,11 +169,6 @@ class TaskQueue:
         self._running = True
         self._start_time = time.time()
 
-        # Register signal handlers for graceful shutdown
-        loop = asyncio.get_running_loop()
-        for sig in (signal.SIGTERM, signal.SIGINT):
-            loop.add_signal_handler(sig, self._handle_shutdown_signal)
-
         # Start heartbeat background loop
         if self.heartbeat_fn:
             self._heartbeat_task = asyncio.create_task(self._heartbeat_loop())
@@ -233,12 +227,6 @@ class TaskQueue:
 
         self._tracked_task_ids.clear()
         logger.info("Task queue stopped")
-
-    def _handle_shutdown_signal(self) -> None:
-        """Handle SIGTERM/SIGINT for graceful shutdown."""
-        logger.info("Shutdown signal received, initiating graceful shutdown...")
-        self._shutting_down = True
-        # Don't stop immediately - let active tasks finish
 
     async def _heartbeat_loop(self) -> None:
         """Background loop to send heartbeats for all tracked (queued + active) tasks."""

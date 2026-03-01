@@ -248,6 +248,149 @@ actor WatchAuthManager {
         return "https://hemory.net"
     }
     
+    // MARK: - Vault URL Resolution (LAN 优先)
+
+    private var resolvedVaultURL: String?
+    private var resolvedURLExpiry: Date?
+    private let resolvedURLTTL: TimeInterval = 120
+    private let lanProbeTimeout: TimeInterval = 2.0
+    private var cachedEndpoints: [VaultEndpoint] = []
+    private var endpointsFetchedAt: Date?
+    private let endpointsCacheTTL: TimeInterval = 300
+
+    /// 记录当前 resolved URL 是否为 LAN 地址
+    private var resolvedIsLAN: Bool = false
+
+    func resolveVaultURL(forceRefresh: Bool = false) async -> String? {
+        if !forceRefresh,
+           let resolved = resolvedVaultURL,
+           let expiry = resolvedURLExpiry, Date() < expiry {
+            if resolvedIsLAN {
+                LogManager.shared.info(.network, "WatchVaultResolve: cache hit (LAN) → \(resolved)")
+                return resolved
+            }
+            LogManager.shared.info(.network, "WatchVaultResolve: cached tunnel \(resolved), probing LAN for upgrade...")
+        }
+
+        if forceRefresh || cachedEndpoints.isEmpty ||
+           endpointsFetchedAt == nil ||
+           Date().timeIntervalSince(endpointsFetchedAt!) > endpointsCacheTTL {
+            do {
+                cachedEndpoints = try await fetchVaultEndpoints()
+                endpointsFetchedAt = Date()
+                let types = cachedEndpoints.map { "\($0.type.rawValue)=\($0.url)" }.joined(separator: ", ")
+                LogManager.shared.info(.network, "WatchVaultResolve: fetched endpoints [\(types)]")
+            } catch {
+                LogManager.shared.warning(.network, "WatchVaultResolve: fetch endpoints failed: \(error.localizedDescription)")
+                if isBound == true { return nil }
+                return getVaultEndpoint()
+            }
+        }
+
+        let sorted = cachedEndpoints.sorted { $0.type.priority < $1.type.priority }
+
+        for ep in sorted where ep.type == .lan {
+            if await probeLAN(url: ep.url) {
+                resolvedVaultURL = ep.url
+                resolvedURLExpiry = Date().addingTimeInterval(resolvedURLTTL)
+                resolvedIsLAN = true
+                LogManager.shared.info(.network, "WatchVaultResolve: using LAN \(ep.url)")
+                return ep.url
+            }
+            LogManager.shared.info(.network, "WatchVaultResolve: LAN unreachable \(ep.url)")
+        }
+
+        if let tunnel = sorted.first(where: { $0.type == .tunnel }) {
+            resolvedVaultURL = tunnel.url
+            resolvedURLExpiry = Date().addingTimeInterval(resolvedURLTTL)
+            resolvedIsLAN = false
+            LogManager.shared.info(.network, "WatchVaultResolve: using tunnel \(tunnel.url)")
+            return tunnel.url
+        }
+
+        if isBound == true {
+            LogManager.shared.warning(.network, "WatchVaultResolve: bound user no available endpoint")
+            return nil
+        }
+
+        let fallback = getVaultEndpoint()
+        if let fb = fallback {
+            resolvedVaultURL = fb
+            resolvedURLExpiry = Date().addingTimeInterval(resolvedURLTTL)
+            resolvedIsLAN = false
+        }
+        return fallback
+    }
+
+    func invalidateVaultURL() {
+        resolvedVaultURL = nil
+        resolvedURLExpiry = nil
+        resolvedIsLAN = false
+    }
+
+    func resetVaultResolution() {
+        resolvedVaultURL = nil
+        resolvedURLExpiry = nil
+        resolvedIsLAN = false
+        cachedEndpoints = []
+        endpointsFetchedAt = nil
+    }
+
+    /// LAN 探测专用 URLSession 配置：强制走 Wi-Fi 接口，禁止蜂窝
+    private func makeLANProbeSession() -> URLSession {
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = lanProbeTimeout
+        config.allowsCellularAccess = false
+        config.allowsExpensiveNetworkAccess = false
+        config.allowsConstrainedNetworkAccess = false
+        config.waitsForConnectivity = false
+        return URLSession(configuration: config)
+    }
+
+    private func probeLAN(url: String) async -> Bool {
+        guard let healthURL = URL(string: "\(url)/health") else {
+            LogManager.shared.warning(.network, "WatchVaultResolve: probeLAN invalid URL: \(url)/health")
+            return false
+        }
+        var request = URLRequest(url: healthURL)
+        request.httpMethod = "GET"
+        request.timeoutInterval = lanProbeTimeout
+        do {
+            let (data, response) = try await makeLANProbeSession().data(for: request)
+            let httpResp = response as? HTTPURLResponse
+            let status = httpResp?.statusCode ?? 0
+            let contentLength = data.count
+            let body = String(data: data.prefix(200), encoding: .utf8) ?? "(non-utf8, \(contentLength) bytes)"
+            LogManager.shared.info(.network, "WatchVaultResolve: probe \(url)/health -> HTTP \(status), \(contentLength) bytes, body=\(body)")
+            if status != 200 {
+                LogManager.shared.warning(.network, "WatchVaultResolve: probe \(url)/health non-200: HTTP \(status)")
+            }
+            return status == 200
+        } catch let error as NSError {
+            LogManager.shared.warning(.network, "WatchVaultResolve: probe \(url)/health FAILED — domain=\(error.domain), code=\(error.code), desc=\(error.localizedDescription)")
+            if let underlying = error.userInfo[NSUnderlyingErrorKey] as? NSError {
+                LogManager.shared.warning(.network, "WatchVaultResolve: probe underlying — domain=\(underlying.domain), code=\(underlying.code), desc=\(underlying.localizedDescription)")
+            }
+            if error.domain == NSURLErrorDomain {
+                switch error.code {
+                case NSURLErrorTimedOut:
+                    LogManager.shared.warning(.network, "WatchVaultResolve: probe \(url) — 连接超时 (timeout=\(self.lanProbeTimeout)s)")
+                case NSURLErrorCannotConnectToHost:
+                    LogManager.shared.warning(.network, "WatchVaultResolve: probe \(url) — 无法连接到主机")
+                case NSURLErrorNetworkConnectionLost:
+                    LogManager.shared.warning(.network, "WatchVaultResolve: probe \(url) — 网络连接中断")
+                case NSURLErrorNotConnectedToInternet:
+                    LogManager.shared.warning(.network, "WatchVaultResolve: probe \(url) — 设备无 Wi-Fi 连接（蜂窝无法访问局域网 IP）")
+                case NSURLErrorCannotFindHost:
+                    LogManager.shared.warning(.network, "WatchVaultResolve: probe \(url) — DNS 解析失败")
+                default:
+                    LogManager.shared.warning(.network, "WatchVaultResolve: probe \(url) — NSURLError code=\(error.code)")
+                }
+            }
+            return false
+        }
+    }
+
     /// 从 Router 获取 Vault endpoints 列表（含健康状态）
     func fetchVaultEndpoints() async throws -> [VaultEndpoint] {
         let token = try await ensureValidToken()

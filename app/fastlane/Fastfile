@@ -1,39 +1,115 @@
 default_platform(:ios)
 
 platform :ios do
+
   desc "Push a new beta build to TestFlight"
   lane :beta do
-    # 增加 build number
-    increment_build_number(
-      xcodeproj: "Hemory.xcodeproj"
-    )
-    
-    # 构建应用
-    build_app(
-      scheme: "Hemory",
-      export_method: "app-store",
-      output_directory: "./build",
-      output_name: "Hemory.ipa"
-    )
-    
-    # 上传到 TestFlight
-    upload_to_testflight(
-      skip_waiting_for_build_processing: true
-    )
+    setup_api_key_if_available
+
+    archive_and_export
+
+    upload_to_testflight_with_changelog
   end
 
   desc "Build only (no upload)"
   lane :build do
-    build_app(
-      scheme: "Hemory",
-      export_method: "app-store",
-      output_directory: "./build",
-      output_name: "Hemory.ipa"
-    )
+    archive_and_export
   end
 
-  desc "Sync certificates and profiles"
-  lane :sync_certs do
-    match(type: "appstore")
+  desc "Upload existing IPA to TestFlight"
+  lane :upload do
+    setup_api_key_if_available
+
+    upload_to_testflight_with_changelog
   end
+
+  private_lane :archive_and_export do
+    setup_api_key_if_available
+
+    get_provisioning_profile(
+      app_identifier: "com.hemory.app",
+      adhoc: false,
+      readonly: false,
+      skip_certificate_verification: true
+    )
+    get_provisioning_profile(
+      app_identifier: "com.hemory.app.watch",
+      adhoc: false,
+      readonly: false,
+      skip_certificate_verification: true
+    )
+    get_provisioning_profile(
+      app_identifier: "com.hemory.app.watch.widget",
+      adhoc: false,
+      readonly: false,
+      skip_certificate_verification: true
+    )
+    get_provisioning_profile(
+      app_identifier: "com.hemory.app.HemoryLiveActivity",
+      adhoc: false,
+      readonly: false,
+      skip_certificate_verification: true
+    )
+
+    xcargs_parts = ["-allowProvisioningUpdates"]
+    key_path = ENV["ASC_API_KEY_PATH"]
+    if key_path && File.exist?(key_path)
+      xcargs_parts += [
+        "-authenticationKeyPath '#{key_path}'",
+        "-authenticationKeyID '#{ENV["ASC_KEY_ID"]}'",
+        "-authenticationKeyIssuerID '#{ENV["ASC_ISSUER_ID"]}'"
+      ]
+    end
+
+    build_app(
+      scheme: "Hemory",
+      configuration: "Release",
+      export_method: "app-store",
+      output_directory: "./build",
+      output_name: "Hemory.ipa",
+      include_symbols: true,
+      xcargs: xcargs_parts.join(" "),
+      export_options: {
+        method: "app-store",
+        signingStyle: "automatic",
+        teamID: "KCS8N3QJ92"
+      }
+    )
+
+    UI.success("IPA exported to: ./build/Hemory.ipa")
+  end
+
+  private_lane :setup_api_key_if_available do
+    key_path = ENV["ASC_API_KEY_PATH"]
+    if key_path && File.exist?(key_path)
+      app_store_connect_api_key(
+        key_id: ENV["ASC_KEY_ID"],
+        issuer_id: ENV["ASC_ISSUER_ID"],
+        key_filepath: key_path
+      )
+    elsif ENV["ASC_KEY_ID"] && ENV["ASC_ISSUER_ID"] && ENV["ASC_KEY_CONTENT"]
+      app_store_connect_api_key(
+        key_id: ENV["ASC_KEY_ID"],
+        issuer_id: ENV["ASC_ISSUER_ID"],
+        key_content: ENV["ASC_KEY_CONTENT"],
+        is_key_content_base64: true
+      )
+    end
+  end
+
+  private_lane :upload_to_testflight_with_changelog do
+    options = {
+      ipa: "./build/Hemory.ipa",
+      skip_waiting_for_build_processing: true
+    }
+
+    changelog = ENV["TESTFLIGHT_CHANGELOG"].to_s.strip
+    unless changelog.empty?
+      options[:changelog] = changelog
+      UI.message("TestFlight 发布备注: #{changelog}")
+    end
+
+    upload_to_testflight(options)
+  end
+
 end

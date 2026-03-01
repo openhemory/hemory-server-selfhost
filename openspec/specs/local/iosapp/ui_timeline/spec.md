@@ -7,7 +7,9 @@ iOS App SHALL 提供每日时间线视图，展示当天所有录音会话在 24
 - **WHEN** 用户打开某日的时间线视图
 - **THEN** MUST 立即从本地缓存渲染时间线（如有缓存），避免白屏等待
 - **THEN** MUST 异步从服务端刷新最新数据，叠加更新到已渲染的时间线上
-- **THEN** MUST 在 24 小时时间轴上显示每个 segment 的覆盖区间（start_time 到 end_time）
+- **THEN** MUST 在 24 小时时间轴上显示每个 segment 的覆盖区间，严格按 `start_time` 到 `end_time` 对齐时间线
+- **THEN** 色块的 Y 偏移 MUST 由 `startDate` 的时/分/秒精确计算（含秒级精度），高度 MUST 由 `endDate - startDate` 的时间跨度决定，MUST NOT 使用 `durationMs`
+- **THEN** 跨午夜录音块（`CrossMidnightSegment`）MUST 从 00:00 开始，高度由 `endDate` 决定
 - **THEN** 有录音的时间段 MUST 以高亮色块标识，无录音的时间段为空白
 
 #### Scenario: 展示 segment 状态

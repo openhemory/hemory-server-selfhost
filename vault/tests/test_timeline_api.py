@@ -30,6 +30,21 @@ def client(tmp_path):
         cfg.router_jwks_url = ""
         cfg.session_validate_enabled = False
         cfg.registration_enabled = False
+        cfg.task_db_path = tmp_path / ".tasks.db"
+        cfg.max_concurrent_tasks_global = 100
+        cfg.max_tasks_per_user = 10
+        cfg.worker_heartbeat_timeout_s = 60
+        cfg.task_assignment_timeout_s = 1200
+        cfg.resource_profiles_order = ["cpu-only", "gpu-medium", "gpu-large"]
+        cfg.jobs_db_path = tmp_path / ".jobs.db"
+        cfg.max_concurrent_jobs_global = 100
+        cfg.max_jobs_per_user = 10
+        cfg.step_lease_timeout_s = 1200
+        cfg.azure_asr_max_concurrent = 5
+        cfg.azure_asr_circuit_breaker_threshold = 5
+        cfg.azure_asr_circuit_breaker_cooldown_s = 60
+        cfg.host = "0.0.0.0"
+        cfg.port = 8034
 
         app = create_app()
         yield TestClient(app), tmp_path

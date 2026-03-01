@@ -97,6 +97,7 @@ class BluetoothManager: NSObject, ObservableObject {
     @Published var isAutoReconnecting = false
     private var autoReconnectAttempts = 0
     private let maxAutoReconnectAttempts = 3
+    private var autoReconnectTask: Task<Void, Never>?
     
     // CoreBluetooth
     private var centralManager: CBCentralManager!
@@ -137,23 +138,28 @@ class BluetoothManager: NSObject, ObservableObject {
             return
         }
         
+        // 防止重复扫描
+        guard !isScanning else {
+            logManager.debug("Already scanning, skipping")
+            return
+        }
+        
         pendingScanRequest = false
         isScanning = true
         discoveredDevices.removeAll()
         
-        // 扫描所有设备，在 didDiscover 回调中按名称过滤
-        // 这与 hearme Flutter SDK 的行为一致
         centralManager.scanForPeripherals(
-            withServices: nil,  // 扫描所有设备
+            withServices: nil,
             options: [CBCentralManagerScanOptionAllowDuplicatesKey: false]
         )
         logManager.info("🔍 Started scanning for recording devices...")
         
         // 10秒后自动停止扫描
-        Task {
+        Task { [weak self] in
             try? await Task.sleep(for: .seconds(10))
-            if isScanning {
-                stopScanning()
+            guard let self = self else { return }
+            if self.isScanning {
+                self.stopScanning()
             }
         }
     }
@@ -194,10 +200,17 @@ class BluetoothManager: NSObject, ObservableObject {
     func disconnect() {
         guard let peripheral = connectedPeripheral else { return }
         logManager.info("Disconnecting from device")
+        
+        // 取消自动重连
+        autoReconnectTask?.cancel()
+        autoReconnectTask = nil
+        isAutoReconnecting = false
+        
         centralManager.cancelPeripheralConnection(peripheral)
         connectedPeripheral = nil
         connectedDevice = nil
         remoteFiles.removeAll()
+        downloadBuffer = Data()
         // 清除特征引用
         commandCharacteristic = nil
         responseCharacteristic = nil
@@ -205,8 +218,19 @@ class BluetoothManager: NSObject, ObservableObject {
         fileCharacteristic = nil
     }
     
-    /// 尝试自动重连已保存的设备
+    /// 尝试自动重连已保存的设备（防重入，同一时间只允许一个重连流程）
     func tryAutoReconnect() {
+        // 防重入：如果已有重连任务在运行，直接跳过
+        guard autoReconnectTask == nil else {
+            logManager.debug("Auto-reconnect already in progress, skipping")
+            return
+        }
+        
+        guard connectedDevice == nil else {
+            logManager.debug("Already connected, skipping auto-reconnect")
+            return
+        }
+        
         guard let savedDevice = logManager.savedDevice,
               let deviceUUID = UUID(uuidString: savedDevice.id) else {
             logManager.debug("No saved device to reconnect")
@@ -217,41 +241,52 @@ class BluetoothManager: NSObject, ObservableObject {
         isAutoReconnecting = true
         autoReconnectAttempts = 0
         
-        // 开始扫描以找到设备
-        startScanning()
-        
-        // 监听扫描结果，找到匹配设备后连接
-        Task {
-            // 等待扫描完成或找到设备
-            for _ in 0..<20 { // 最多等待10秒
-                try? await Task.sleep(for: .milliseconds(500))
-                
-                if let device = discoveredDevices.first(where: { $0.id == deviceUUID }) {
-                    stopScanning()
-                    do {
-                        try await connect(to: device)
-                        _ = try await getDeviceStatus()
-                        logManager.info("✅ Auto-reconnect successful")
-                        isAutoReconnecting = false
-                        return
-                    } catch {
-                        logManager.error("Auto-reconnect failed: \(error.localizedDescription)")
-                    }
+        autoReconnectTask = Task { [weak self] in
+            defer {
+                Task { @MainActor [weak self] in
+                    self?.autoReconnectTask = nil
+                    self?.isAutoReconnecting = false
                 }
             }
             
-            stopScanning()
-            isAutoReconnecting = false
-            
-            // 重试
-            autoReconnectAttempts += 1
-            if autoReconnectAttempts < maxAutoReconnectAttempts {
-                logManager.info("Auto-reconnect attempt \(autoReconnectAttempts + 1)/\(maxAutoReconnectAttempts)")
-                try? await Task.sleep(for: .seconds(5))
-                tryAutoReconnect()
-            } else {
-                logManager.warning("Auto-reconnect failed after \(maxAutoReconnectAttempts) attempts")
+            for attempt in 0..<3 {
+                guard !Task.isCancelled else { return }
+                guard let self = self else { return }
+                
+                if attempt > 0 {
+                    self.logManager.info("Auto-reconnect attempt \(attempt + 1)/3")
+                    try? await Task.sleep(for: .seconds(5))
+                    guard !Task.isCancelled else { return }
+                }
+                
+                self.startScanning()
+                
+                // 等待扫描完成或找到设备（最多10秒）
+                for _ in 0..<20 {
+                    guard !Task.isCancelled else {
+                        self.stopScanning()
+                        return
+                    }
+                    try? await Task.sleep(for: .milliseconds(500))
+                    
+                    if let device = self.discoveredDevices.first(where: { $0.id == deviceUUID }) {
+                        self.stopScanning()
+                        do {
+                            try await self.connect(to: device)
+                            _ = try await self.getDeviceStatus()
+                            self.logManager.info("✅ Auto-reconnect successful")
+                            return
+                        } catch {
+                            self.logManager.error("Auto-reconnect failed: \(error.localizedDescription)")
+                            break
+                        }
+                    }
+                }
+                
+                self.stopScanning()
             }
+            
+            self?.logManager.warning("Auto-reconnect failed after 3 attempts")
         }
     }
     
@@ -386,6 +421,7 @@ class BluetoothManager: NSObject, ObservableObject {
                         guard let self = self else { return }
                         self.logManager.error("⏱️ Download timeout after 300s of inactivity")
                         self.fileDataHandler = nil
+                        self.downloadBuffer = Data()
                         self.downloadContinuation?.resume(throwing: BluetoothError.connectionTimeout)
                         self.downloadContinuation = nil
                     }
@@ -404,6 +440,7 @@ class BluetoothManager: NSObject, ObservableObject {
                     isCompleted = true
                     timeoutWorkItem?.cancel()
                     self.fileDataHandler = nil
+                    self.downloadBuffer = Data()
                     self.downloadContinuation?.resume(throwing: BluetoothError.fileNotFound)
                     self.downloadContinuation = nil
                     return
@@ -415,6 +452,7 @@ class BluetoothManager: NSObject, ObservableObject {
                     isCompleted = true
                     timeoutWorkItem?.cancel()
                     self.fileDataHandler = nil
+                    self.downloadBuffer = Data()
                     self.downloadContinuation?.resume(throwing: BluetoothError.transferInterrupted)
                     self.downloadContinuation = nil
                     return
@@ -475,6 +513,7 @@ class BluetoothManager: NSObject, ObservableObject {
     /// 取消当前下载
     func cancelDownload() {
         shouldCancelDownload = true
+        downloadBuffer = Data()
         logManager.info("Download cancelled by user")
     }
     
@@ -657,6 +696,7 @@ class BluetoothManager: NSObject, ObservableObject {
         try downloadBuffer.write(to: fileURL)
         
         logManager.info("File saved: \(fileURL.lastPathComponent), \(self.downloadBuffer.count) bytes")
+        downloadBuffer = Data()
         return fileURL
     }
 }
@@ -1152,24 +1192,10 @@ extension BluetoothManager: CBPeripheralDelegate {
     
     private func handleFileData(_ data: Data) {
         logManager.debug("📦 handleFileData: \(data.count) bytes - \(data.prefix(10).map { String(format: "%02x", $0) }.joined(separator: " "))")
-        // 使用新的文件数据处理回调
         if let handler = fileDataHandler {
             handler(data)
-        } else {
-            // 旧的处理逻辑（兼容）
-            downloadBuffer.append(data)
-            downloadProgress = Double(downloadBuffer.count) / Double(expectedFileSize)
-            
-            if downloadBuffer.count >= expectedFileSize {
-                do {
-                    let fileURL = try saveDownloadedFile()
-                    downloadContinuation?.resume(returning: fileURL)
-                } catch {
-                    downloadContinuation?.resume(throwing: error)
-                }
-                downloadContinuation = nil
-            }
         }
+        // 旧兼容路径已移除，避免双重累积
     }
 }
 

@@ -310,6 +310,26 @@ class TaskFetcher:
             logger.warning(f"Network error failing task {task_id}: {e}")
             return False
 
+    async def retry_task(self, task_id: str) -> dict:
+        """Request Vault to retry a failed task.
+
+        Args:
+            task_id: Task identifier
+
+        Returns:
+            Dict with status info from Vault
+
+        Raises:
+            httpx.HTTPStatusError: On HTTP error responses
+            httpx.RequestError: On network errors
+        """
+        url = f"{self.vault_url}/ingest/tasks/{task_id}/retry"
+        request = {"worker_id": self.worker_id}
+
+        response = await self.client.post(url, json=request)
+        response.raise_for_status()
+        return response.json()
+
     async def release_task(self, task_id: str) -> bool:
         """Release a claimed task back to pending state.
 

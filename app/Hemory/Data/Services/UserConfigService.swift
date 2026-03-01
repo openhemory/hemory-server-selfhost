@@ -59,7 +59,7 @@ actor UserConfigService {
     // MARK: - Vault Sync
     
     func syncFromVault() async {
-        guard let baseURL = await AuthManager.shared.getVaultEndpoint(),
+        guard let baseURL = await AuthManager.shared.resolveVaultURL(),
               let url = URL(string: "\(baseURL)/api/v1/user/config") else {
             logger.info("⚙️ [config] vault endpoint unavailable, skip sync")
             return
@@ -102,7 +102,7 @@ actor UserConfigService {
     }
     
     func syncToVault() async {
-        guard let baseURL = await AuthManager.shared.getVaultEndpoint(),
+        guard let baseURL = await AuthManager.shared.resolveVaultURL(),
               let url = URL(string: "\(baseURL)/api/v1/user/config") else {
             logger.info("⚙️ [config] vault endpoint unavailable, skip push")
             return

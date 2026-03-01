@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 
 import httpx
 from fastapi import FastAPI
+from fastapi.responses import JSONResponse
 
 from hemory_worker import __version__
 from hemory_worker.config import load_config
@@ -182,5 +183,29 @@ def create_app() -> FastAPI:
             "current_task": current[0] if current else None,
             "status": "processing" if current else "idle",
         }
+
+    @app.post("/tasks/{task_id:path}/retry")
+    async def retry_task(task_id: str) -> JSONResponse:
+        """Request Vault to retry a failed task."""
+        try:
+            result = await fetcher.retry_task(task_id)
+            return JSONResponse(
+                content={"status": "retried", "task_id": task_id, "detail": result}
+            )
+        except httpx.HTTPStatusError as e:
+            if e.response.status_code == 404:
+                return JSONResponse(
+                    status_code=404,
+                    content={"error": "task_not_found", "task_id": task_id},
+                )
+            return JSONResponse(
+                status_code=e.response.status_code,
+                content={"error": "vault_error", "task_id": task_id, "detail": str(e)},
+            )
+        except httpx.RequestError:
+            return JSONResponse(
+                status_code=502,
+                content={"error": "vault_unreachable", "task_id": task_id},
+            )
 
     return app

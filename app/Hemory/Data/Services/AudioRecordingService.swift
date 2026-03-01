@@ -2,13 +2,14 @@
 //  AudioRecordingService.swift
 //  Hemory
 //
-//  音频录制服务
+//  音频录制服务（已废弃，请使用 iPhoneRecordingViewModel）
 //
 
 import Foundation
 import AVFoundation
 import os.log
 
+@available(*, deprecated, message: "Use iPhoneRecordingViewModel instead")
 actor AudioRecordingService: NSObject {
     static let shared = AudioRecordingService()
     
@@ -116,8 +117,11 @@ actor AudioRecordingService: NSObject {
         formatter.dateFormat = "yyyy-MM-dd_HH-mm-ss"
         let filename = "recording_\(formatter.string(from: Date())).m4a"
         
-        let tempDir = FileManager.default.temporaryDirectory
-        return tempDir.appendingPathComponent(filename)
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
+        let dirName = UserDirectoryBindingService.shared.getCurrentUserDirectory()
+        let iphoneDir = docs.appendingPathComponent("Hemory/users/\(dirName)/audio/iphone", isDirectory: true)
+        try? FileManager.default.createDirectory(at: iphoneDir, withIntermediateDirectories: true)
+        return iphoneDir.appendingPathComponent(filename)
     }
 }
 

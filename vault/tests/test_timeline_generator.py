@@ -56,7 +56,7 @@ class TestGenerateBaseTimelineSegment:
         seg = generate_base_timeline_segment(backend, USER_ID, BASE_NAME)
         assert seg is not None
         assert seg.base_name == BASE_NAME
-        assert seg.start_time == "14:30:00"
+        assert seg.start_time == "2026-02-22T14:30:00Z"
         assert seg.duration_ms == 1800000
         assert seg.segment_count == 3
         assert seg.status == SegmentStatus.uploaded

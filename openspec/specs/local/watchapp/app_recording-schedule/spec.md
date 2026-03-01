@@ -30,8 +30,9 @@ Watch 端录音调度执行服务，根据 iPhone 同步过来的调度规则，
 - 7 天 × 最多 4 个/天 = 最多 28 个，在 watchOS 64 个上限内
 
 通知处理：
-- App 前台：`userNotificationCenter(_:willPresent:)` 拦截，直接调用 `handleScheduleTrigger(action:)`
-- 用户点击：`userNotificationCenter(_:didReceive:)` 唤醒 App 后调用 `handleScheduleTrigger(action:)`
+- App 前台：`userNotificationCenter(_:willPresent:)` 拦截，直接调用 `handleScheduleTrigger(action:)`，不显示 banner
+- 用户点击通知或操作按钮：`userNotificationCenter(_:didReceive:)` 直接发送 `.scheduledRecordingStart` / `.scheduledRecordingStop` 通知，绕过 `handleScheduleTrigger` 的防重和时段检查。用户点击是明确意图，不应被自动调度的 `hasFiredStartThisSession` 或 `isInActiveSlot` 拦截
+- 用户划掉通知（dismiss）：不触发任何操作
 
 **2. Background App Refresh（兜底）**
 

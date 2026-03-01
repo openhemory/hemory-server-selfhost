@@ -22,7 +22,7 @@ actor TimelineService: TimelineRepository {
     // MARK: - Vault URL
     
     private func vaultBaseURL() async -> String? {
-        await AuthManager.shared.getVaultEndpoint()
+        await AuthManager.shared.resolveVaultURL()
     }
     
     // MARK: - TimelineRepository

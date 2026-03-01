@@ -301,7 +301,7 @@ async def test_graceful_shutdown_completes_active_task():
     await asyncio.sleep(0.05)  # Let worker pick up task
 
     # Initiate shutdown while task is processing
-    queue._handle_shutdown_signal()
+    queue._shutting_down = True
     assert queue.is_shutting_down is True
 
     await queue.stop()
@@ -313,7 +313,7 @@ async def test_graceful_shutdown_completes_active_task():
 async def test_shutdown_rejects_new_tasks():
     """Test that new tasks are rejected during shutdown."""
     queue = TaskQueue(max_queue_size=5)
-    queue._handle_shutdown_signal()
+    queue._shutting_down = True
 
     task = _make_task()
     result = queue.enqueue(task)

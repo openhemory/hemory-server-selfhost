@@ -85,6 +85,21 @@ def client(tmp_path):
         cfg.router_jwks_url = ""
         cfg.session_validate_enabled = False
         cfg.registration_enabled = False
+        cfg.task_db_path = tmp_path / ".tasks.db"
+        cfg.max_concurrent_tasks_global = 100
+        cfg.max_tasks_per_user = 10
+        cfg.worker_heartbeat_timeout_s = 60
+        cfg.task_assignment_timeout_s = 1200
+        cfg.resource_profiles_order = ["cpu-only", "gpu-medium", "gpu-large"]
+        cfg.jobs_db_path = tmp_path / ".jobs.db"
+        cfg.max_concurrent_jobs_global = 100
+        cfg.max_jobs_per_user = 10
+        cfg.step_lease_timeout_s = 1200
+        cfg.azure_asr_max_concurrent = 5
+        cfg.azure_asr_circuit_breaker_threshold = 5
+        cfg.azure_asr_circuit_breaker_cooldown_s = 60
+        cfg.host = "0.0.0.0"
+        cfg.port = 8034
 
         app = create_app()
         yield TestClient(app), tmp_path
@@ -121,7 +136,7 @@ class TestE2EUploadFinalizeTranscription:
         seg = tl["segments"][0]
         assert seg["base_name"] == BASE_NAME
         assert seg["status"] == "uploaded"
-        assert seg["start_time"] == "14:30:00"
+        assert seg["start_time"] == "2026-02-22T14:30:00Z"
         assert seg["duration_ms"] > 0
         assert seg["conv_id"] is None
         assert seg["effective_duration_ms"] is None
@@ -208,9 +223,9 @@ class TestE2EUploadFinalizeTranscription:
         assert tl is not None
         assert len(tl["segments"]) == 2
         assert tl["segments"][0]["base_name"] == base1
-        assert tl["segments"][0]["start_time"] == "10:00:00"
+        assert tl["segments"][0]["start_time"] == "2026-02-22T10:00:00Z"
         assert tl["segments"][1]["base_name"] == base2
-        assert tl["segments"][1]["start_time"] == "16:00:00"
+        assert tl["segments"][1]["start_time"] == "2026-02-22T16:00:00Z"
 
 
 class TestE2ERebuildSingleDay:

@@ -17,6 +17,7 @@ struct SettingsView: View {
     @State private var showRecordingCardSettings = false
     @State private var showRecordingScheduleSettings = false
     @State private var showWatchLogs = false
+    @State private var showIPhoneLogs = false
     @State private var showMCPServerShare = false
     @State private var healthKitAvailable = HKHealthStore.isHealthDataAvailable()
     @State private var defaultWakeHour: Int = {
@@ -182,12 +183,16 @@ struct SettingsView: View {
                     
                     Divider().background(Color.hemoryGray800).padding(.horizontal, HemorySpacing.md)
                     
-                    SettingsRow(
-                        icon: "iphone",
-                        iconColor: .hemoryGreen,
-                        title: "iPhone",
-                        subtitle: "本机录音 🧪"
-                    )
+                    Button {
+                        showIPhoneLogs = true
+                    } label: {
+                        SettingsRow(
+                            icon: "iphone",
+                            iconColor: .hemoryGreen,
+                            title: "iPhone 日志",
+                            subtitle: iPhoneLogSubtitle
+                        )
+                    }
                     
                     Divider().background(Color.hemoryGray800).padding(.horizontal, HemorySpacing.md)
                     
@@ -212,6 +217,11 @@ struct SettingsView: View {
                 WatchLogListView()
             }
         }
+        .sheet(isPresented: $showIPhoneLogs) {
+            NavigationStack {
+                iPhoneLogListView()
+            }
+        }
     }
     
     private var watchLogSubtitle: String {
@@ -222,6 +232,11 @@ struct SettingsView: View {
             .filter({ $0.pathExtension == "log" }) else {
             return "暂无日志"
         }
+        return files.isEmpty ? "暂无日志" : "\(files.count) 份日志"
+    }
+    
+    private var iPhoneLogSubtitle: String {
+        let files = iPhoneLogger.shared.logFileURLs()
         return files.isEmpty ? "暂无日志" : "\(files.count) 份日志"
     }
     

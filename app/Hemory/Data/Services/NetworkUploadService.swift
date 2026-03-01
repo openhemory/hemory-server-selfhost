@@ -66,7 +66,7 @@ actor NetworkUploadService {
                         continuation.yield(progress)
                     }
                     
-                    let session = URLSession(configuration: .default, delegate: delegate, delegateQueue: nil)
+                    let session = URLSession(configuration: NetworkLogInterceptor.configuration(), delegate: delegate, delegateQueue: nil)
                     let (_, response) = try await session.upload(for: request, from: fileData)
                     
                     guard let httpResponse = response as? HTTPURLResponse,

@@ -58,6 +58,13 @@ actor AuthManager {
             cachedUser = try? keychain.getUserData()
             // nil = 迁移用户（从未持久化过），有有效 token 说明之前登录成功，视为已绑定
             isVaultBound = keychain.getVaultBound() ?? true
+        } else if let refreshToken = try? keychain.getRefreshToken(), !refreshToken.isEmpty {
+            // access token 过期但有 refresh token — 先恢复 session 状态，
+            // 实际请求时 ensureValidToken() 会自动续期
+            logger.info("Access token expired but refresh token available, restoring session for deferred refresh")
+            cachedAccessToken = try? keychain.getAccessToken() // 过期的，但先存着
+            cachedUser = try? keychain.getUserData()
+            isVaultBound = keychain.getVaultBound() ?? true
         } else {
             logger.info("No valid token on launch, requiring login")
             try? keychain.clearAuthTokens()
@@ -68,12 +75,16 @@ actor AuthManager {
     }
     
     func isAuthenticated() async -> Bool {
-        // 检查是否有有效的 access token（非空且未过期）
+        // 有效 access token
         if let token = cachedAccessToken, !isTokenExpired(token) {
             return true
         }
         if let token = try? keychain.getAccessToken(), !token.isEmpty, !isTokenExpired(token) {
             cachedAccessToken = token
+            return true
+        }
+        // access token 过期但有 refresh token — 视为已认证（会在请求时自动续期）
+        if let refreshToken = try? keychain.getRefreshToken(), !refreshToken.isEmpty {
             return true
         }
         return false
@@ -100,10 +111,82 @@ actor AuthManager {
             return token
         }
         
-        // 3. 无有效 token（或已过期），触发登出流程
-        // 本地 token 过期与 HTTP 401 效果一致：清空认证数据 + 通知 UI
+        // 3. access token 过期，尝试用 refresh token 续期
+        if let refreshToken = try? keychain.getRefreshToken(), !refreshToken.isEmpty {
+            logger.info("Access token expired, attempting refresh")
+            do {
+                let newToken = try await refreshAccessToken(refreshToken: refreshToken)
+                return newToken
+            } catch {
+                logger.warning("Token refresh failed: \(error.localizedDescription)")
+                // refresh 也失败了，走登出
+            }
+        }
+        
+        // 4. 无法续期，触发登出
         await handleUnauthorized()
         throw AuthError.notAuthenticated
+    }
+    
+    private func refreshAccessToken(refreshToken: String) async throws -> String {
+        let url = URL(string: "\(EnvironmentConfig.shared.apiEndpoint)/api/v1/auth/refresh")!
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.timeoutInterval = 10
+        
+        let body: [String: Any] = ["refresh_token": refreshToken]
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        
+        let (data, response) = try await URLSession.shared.data(for: request)
+        
+        guard let httpResponse = response as? HTTPURLResponse else {
+            throw AuthError.routerUnavailable
+        }
+        
+        guard (200...299).contains(httpResponse.statusCode) else {
+            logger.error("Token refresh HTTP \(httpResponse.statusCode)")
+            if httpResponse.statusCode == 401 {
+                // refresh token 无效/已过期/被撤销
+                throw AuthError.tokenExpired
+            }
+            throw AuthError.routerUnavailable
+        }
+        
+        let tokenResponse = try JSONDecoder().decode(TokenResponse.self, from: data)
+        
+        // 保存新的 access token + refresh token（rotation）
+        try keychain.saveAccessToken(tokenResponse.accessToken)
+        try keychain.saveRefreshToken(tokenResponse.refreshToken)
+        cachedAccessToken = tokenResponse.accessToken
+        
+        // 更新绑定状态和 vault endpoint
+        if let bound = tokenResponse.bound {
+            isVaultBound = bound
+            try? keychain.saveVaultBound(bound)
+        }
+        if let vaultEndpoint = tokenResponse.vaultEndpoint {
+            try? keychain.saveVaultEndpoint(vaultEndpoint)
+        }
+        
+        // 同步新 token 到 Watch
+        let accessToken = tokenResponse.accessToken
+        let newRefreshToken = tokenResponse.refreshToken
+        let userId = tokenResponse.userId
+        let vaultEndpoint = tokenResponse.vaultEndpoint
+        let bound = tokenResponse.bound
+        await MainActor.run {
+            WatchConnectivityService.shared.syncTokensToWatch(
+                accessToken: accessToken,
+                refreshToken: newRefreshToken,
+                userId: userId,
+                vaultEndpoint: vaultEndpoint,
+                bound: bound
+            )
+        }
+        
+        logger.info("Token refreshed successfully")
+        return tokenResponse.accessToken
     }
     
     func signInWithApple(credential: ASAuthorizationAppleIDCredential) async throws -> User {
@@ -153,8 +236,9 @@ actor AuthManager {
             throw AuthError.routerUnavailable
         }
         
-        // 保存 access token 到 Keychain（不再存储 refresh token）
+        // 保存 access token + refresh token 到 Keychain
         try keychain.saveAccessToken(response.accessToken)
+        try keychain.saveRefreshToken(response.refreshToken)
         cachedAccessToken = response.accessToken
         
         // 解析绑定状态
@@ -247,6 +331,25 @@ actor AuthManager {
     
     // MARK: - Vault Endpoint
     
+    enum VaultEndpointType: String, Codable {
+        case tunnel = "tunnel"
+        case lan = "lan"
+        case loopback = "loopback"
+        var priority: Int {
+            switch self {
+            case .lan: return 0
+            case .tunnel: return 1
+            case .loopback: return 2
+            }
+        }
+    }
+
+    struct VaultEndpoint: Codable {
+        let url: String
+        let type: VaultEndpointType
+        let healthy: Bool?
+    }
+
     /// 获取 Vault API 地址（从 Keychain 缓存读取）
     /// 已绑定用户无缓存时返回 nil（防止数据误投到默认 Vault）
     /// 未绑定用户无缓存时返回默认地址
@@ -258,6 +361,200 @@ actor AuthManager {
             return nil
         }
         return "https://hemory.net"
+    }
+
+    // MARK: - Vault URL Resolution (LAN 优先)
+
+    private var resolvedVaultURL: String?
+    private var resolvedURLExpiry: Date?
+    private let resolvedURLTTL: TimeInterval = 120
+    private let lanProbeTimeout: TimeInterval = 2.0
+    private var cachedEndpoints: [VaultEndpoint] = []
+    private var endpointsFetchedAt: Date?
+    private let endpointsCacheTTL: TimeInterval = 300
+
+    /// 记录当前 resolved URL 是否为 LAN 地址
+    private var resolvedIsLAN: Bool = false
+
+    /// 解析 Vault URL：每次重新连接时刷新 endpoints，LAN 优先探测
+    /// 所有需要 vault URL 的消费者统一调用此方法
+    func resolveVaultURL(forceRefresh: Bool = false) async -> String? {
+        // 1. 缓存有效且非强制刷新时：
+        //    - 如果缓存的是 LAN 地址，直接返回
+        //    - 如果缓存的是 tunnel，仍然尝试 LAN 探测（LAN 优先策略）
+        if !forceRefresh,
+           let resolved = resolvedVaultURL,
+           let expiry = resolvedURLExpiry, Date() < expiry {
+            if resolvedIsLAN {
+                let remaining = Int(expiry.timeIntervalSinceNow)
+                logger.info("VaultResolve: cache hit (LAN) → \(resolved) (expires in \(remaining)s)")
+                return resolved
+            }
+            // 缓存的是 tunnel，尝试升级到 LAN
+            logger.info("VaultResolve: cached tunnel \(resolved), probing LAN for upgrade...")
+        }
+
+        // 2. 刷新 endpoints（过期或强制刷新时）
+        if forceRefresh || cachedEndpoints.isEmpty ||
+           endpointsFetchedAt == nil ||
+           Date().timeIntervalSince(endpointsFetchedAt!) > endpointsCacheTTL {
+            do {
+                cachedEndpoints = try await fetchVaultEndpoints()
+                endpointsFetchedAt = Date()
+                let types = cachedEndpoints.map { "\($0.type.rawValue)=\($0.url)" }.joined(separator: ", ")
+                logger.info("VaultResolve: fetched endpoints [\(types)]")
+            } catch {
+                logger.warning("VaultResolve: fetch endpoints failed: \(error.localizedDescription)")
+                if isVaultBound {
+                    return nil
+                }
+                return getVaultEndpoint()
+            }
+        }
+
+        // 3. 按优先级排序：LAN > tunnel > loopback
+        let sorted = cachedEndpoints.sorted { $0.type.priority < $1.type.priority }
+
+        // 4. 尝试 LAN 地址（快速探测）
+        for ep in sorted where ep.type == .lan {
+            if await probeLAN(url: ep.url) {
+                resolvedVaultURL = ep.url
+                resolvedURLExpiry = Date().addingTimeInterval(resolvedURLTTL)
+                resolvedIsLAN = true
+                logger.info("VaultResolve: using LAN \(ep.url)")
+                return ep.url
+            }
+            logger.info("VaultResolve: LAN unreachable \(ep.url)")
+        }
+
+        // 5. Tunnel fallback
+        if let tunnel = sorted.first(where: { $0.type == .tunnel }) {
+            resolvedVaultURL = tunnel.url
+            resolvedURLExpiry = Date().addingTimeInterval(resolvedURLTTL)
+            resolvedIsLAN = false
+            logger.info("VaultResolve: using tunnel \(tunnel.url)")
+            return tunnel.url
+        }
+
+        // 6. 已绑定用户无可用 endpoint
+        if isVaultBound {
+            logger.warning("VaultResolve: bound user no available endpoint")
+            return nil
+        }
+
+        // 7. 未绑定用户 fallback
+        let fallback = getVaultEndpoint()
+        if let fb = fallback {
+            resolvedVaultURL = fb
+            resolvedURLExpiry = Date().addingTimeInterval(resolvedURLTTL)
+            resolvedIsLAN = false
+        }
+        return fallback
+    }
+
+    /// 清除 resolved URL 缓存，下次调用 resolveVaultURL 时重新探测
+    func invalidateVaultURL() {
+        logger.info("VaultResolve: invalidateVaultURL called (was: \(self.resolvedVaultURL ?? "nil"), isLAN: \(self.resolvedIsLAN))")
+        resolvedVaultURL = nil
+        resolvedURLExpiry = nil
+        resolvedIsLAN = false
+    }
+
+    /// 完全重置 vault URL 解析状态（网络切换、Wi-Fi 变更时调用）
+    func resetVaultResolution() {
+        logger.info("VaultResolve: resetVaultResolution called (was: \(self.resolvedVaultURL ?? "nil"), isLAN: \(self.resolvedIsLAN), endpoints: \(self.cachedEndpoints.count))")
+        resolvedVaultURL = nil
+        resolvedURLExpiry = nil
+        resolvedIsLAN = false
+        cachedEndpoints = []
+        endpointsFetchedAt = nil
+    }
+
+    /// LAN 探测专用 URLSession 配置：强制走 Wi-Fi 接口，禁止蜂窝
+    private func makeLANProbeSession() -> URLSession {
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = lanProbeTimeout
+        config.allowsCellularAccess = false
+        config.allowsExpensiveNetworkAccess = false
+        config.allowsConstrainedNetworkAccess = false
+        config.waitsForConnectivity = false
+        return URLSession(configuration: config)
+    }
+
+    private func probeLAN(url: String) async -> Bool {
+        guard let healthURL = URL(string: "\(url)/health") else {
+            logger.warning("VaultResolve: probeLAN invalid URL: \(url)/health")
+            return false
+        }
+        var request = URLRequest(url: healthURL)
+        request.httpMethod = "GET"
+        request.timeoutInterval = lanProbeTimeout
+        do {
+            let (data, response) = try await makeLANProbeSession().data(for: request)
+            let httpResp = response as? HTTPURLResponse
+            let status = httpResp?.statusCode ?? 0
+            let contentLength = data.count
+            let contentType = httpResp?.value(forHTTPHeaderField: "Content-Type") ?? "unknown"
+            let body = String(data: data.prefix(200), encoding: .utf8) ?? "(non-utf8, \(contentLength) bytes)"
+            logger.info("VaultResolve: probe \(url)/health -> HTTP \(status), \(contentLength) bytes, type=\(contentType), body=\(body)")
+            if status != 200 {
+                logger.warning("VaultResolve: probe \(url)/health non-200: HTTP \(status)")
+            }
+            return status == 200
+        } catch let error as NSError {
+            logger.warning("VaultResolve: probe \(url)/health FAILED — domain=\(error.domain), code=\(error.code), desc=\(error.localizedDescription)")
+            if let underlying = error.userInfo[NSUnderlyingErrorKey] as? NSError {
+                logger.warning("VaultResolve: probe underlying — domain=\(underlying.domain), code=\(underlying.code), desc=\(underlying.localizedDescription)")
+            }
+            if error.domain == NSURLErrorDomain {
+                switch error.code {
+                case NSURLErrorTimedOut:
+                    logger.warning("VaultResolve: probe \(url) — 连接超时 (timeout=\(self.lanProbeTimeout)s)")
+                case NSURLErrorCannotConnectToHost:
+                    logger.warning("VaultResolve: probe \(url) — 无法连接到主机（端口未监听或被拒绝）")
+                case NSURLErrorNetworkConnectionLost:
+                    logger.warning("VaultResolve: probe \(url) — 网络连接中断")
+                case NSURLErrorNotConnectedToInternet:
+                    logger.warning("VaultResolve: probe \(url) — 设备无 Wi-Fi 连接（蜂窝无法访问局域网 IP）")
+                case NSURLErrorCannotFindHost:
+                    logger.warning("VaultResolve: probe \(url) — DNS 解析失败")
+                case NSURLErrorSecureConnectionFailed:
+                    logger.warning("VaultResolve: probe \(url) — TLS/SSL 连接失败（HTTP 访问 HTTPS 端口？）")
+                default:
+                    logger.warning("VaultResolve: probe \(url) — NSURLError code=\(error.code)")
+                }
+            }
+            return false
+        }
+    }
+
+    /// 从 Router 获取 Vault endpoints 列表（含健康状态）
+    func fetchVaultEndpoints() async throws -> [VaultEndpoint] {
+        let token = try await ensureValidToken()
+        let urlString = "\(EnvironmentConfig.shared.apiEndpoint)/api/v1/auth/session/vault-endpoint"
+        let url = URL(string: urlString)!
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.timeoutInterval = 10
+
+        let (data, response) = try await URLSession.shared.data(for: request)
+        let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard statusCode == 200 else {
+            throw NSError(domain: "AuthManager", code: statusCode, userInfo: [
+                NSLocalizedDescriptionKey: "Failed to fetch vault endpoints: HTTP \(statusCode)"
+            ])
+        }
+
+        struct VaultEndpointListResponse: Codable {
+            let vaultId: String?
+            let endpoints: [VaultEndpoint]
+            let registeredAt: String?
+            let fallbackUrl: String
+        }
+
+        let resp = try JSONDecoder().decode(VaultEndpointListResponse.self, from: data)
+        return resp.endpoints
     }
     
     // MARK: - Backend API Calls

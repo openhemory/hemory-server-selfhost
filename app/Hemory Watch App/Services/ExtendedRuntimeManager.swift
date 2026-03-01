@@ -37,14 +37,16 @@ class ExtendedRuntimeManager: NSObject, ObservableObject {
     
     /// 启动后台会话
     /// Physical Therapy 类型：后台运行，1 小时限制
-    func startSession() {
-        if sessionState == .running {
+    /// force=true 时强制续期（用于 onSessionWillExpire 场景，旧 session 即将过期需要立即创建新的）
+    func startSession(force: Bool = false) {
+        if !force && sessionState == .running {
             LogManager.shared.debug(.runtime, "ExtendedRuntimeManager: startSession skipped - session already running")
             return
         }
         
         if session != nil {
-            LogManager.shared.debug(.runtime, "ExtendedRuntimeManager: startSession - invalidating existing session before creating new one")
+            let oldState = session?.state.rawValue ?? -1
+            LogManager.shared.debug(.runtime, "ExtendedRuntimeManager: startSession(force=\(force)) - invalidating existing session (state=\(oldState)) before creating new one")
             session?.invalidate()
             session = nil
         }
@@ -54,7 +56,7 @@ class ExtendedRuntimeManager: NSObject, ObservableObject {
         session?.delegate = self
         session?.start()
         
-        LogManager.shared.info(.runtime, "ExtendedRuntimeManager: startSession - starting physical-therapy session (1hr background limit)")
+        LogManager.shared.info(.runtime, "ExtendedRuntimeManager: startSession(force=\(force)) - starting physical-therapy session (1hr background limit)")
     }
     
     /// 停止后台会话
@@ -89,6 +91,11 @@ extension ExtendedRuntimeManager: WKExtendedRuntimeSessionDelegate {
     
     func extendedRuntimeSessionDidStart(_ extendedRuntimeSession: WKExtendedRuntimeSession) {
         DispatchQueue.main.async {
+            // 只处理当前 session 的回调
+            guard extendedRuntimeSession === self.session else {
+                LogManager.shared.debug(.runtime, "ExtendedRuntimeManager: ignoring didStart for old session")
+                return
+            }
             self.isSessionActive = true
             self.sessionState = .running
             LogManager.shared.info(.runtime, "ExtendedRuntimeManager: session started - background recording enabled")
@@ -109,10 +116,6 @@ extension ExtendedRuntimeManager: WKExtendedRuntimeSessionDelegate {
                                  didInvalidateWith reason: WKExtendedRuntimeSessionInvalidationReason,
                                  error: Error?) {
         DispatchQueue.main.async {
-            self.isSessionActive = false
-            self.sessionState = .invalid
-            self.session = nil
-            
             let reasonString: String
             switch reason {
             case .none:
@@ -131,11 +134,20 @@ extension ExtendedRuntimeManager: WKExtendedRuntimeSessionDelegate {
                 reasonString = "unknown(\(reason.rawValue))"
             }
             
-            let errorDesc = error?.localizedDescription ?? "none"
-            LogManager.shared.warning(.runtime, "ExtendedRuntimeManager: session ended - reason=\(reasonString), error=\(errorDesc)")
+            let errorDesc = error.map { "\($0.localizedDescription) (domain=\(($0 as NSError).domain), code=\(($0 as NSError).code))" } ?? "none"
+            LogManager.shared.warning(.runtime, "ExtendedRuntimeManager: session INVALIDATED - reason=\(reasonString)(rawValue=\(reason.rawValue)), error=\(errorDesc)")
             
-            // Notify callback
-            self.onSessionDidEnd?(error)
+            // 只有当失效的 session 是当前 session 时才清理状态
+            // 避免 force 续期时旧 session 的回调覆盖新 session
+            if extendedRuntimeSession === self.session || self.session == nil {
+                self.isSessionActive = false
+                self.sessionState = .invalid
+                self.session = nil
+                // Notify callback
+                self.onSessionDidEnd?(error)
+            } else {
+                LogManager.shared.info(.runtime, "ExtendedRuntimeManager: ignoring invalidation of old session (new session already active)")
+            }
         }
     }
 }

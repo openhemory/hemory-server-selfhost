@@ -316,15 +316,16 @@ class RecordingCardSyncService: ObservableObject {
         let deviceId = bluetoothManager.connectedDevice?.id.uuidString ?? "unknown"
         let shortDeviceId = String(deviceId.prefix(8))
         
-        // 创建目标目录: Documents/record/{deviceId}/
+        // 创建目标目录: Documents/Hemory/users/<user>/audio/{deviceId}/
         let documentsDir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
-        let recordDir = documentsDir.appendingPathComponent("record", isDirectory: true)
-        let deviceDir = recordDir.appendingPathComponent(shortDeviceId, isDirectory: true)
+        let dirName = UserDirectoryBindingService.shared.getCurrentUserDirectory()
+        let audioDir = documentsDir.appendingPathComponent("Hemory/users/\(dirName)/audio", isDirectory: true)
+        let deviceDir = audioDir.appendingPathComponent(shortDeviceId, isDirectory: true)
         
         // 确保目录存在
         try FileManager.default.createDirectory(at: deviceDir, withIntermediateDirectories: true)
         
-        // 目标文件路径: record/{deviceId}/{原始文件名}
+        // 目标文件路径: audio/{deviceId}/{原始文件名}
         let destURL = deviceDir.appendingPathComponent(filename)
         
         // 如果文件已存在，先删除

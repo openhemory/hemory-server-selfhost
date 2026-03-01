@@ -83,6 +83,18 @@ class AudioPlayerService: NSObject, ObservableObject {
     
     func load(url: URL) throws {
         logger.info("Loading audio: \(url.lastPathComponent)")
+        print("[AudioPlayerService] load() called for: \(url.lastPathComponent)")
+        
+        do {
+            let session = AVAudioSession.sharedInstance()
+            print("[AudioPlayerService] current category: \(session.category.rawValue), mode: \(session.mode.rawValue)")
+            try session.setCategory(.playback, mode: .spokenAudio, options: [])
+            try session.setActive(true)
+            print("[AudioPlayerService] audio session set to .playback successfully")
+        } catch {
+            logger.error("Failed to set playback session: \(error.localizedDescription)")
+            print("[AudioPlayerService] ERROR setting audio session: \(error)")
+        }
         
         player = try AVAudioPlayer(contentsOf: url)
         player?.delegate = self
@@ -94,17 +106,24 @@ class AudioPlayerService: NSObject, ObservableObject {
         currentTime = 0
         progress = 0
         
+        print("[AudioPlayerService] loaded OK, duration=\(duration)")
         updateNowPlayingInfo()
     }
     
     func play() {
-        guard let player = player else { return }
+        guard let player = player else {
+            print("[AudioPlayerService] play() called but player is nil")
+            return
+        }
         player.rate = rate
-        player.play()
-        isPlaying = true
-        startProgressTimer()
+        let success = player.play()
+        isPlaying = success
+        print("[AudioPlayerService] play() result=\(success), isPlaying=\(isPlaying)")
+        if success {
+            startProgressTimer()
+        }
         updateNowPlayingInfo()
-        logger.info("Playback started")
+        logger.info("Playback started: \(success)")
     }
     
     func pause() {

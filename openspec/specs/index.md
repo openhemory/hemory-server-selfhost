@@ -47,6 +47,7 @@
 | `ui_conversation` | ui | 会话工作台、SRT 解析、时间轴播放 |
 | `app_task-queue` | app | 后台任务队列、断点续传 |
 | `inf_local-first` | inf | Local First 存储、iCloud 同步 |
+| `inf_bluetooth-manager` | inf | 蓝牙录音卡连接、自动重连防重入、文件下载内存管理 |
 | `int_calendar-link` | int | 日历联动、日程关联 |
 
 ### watchapp
@@ -122,7 +123,7 @@ sync.watch-phone-transfer
 
 | 端点 | Arch | Local | Domain |
 |------|------|-------|--------|
-| **iosapp** | iosapp | ui_conversation, app_task-queue, inf_local-first, int_calendar-link | transcription, sync, voiceprint, agent.*, auth |
+| **iosapp** | iosapp | ui_conversation, app_task-queue, app_iphone-recording, app_auth-lifecycle, inf_local-first, inf_bluetooth-manager, int_calendar-link | transcription, sync, voiceprint, agent.*, auth |
 | **watchapp** | watchapp | ui_aura, ui_playback, ui_recording-display-logic, ui_upload-status-display, app_background-recording, inf_file-management | sync |
 | **router** | router | inf_token-management, inf_sas-generation, ops_health | transcription, voiceprint, agent.*, auth |
 | **worker** | worker | dom_preprocess, dom_transcribe, dom_voiceprint, app_batch | transcription, voiceprint |

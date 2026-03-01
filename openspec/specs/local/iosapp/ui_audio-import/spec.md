@@ -26,6 +26,12 @@ iOS App SHALL 提供导入录音的 sheet 界面，允许用户设置时间范�
 - **THEN** 结束时间 MUST 始终大于开始时间
 - **THEN** 如果用户将开始时间调整到结束时间之后，MUST 自动将结束时间设为开始时间 + 1 小时
 
+#### Scenario: 文件名时间快捷设置
+- **WHEN** 用户选择的文件名中包含可识别的日期时间信息（通过 `FileNameDateParser` 解析）
+- **THEN** MUST 在时间选择器下方显示快捷按钮，格式为"使用文件名时间: yyyy-MM-dd HH:mm"
+- **THEN** 点击快捷按钮后 MUST 将开始时间设为解析出的时间，结束时间设为开始时间 + 1 小时
+- **THEN** MUST NOT 自动覆盖用户当前选中的时间，仅作为辅助选项供用户主动点击
+
 ### Requirement: 文件选择器
 iOS App 导入录音 sheet SHALL 支持通过系统文件选择器选择音视频文件。
 

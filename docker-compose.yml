@@ -22,10 +22,21 @@ services:
       context: ./worker
     ports:
       - "${WORKER_PORT:-8035}:8035"
+    volumes:
+      - ${VAULT_DATA_PATH:-~/.hemory/vault}:/data/vault:ro
     env_file:
       - .env.deploy
     environment:
       - HEMORY_WORKER_VAULT_URL=http://vault:8034
+      - HEMORY_WORKER_STORAGE_ROOT=/data/vault
     depends_on:
       - vault
     restart: unless-stopped
+    # GPU 部署时取消以下注释：
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: 1
+    #           capabilities: [gpu]

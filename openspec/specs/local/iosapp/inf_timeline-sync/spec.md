@@ -66,3 +66,10 @@ iOS App SHALL 在特定时机自动刷新时间线数据。
 #### Scenario: 上传完成后刷新
 - **WHEN** Watch App 上传音频完成（通过 WatchConnectivity 通知）
 - **THEN** MUST 自动刷新今天的时间线数据
+
+#### Scenario: 下拉刷新
+- **WHEN** 用户在时间线视图下拉触发刷新
+- **THEN** MUST 调用 `refreshTimeline()` 并行刷新时间线数据、健康数据和日历事件
+- **THEN** 时间线刷新 MUST 携带 `If-None-Match`（version）实现增量同步
+- **THEN** 健康数据和日历事件 MUST 使用 `forceRefresh: true` 跳过缓存
+- **THEN** `refreshTimeline()` MUST 递增 `loadGeneration` 以确保并发安全

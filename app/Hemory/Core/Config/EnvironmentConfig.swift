@@ -16,7 +16,7 @@ final class EnvironmentConfig {
         #if DEBUG
         return ProcessInfo.processInfo.environment["API_ENDPOINT"] ?? "https://hemory.net"
         #else
-        return "https://api.hemory.app"
+        return "https://hemory.net"
         #endif
     }
     

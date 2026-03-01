@@ -14,6 +14,7 @@ final class BackgroundTaskManager: Sendable {
     
     static let speechRecognitionTaskId = "com.hemory.speechRecognition"
     static let dataSyncTaskId = "com.hemory.dataSync"
+    static let audioUploadTaskId = "com.hemory.audioUpload"
     
     private let logger = Logger(subsystem: "app.hemory", category: "BackgroundTask")
     
@@ -34,6 +35,13 @@ final class BackgroundTaskManager: Sendable {
             using: nil
         ) { task in
             self.handleDataSyncTask(task as! BGAppRefreshTask)
+        }
+        
+        BGTaskScheduler.shared.register(
+            forTaskWithIdentifier: Self.audioUploadTaskId,
+            using: nil
+        ) { task in
+            self.handleAudioUploadTask(task as! BGProcessingTask)
         }
         
         logger.info("Background tasks registered")
@@ -63,6 +71,19 @@ final class BackgroundTaskManager: Sendable {
             logger.info("Data sync task scheduled")
         } catch {
             logger.error("Failed to schedule data sync task: \(error.localizedDescription)")
+        }
+    }
+    
+    func scheduleAudioUploadTask() {
+        let request = BGProcessingTaskRequest(identifier: Self.audioUploadTaskId)
+        request.requiresNetworkConnectivity = true
+        request.requiresExternalPower = false
+        
+        do {
+            try BGTaskScheduler.shared.submit(request)
+            logger.info("Audio upload task scheduled")
+        } catch {
+            logger.error("Failed to schedule audio upload task: \(error.localizedDescription)")
         }
     }
     
@@ -120,9 +141,33 @@ final class BackgroundTaskManager: Sendable {
         }
     }
     
+    private func handleAudioUploadTask(_ task: BGProcessingTask) {
+        logger.info("Handling audio upload background task")
+        
+        task.expirationHandler = {
+            task.setTaskCompleted(success: false)
+        }
+        
+        Task {
+            let hasPending = await MainActor.run { iPhoneVaultUploader.shared.pendingCount > 0 }
+            if hasPending {
+                await MainActor.run { iPhoneVaultUploader.shared.forceRetryAll() }
+                // Wait a bit for uploads to progress then complete
+                try? await Task.sleep(nanoseconds: 25_000_000_000) // 25s
+            }
+            task.setTaskCompleted(success: true)
+            scheduleAudioUploadTask()
+        }
+    }
+    
     // MARK: - App 生命周期
     
     func handleAppDidEnterBackground() {
+        // Schedule audio upload if pending
+        if iPhoneVaultUploader.shared.pendingCount > 0 {
+            scheduleAudioUploadTask()
+        }
+        
         Task {
             let tasks = await TaskQueueService.shared.getAllTasks()
             

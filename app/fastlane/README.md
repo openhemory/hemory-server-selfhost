@@ -31,13 +31,13 @@ Push a new beta build to TestFlight
 
 Build only (no upload)
 
-### ios sync_certs
+### ios upload
 
 ```sh
-[bundle exec] fastlane ios sync_certs
+[bundle exec] fastlane ios upload
 ```
 
-Sync certificates and profiles
+Upload existing IPA to TestFlight
 
 ----
 

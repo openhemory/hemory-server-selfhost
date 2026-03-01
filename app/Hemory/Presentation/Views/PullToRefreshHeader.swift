@@ -38,6 +38,8 @@ struct ScrollOffsetObserver: UIViewRepresentable {
         weak var scrollView: UIScrollView?
         var offsetObservation: NSKeyValueObservation?
         var draggingObservation: NSKeyValueObservation?
+        var trackingObservation: NSKeyValueObservation?
+        private var wasDragging = false
         
         init(pullOffset: Binding<CGFloat>, isDragging: Binding<Bool>) {
             _pullOffset = pullOffset
@@ -45,31 +47,43 @@ struct ScrollOffsetObserver: UIViewRepresentable {
         }
         
         func findAndObserve(from view: UIView) {
+            // 找第一个 UIScrollView（最近的祖先，即 SwiftUI ScrollView）
             var current = view.superview
             while let parent = current {
                 if let sv = parent as? UIScrollView {
                     scrollView = sv
-                    offsetObservation = sv.observe(\.contentOffset, options: [.new]) { [weak self] _, change in
+                    print("🔍 [ScrollObserver] found UIScrollView: \(type(of: sv)), bounces=\(sv.bounces)")
+                    
+                    offsetObservation = sv.observe(\.contentOffset, options: [.new]) { [weak self] scrollView, change in
                         guard let offset = change.newValue else { return }
+                        let insetTop = scrollView.adjustedContentInset.top
+                        let overscroll = max(0, -(offset.y + insetTop))
+                        let tracking = scrollView.isTracking
+                        let dragging = scrollView.isDragging
+                        
                         DispatchQueue.main.async {
-                            self?.pullOffset = max(0, -offset.y)
-                        }
-                    }
-                    draggingObservation = sv.observe(\.isDragging, options: [.new]) { [weak self] _, change in
-                        guard let dragging = change.newValue else { return }
-                        DispatchQueue.main.async {
-                            self?.isDragging = dragging
+                            self?.pullOffset = overscroll
+                            
+                            let fingerDown = tracking || dragging
+                            if let wasDragging = self?.wasDragging, wasDragging && !fingerDown {
+                                self?.isDragging = false
+                            } else if fingerDown && overscroll > 0 {
+                                self?.isDragging = true
+                            }
+                            self?.wasDragging = fingerDown
                         }
                     }
                     return
                 }
                 current = parent.superview
             }
+            print("⚠️ [ScrollObserver] UIScrollView NOT found in hierarchy")
         }
         
         deinit {
             offsetObservation?.invalidate()
             draggingObservation?.invalidate()
+            trackingObservation?.invalidate()
         }
     }
 }

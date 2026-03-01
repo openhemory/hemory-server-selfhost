@@ -16,129 +16,14 @@ import Network
 class VaultUploader: ObservableObject {
     static let shared = VaultUploader()
     
-    // MARK: - Vault 配置
+    // MARK: - Vault 配置（委托给 WatchAuthManager）
     
-    /// 缓存的 endpoint 列表（从 Router 获取）
-    private var cachedEndpoints: [WatchAuthManager.VaultEndpoint] = []
-    /// 上次刷新 endpoints 的时间
-    private var endpointsFetchedAt: Date?
-    /// endpoints 缓存有效期（5 分钟）
-    private let endpointsCacheTTL: TimeInterval = 300
-    /// 当前已验证可用的 vault URL（避免每次请求都探测）
-    private var resolvedVaultURL: String?
-    /// resolved URL 的过期时间
-    private var resolvedURLExpiry: Date?
-    /// resolved URL 有效期（2 分钟，LAN 环境可能变化）
-    private let resolvedURLTTL: TimeInterval = 120
-    /// LAN 健康探测超时（秒）
-    private let lanProbeTimeout: TimeInterval = 2.0
-    
-    /// 获取最优 Vault 地址：LAN 优先，失败 fallback 到 tunnel/默认
-    /// 返回 nil 表示已绑定但 Vault 离线，调用方应暂停上传（防止数据误发到默认 Vault）
     private func getVaultURL() async -> String? {
-        // 1. 如果 resolved URL 仍在有效期内，直接返回
-        if let resolved = resolvedVaultURL,
-           let expiry = resolvedURLExpiry,
-           Date() < expiry {
-            return resolved
-        }
-        
-        let isBound = await WatchAuthManager.shared.isBound
-        
-        // 2. 刷新 endpoints 缓存（如果过期）
-        if cachedEndpoints.isEmpty ||
-           endpointsFetchedAt == nil ||
-           Date().timeIntervalSince(endpointsFetchedAt!) > endpointsCacheTTL {
-            do {
-                cachedEndpoints = try await WatchAuthManager.shared.fetchVaultEndpoints()
-                endpointsFetchedAt = Date()
-                LogManager.shared.info(.network, "VaultUploader: refreshed endpoints cache, count=\(cachedEndpoints.count)")
-            } catch {
-                LogManager.shared.warning(.network, "VaultUploader: failed to fetch endpoints: \(error.localizedDescription)")
-                // 已绑定用户：Vault 离线时不 fallback，返回 nil 暂停上传
-                if isBound == true {
-                    LogManager.shared.warning(.network, "VaultUploader: bound user vault offline, pausing upload")
-                    return nil
-                }
-                guard let fallback = await WatchAuthManager.shared.getVaultEndpoint() else {
-                    LogManager.shared.warning(.network, "VaultUploader: no fallback endpoint available")
-                    return nil
-                }
-                resolvedVaultURL = fallback
-                resolvedURLExpiry = Date().addingTimeInterval(resolvedURLTTL)
-                LogManager.shared.info(.network, "VaultUploader: using fallback endpoint after fetch failure: \(fallback)")
-                return fallback
-            }
-        }
-        
-        // 3. 按优先级排序：LAN > tunnel > loopback
-        let sorted = cachedEndpoints.sorted { a, b in
-            a.type.priority < b.type.priority
-        }
-        
-        // 4. 尝试 LAN 地址（快速探测）
-        for ep in sorted where ep.type == .lan {
-            if await probeLAN(url: ep.url) {
-                resolvedVaultURL = ep.url
-                resolvedURLExpiry = Date().addingTimeInterval(resolvedURLTTL)
-                LogManager.shared.info(.network, "VaultUploader: using LAN endpoint: \(ep.url)")
-                return ep.url
-            }
-            LogManager.shared.info(.network, "VaultUploader: LAN endpoint unreachable: \(ep.url)")
-        }
-        
-        // 5. LAN 不可用，使用 tunnel 地址
-        if let tunnel = sorted.first(where: { $0.type == .tunnel }) {
-            resolvedVaultURL = tunnel.url
-            resolvedURLExpiry = Date().addingTimeInterval(resolvedURLTTL)
-            LogManager.shared.info(.network, "VaultUploader: using tunnel endpoint: \(tunnel.url)")
-            return tunnel.url
-        }
-        
-        // 6. 已绑定用户无可用 endpoint：返回 nil 暂停上传，防止数据误发
-        if isBound == true {
-            LogManager.shared.warning(.network, "VaultUploader: bound user has no available endpoints, pausing upload")
-            return nil
-        }
-        
-        // 7. 未绑定用户：fallback 到 Keychain 缓存或默认值
-        guard let fallback = await WatchAuthManager.shared.getVaultEndpoint() else {
-            LogManager.shared.warning(.network, "VaultUploader: no fallback endpoint available")
-            return nil
-        }
-        resolvedVaultURL = fallback
-        resolvedURLExpiry = Date().addingTimeInterval(resolvedURLTTL)
-        LogManager.shared.info(.network, "VaultUploader: using fallback endpoint: \(fallback)")
-        return fallback
+        await WatchAuthManager.shared.resolveVaultURL()
     }
-    
-    /// 快速探测 LAN endpoint 是否可达（GET /health，短超时）
-    private func probeLAN(url: String) async -> Bool {
-        guard let healthURL = URL(string: "\(url)/health") else {
-            LogManager.shared.warning(.network, "VaultUploader: probeLAN invalid URL: \(url)/health")
-            return false
-        }
-        var request = URLRequest(url: healthURL)
-        request.httpMethod = "GET"
-        request.timeoutInterval = lanProbeTimeout
-        
-        LogManager.shared.debug(.network, "VaultUploader: probeLAN GET \(healthURL.absoluteString) timeout=\(lanProbeTimeout)s")
-        
-        do {
-            let (data, response) = try await URLSession.shared.data(for: request)
-            let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
-            LogManager.shared.debug(.network, "VaultUploader: probeLAN \(healthURL.absoluteString) → HTTP \(statusCode), \(data.count) bytes")
-            return statusCode == 200
-        } catch {
-            LogManager.shared.debug(.network, "VaultUploader: probeLAN \(healthURL.absoluteString) failed: \(error.localizedDescription)")
-            return false
-        }
-    }
-    
-    /// 当上传失败时，清除 resolved URL 缓存，下次请求重新探测
+
     private func invalidateResolvedURL() {
-        resolvedVaultURL = nil
-        resolvedURLExpiry = nil
+        Task { await WatchAuthManager.shared.invalidateVaultURL() }
     }
     
     // MARK: - 上传状态
@@ -183,6 +68,9 @@ class VaultUploader: ObservableObject {
         var uploadId: String?       // Server-side upload session ID
         var uploadedChunks: Set<Int> = []  // Successfully uploaded chunk indices
         
+        // Finalize control: only the last segment of a session triggers /finalize
+        var isLastSegment: Bool = true
+        
         static let maxRetries = 10
         
         /// 去重 key
@@ -197,18 +85,20 @@ class VaultUploader: ObservableObject {
         enum CodingKeys: String, CodingKey {
             case id, userId, convId, segmentIndex, fileName, recordedAt
             case durationMs, source, createdAt, retryCount, lastAttemptAt
-            case uploadId, uploadedChunks
+            case uploadId, uploadedChunks, isLastSegment
         }
         
         init(id: UUID, userId: String, convId: String, segmentIndex: Int, fileName: String,
              recordedAt: String, durationMs: Int, source: String, createdAt: Date,
-             retryCount: Int, lastAttemptAt: Date?, uploadId: String? = nil, uploadedChunks: Set<Int> = []) {
+             retryCount: Int, lastAttemptAt: Date?, uploadId: String? = nil, uploadedChunks: Set<Int> = [],
+             isLastSegment: Bool = true) {
             self.id = id; self.userId = userId; self.convId = convId
             self.segmentIndex = segmentIndex; self.fileName = fileName
             self.recordedAt = recordedAt; self.durationMs = durationMs
             self.source = source; self.createdAt = createdAt
             self.retryCount = retryCount; self.lastAttemptAt = lastAttemptAt
             self.uploadId = uploadId; self.uploadedChunks = uploadedChunks
+            self.isLastSegment = isLastSegment
         }
         
         init(from decoder: Decoder) throws {
@@ -228,6 +118,7 @@ class VaultUploader: ObservableObject {
             // 新增字段，向后兼容
             uploadId = try c.decodeIfPresent(String.self, forKey: .uploadId)
             uploadedChunks = try c.decodeIfPresent(Set<Int>.self, forKey: .uploadedChunks) ?? []
+            isLastSegment = try c.decodeIfPresent(Bool.self, forKey: .isLastSegment) ?? true
         }
     }
     
@@ -336,7 +227,8 @@ class VaultUploader: ObservableObject {
         fileName: String,
         recordedAt: Date,
         durationMs: Int,
-        source: String = "watch"
+        source: String = "watch",
+        isLastSegment: Bool = true
     ) async {
         // 获取当前登录用户 ID
         guard let user = await WatchAuthManager.shared.getCurrentUser() else {
@@ -356,7 +248,8 @@ class VaultUploader: ObservableObject {
             source: source,
             createdAt: Date(),
             retryCount: 0,
-            lastAttemptAt: nil
+            lastAttemptAt: nil,
+            isLastSegment: isLastSegment
         )
         
         // 幂等去重
@@ -382,6 +275,42 @@ class VaultUploader: ObservableObject {
     /// 查询指定文件是否在待上传队列中
     func isUploadPending(fileName: String) -> Bool {
         pendingUploads.contains { $0.fileName == fileName }
+    }
+    
+    /// 显式 finalize 一个录音会话（中断后用户放弃恢复时调用）
+    /// 返回 true 表示服务端确认 finalize 成功（2xx 或 409 已 finalized）
+    @discardableResult
+    func finalizeSession(baseName: String) async -> Bool {
+        guard let token = try? await WatchAuthManager.shared.ensureValidToken(),
+              let user = await WatchAuthManager.shared.getCurrentUser(),
+              let vaultURL = await getVaultURL() else {
+            LogManager.shared.warning(.network, "VaultUploader: finalizeSession skipped — no token/user/vault")
+            return false
+        }
+        
+        LogManager.shared.info(.network, "VaultUploader: finalizeSession for \(baseName)...")
+        
+        do {
+            let (data, response) = try await jsonRequest(
+                url: "\(vaultURL)/ingest/audio/\(user.appleUserId)/\(baseName)/finalize",
+                method: "POST",
+                body: [:],
+                token: token
+            )
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            if status >= 200 && status < 300 || status == 409 {
+                // 409 = already finalized, idempotent
+                LogManager.shared.info(.network, "VaultUploader: finalizeSession OK for \(baseName) (HTTP \(status))")
+                return true
+            } else {
+                let body = String(data: data.prefix(200), encoding: .utf8) ?? ""
+                LogManager.shared.warning(.network, "VaultUploader: finalizeSession failed for \(baseName): HTTP \(status), \(body)")
+                return false
+            }
+        } catch {
+            LogManager.shared.warning(.network, "VaultUploader: finalizeSession error for \(baseName): \(error.localizedDescription)")
+            return false
+        }
     }
     
     /// 手动重新触发指定文件的上传
@@ -412,7 +341,8 @@ class VaultUploader: ObservableObject {
                     segmentIndex: recording.segmentIndex,
                     fileName: fileName,
                     recordedAt: recording.createdAt,
-                    durationMs: Int(recording.duration) * 1000
+                    durationMs: Int(recording.duration) * 1000,
+                    isLastSegment: true
                 )
             }
         }
@@ -494,14 +424,23 @@ class VaultUploader: ObservableObject {
         }
         var requeueItems: [RequeueItem] = []
         
+        // 需要补调 finalize 的 baseName 集合（确保服务端 JSON 也更新）
+        var baseNamesToFinalize: Set<String> = []
+        // 文件在服务端但本地未标记 uploaded 的录音（等 finalize 确认后再标记）
+        struct PendingConfirmItem {
+            let fileName: String
+            let baseName: String
+        }
+        var pendingConfirmItems: [PendingConfirmItem] = []
+        
         for recording in localRecordings {
             let onServer = serverFileNames.contains(recording.fileName)
             
             if onServer && recording.uploadStatus != .uploaded {
-                statusUpdates.append((fileName: recording.fileName, status: .uploaded))
-                fileNamesToRemoveFromQueue.insert(recording.fileName)
-                synced += 1
-                LogManager.shared.info(.network, "VaultUploader: sync → \(recording.fileName) marked uploaded")
+                // 先收集，等 finalize 确认后再标记 uploaded
+                pendingConfirmItems.append(PendingConfirmItem(fileName: recording.fileName, baseName: recording.baseName))
+                baseNamesToFinalize.insert(recording.baseName)
+                LogManager.shared.info(.network, "VaultUploader: sync → \(recording.fileName) on server, pending finalize confirmation")
                 
             } else if !onServer && recording.uploadStatus == .uploaded {
                 // re-enqueue 前检查文件是否存在且非空
@@ -547,6 +486,28 @@ class VaultUploader: ObservableObject {
             }
         }
         
+        // 先补调 finalize：确保服务端 JSON 从 uploading → pending
+        // 只有 finalize 成功的 baseName 才标记对应录音为 uploaded
+        var finalizedBaseNames: Set<String> = []
+        for baseName in baseNamesToFinalize {
+            let success = await finalizeSession(baseName: baseName)
+            if success {
+                finalizedBaseNames.insert(baseName)
+            }
+        }
+        
+        // 根据 finalize 结果，标记录音状态
+        for item in pendingConfirmItems {
+            if finalizedBaseNames.contains(item.baseName) {
+                statusUpdates.append((fileName: item.fileName, status: .uploaded))
+                fileNamesToRemoveFromQueue.insert(item.fileName)
+                synced += 1
+                LogManager.shared.info(.network, "VaultUploader: sync → \(item.fileName) finalize confirmed, marked uploaded")
+            } else {
+                LogManager.shared.warning(.network, "VaultUploader: sync → \(item.fileName) finalize failed, NOT marking uploaded")
+            }
+        }
+        
         // 批量更新录音状态（一次保存）
         if !statusUpdates.isEmpty {
             RecordingManager.shared.batchUpdateUploadStatus(statusUpdates)
@@ -561,18 +522,19 @@ class VaultUploader: ObservableObject {
             }
         }
         
-        // 批量入队（enqueueUpload 内部会逐个处理，但避免了循环中频繁 await）
+        // 批量入队（re-enqueue 时 isLastSegment=true，会话已结束需要 finalize）
         for item in requeueItems {
             await self.enqueueUpload(
                 convId: item.convId,
                 segmentIndex: item.segmentIndex,
                 fileName: item.fileName,
                 recordedAt: item.recordedAt,
-                durationMs: item.durationMs
+                durationMs: item.durationMs,
+                isLastSegment: true
             )
         }
         
-        LogManager.shared.info(.network, "VaultUploader: syncUploadStatus done — synced=\(synced), requeued=\(requeued)")
+        LogManager.shared.info(.network, "VaultUploader: syncUploadStatus done — synced=\(synced), requeued=\(requeued), finalized=\(finalizedBaseNames.count)/\(baseNamesToFinalize.count)")
         await MainActor.run {
             self.lastSyncTime = Date()
         }
@@ -671,13 +633,15 @@ class VaultUploader: ObservableObject {
                 self.isNetworkAvailable = nowAvailable
                 self.isWiFi = nowWiFi
                 
-                // 切回非计费网络时重置一次性蜂窝放行标志
+                // 切回非计费网络时重置一次性蜂窝放行标志 + 重置 vault URL 缓存
                 if !wasWiFi && nowWiFi {
                     self.allowCellularOnce = false
+                    Task { await WatchAuthManager.shared.resetVaultResolution() }
                 }
                 
                 if !wasAvailable && nowAvailable {
                     LogManager.shared.info(.network, "VaultUploader: network restored (wifi=\(nowWiFi)), resetting suspended uploads...")
+                    Task { await WatchAuthManager.shared.resetVaultResolution() }
                     
                     // 网络恢复时重置已暂停项的重试计数
                     var resetCount = 0
@@ -961,7 +925,7 @@ class VaultUploader: ObservableObject {
         
         Task {
             do {
-                try await uploadToVault(upload: upload, fileURL: fileURL)
+                let result = try await uploadToVault(upload: upload, fileURL: fileURL)
                 
                 await MainActor.run {
                     self.processingKeys.remove(key)
@@ -978,8 +942,16 @@ class VaultUploader: ObservableObject {
                     self.status = .success
                     LogManager.shared.info(.network, "VaultUploader: uploaded \(upload.deduplicationKey)")
                     
-                    // 更新录音状态为已上传
-                    RecordingManager.shared.updateUploadStatus(fileName: upload.fileName, status: .uploaded)
+                    // 只有服务端确认后才标记为已上传
+                    switch result {
+                    case .confirmed:
+                        RecordingManager.shared.updateUploadStatus(fileName: upload.fileName, status: .uploaded)
+                        LogManager.shared.info(.network, "VaultUploader: ✅ server confirmed complete+finalize, marked \(upload.fileName) as uploaded")
+                    case .chunkOnly:
+                        // 中间 segment：complete 成功但未 finalize，文件已在服务端，标记为 uploaded
+                        RecordingManager.shared.updateUploadStatus(fileName: upload.fileName, status: .uploaded)
+                        LogManager.shared.info(.network, "VaultUploader: ✅ chunk complete (intermediate segment), marked \(upload.fileName) as uploaded")
+                    }
                     
                     // 继续处理下一个
                     self.processNextItem()
@@ -1009,7 +981,14 @@ class VaultUploader: ObservableObject {
         case serverError(Int)              // 5xx (except 503 session validation)
     }
     
-    private func uploadToVault(upload: PendingUpload, fileURL: URL) async throws {
+    /// 上传结果：服务端确认的状态
+    enum UploadResult {
+        case confirmed   // 服务端确认 complete + finalize 均成功
+        case chunkOnly   // 仅 complete 成功（中间 segment，未 finalize）
+    }
+    
+    @discardableResult
+    private func uploadToVault(upload: PendingUpload, fileURL: URL) async throws -> UploadResult {
         // 获取 JWT token
         LogManager.shared.info(.network, "VaultUploader: [1/5] Getting JWT token for \(upload.fileName)...")
         var token: String
@@ -1272,6 +1251,7 @@ class VaultUploader: ObservableObject {
         let completeStatus = (completeResponse as? HTTPURLResponse)?.statusCode ?? 0
         LogManager.shared.debug(.network, "VaultUploader: [5/5] Complete response: HTTP \(completeStatus), \(completeData.count) bytes")
         
+        var completeResponseData = completeData
         if completeStatus == 401 {
             LogManager.shared.warning(.network, "VaultUploader: [5/5] Complete 401, refreshing token and retrying...")
             token = try await WatchAuthManager.shared.ensureValidToken(forceRefresh: true)
@@ -1288,14 +1268,33 @@ class VaultUploader: ObservableObject {
                 throw UploadError.authError
             }
             try handleHTTPStatus(retryStatus, data: retryData)
+            completeResponseData = retryData
         } else {
             try handleHTTPStatus(completeStatus, data: completeData)
         }
         
+        // 解析 /complete 响应，验证服务端确认状态
+        if let completeJSON = try? JSONSerialization.jsonObject(with: completeResponseData) as? [String: Any],
+           let serverStatus = completeJSON["status"] as? String {
+            guard serverStatus == "completed" else {
+                LogManager.shared.error(.network, "VaultUploader: [5/5] Server returned unexpected status: \(serverStatus)")
+                throw UploadError.networkError("Server complete status: \(serverStatus), expected 'completed'")
+            }
+            LogManager.shared.info(.network, "VaultUploader: [5/5] Server confirmed status=completed ✅")
+        } else {
+            LogManager.shared.warning(.network, "VaultUploader: [5/5] Could not parse complete response, treating as success")
+        }
+        
         LogManager.shared.info(.network, "VaultUploader: [5/5] Chunked upload SUCCESS ✅ (\(totalChunks) chunks, \(fileSize) bytes, crc32=\(fileCRC32Hex))")
         
-        // Step 4: Finalize upload to transition task to pending state
-        LogManager.shared.info(.network, "VaultUploader: [6/6] Finalizing upload for \(upload.fileName)...")
+        // Step 4: Finalize — only for the last segment of a session
+        // 中间 segment 上传完成只更新自己的 status，不触发 finalize
+        guard upload.isLastSegment else {
+            LogManager.shared.info(.network, "VaultUploader: [6/6] Skipping finalize (intermediate segment, isLastSegment=false)")
+            return .chunkOnly
+        }
+        
+        LogManager.shared.info(.network, "VaultUploader: [6/6] Finalizing upload for \(upload.fileName) (last segment)...")
         
         let (finalizeData, finalizeResponse) = try await jsonRequest(
             url: "\(vaultURL)/ingest/audio/\(user.appleUserId)/\(upload.baseName)/finalize",
@@ -1307,6 +1306,7 @@ class VaultUploader: ObservableObject {
         let finalizeStatus = (finalizeResponse as? HTTPURLResponse)?.statusCode ?? 0
         LogManager.shared.debug(.network, "VaultUploader: [6/6] Finalize response: HTTP \(finalizeStatus), \(finalizeData.count) bytes")
         
+        var finalizeResponseData = finalizeData
         if finalizeStatus == 401 {
             LogManager.shared.warning(.network, "VaultUploader: [6/6] Finalize 401, refreshing token and retrying...")
             token = try await WatchAuthManager.shared.ensureValidToken(forceRefresh: true)
@@ -1323,11 +1323,21 @@ class VaultUploader: ObservableObject {
                 throw UploadError.authError
             }
             try handleHTTPStatus(retryStatus, data: retryData)
+            finalizeResponseData = retryData
         } else {
             try handleHTTPStatus(finalizeStatus, data: finalizeData)
         }
         
+        // 解析 /finalize 响应，验证服务端确认
+        if let finalizeJSON = try? JSONSerialization.jsonObject(with: finalizeResponseData) as? [String: Any],
+           let message = finalizeJSON["message"] as? String {
+            LogManager.shared.info(.network, "VaultUploader: [6/6] Server finalize confirmed: \(message) ✅")
+        } else {
+            LogManager.shared.warning(.network, "VaultUploader: [6/6] Could not parse finalize response")
+        }
+        
         LogManager.shared.info(.network, "VaultUploader: [6/6] Upload finalized, task ready for Worker ✅")
+        return .confirmed
     }
     
     // MARK: - HTTP Helpers
