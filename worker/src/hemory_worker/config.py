@@ -15,7 +15,12 @@ class WorkerConfig(BaseSettings):
     All settings use the HEMORY_WORKER_ prefix.
     """
 
-    model_config = {"env_prefix": "HEMORY_WORKER_"}
+    model_config = {
+        "env_prefix": "HEMORY_WORKER_",
+        "env_file": ".env",
+        "env_file_encoding": "utf-8",
+        "extra": "ignore",
+    }
 
     # Vault connection
     vault_url: str = "http://127.0.0.1:8034"
@@ -38,6 +43,8 @@ class WorkerConfig(BaseSettings):
 
     # Audio processing
     vad_threshold: float = 0.5
+    vad_engine: str = "silero"  # "silero" or "ffmpeg"
+    preprocess_asr_backend: str = "apple"  # "apple" (more backends later)
     language: str = "auto"
     allow_cpu: bool = False
 
@@ -55,6 +62,8 @@ class WorkerConfig(BaseSettings):
         if self.temp_dir is None:
             import tempfile
             self.temp_dir = Path(tempfile.gettempdir()) / "hemory_worker"
+        else:
+            self.temp_dir = self.temp_dir.expanduser().resolve()
 
 
 def load_config() -> WorkerConfig:
