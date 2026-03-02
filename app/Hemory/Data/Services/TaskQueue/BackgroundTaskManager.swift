@@ -144,28 +144,57 @@ final class BackgroundTaskManager: Sendable {
     private func handleAudioUploadTask(_ task: BGProcessingTask) {
         logger.info("Handling audio upload background task")
         
-        task.expirationHandler = {
+        task.expirationHandler = { [self] in
+            logger.info("Audio upload background task expired")
             task.setTaskCompleted(success: false)
+            // 还有待上传项时重新调度
+            if iPhoneVaultUploader.shared.pendingCount > 0 {
+                scheduleAudioUploadTask()
+            }
         }
         
         Task {
             let hasPending = await MainActor.run { iPhoneVaultUploader.shared.pendingCount > 0 }
-            if hasPending {
-                await MainActor.run { iPhoneVaultUploader.shared.forceRetryAll() }
-                // Wait a bit for uploads to progress then complete
-                try? await Task.sleep(nanoseconds: 25_000_000_000) // 25s
+            guard hasPending else {
+                task.setTaskCompleted(success: true)
+                return
             }
+            
+            // 同步上传状态 + 触发队列
+            await iPhoneVaultUploader.shared.syncUploadStatus()
+            await MainActor.run { iPhoneVaultUploader.shared.forceRetryAll() }
+            
+            // 持续等待直到队列清空或 task 过期（expirationHandler 会触发）
+            while await MainActor.run(body: { iPhoneVaultUploader.shared.pendingCount > 0 && iPhoneVaultUploader.shared.isUploading }) {
+                try? await Task.sleep(nanoseconds: 5_000_000_000) // 每 5 秒检查一次
+            }
+            
             task.setTaskCompleted(success: true)
-            scheduleAudioUploadTask()
+            // 还有待上传项时继续调度
+            if iPhoneVaultUploader.shared.pendingCount > 0 {
+                scheduleAudioUploadTask()
+            }
         }
     }
     
     // MARK: - App 生命周期
     
     func handleAppDidEnterBackground() {
-        // Schedule audio upload if pending
+        // 立即触发上传队列（利用前台→后台过渡时间）
         if iPhoneVaultUploader.shared.pendingCount > 0 {
+            // 申请 UIBackgroundTask 延长执行时间（约 30 秒）
+            var bgTaskId: UIBackgroundTaskIdentifier = .invalid
+            bgTaskId = UIApplication.shared.beginBackgroundTask {
+                UIApplication.shared.endBackgroundTask(bgTaskId)
+            }
+            
+            iPhoneVaultUploader.shared.forceRetryAll()
             scheduleAudioUploadTask()
+            
+            // 延迟结束 background task，让上传尽可能多跑一会
+            DispatchQueue.main.asyncAfter(deadline: .now() + 25) {
+                UIApplication.shared.endBackgroundTask(bgTaskId)
+            }
         }
         
         Task {

@@ -568,6 +568,8 @@ class iPhoneVaultUploader: ObservableObject {
         if pendingUploads.isEmpty {
             stopNetworkMonitoring()
         } else {
+            // 还有待上传项时调度后台任务继续
+            BackgroundTaskManager.shared.scheduleAudioUploadTask()
             scheduleNextRetry()
         }
     }
