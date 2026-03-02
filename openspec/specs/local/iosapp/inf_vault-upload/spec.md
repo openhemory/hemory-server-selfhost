@@ -1,18 +1,33 @@
 ## ADDED Requirements
 
 ### Requirement: 分块上传（Chunked Upload）
-iPhoneVaultUploader SHALL 将音频文件分割为 512KB 的分块，通过 Vault chunked upload API（init → chunk → complete）逐块上传，每块附带 CRC32 校验值。
+iPhoneVaultUploader SHALL 根据当前 Vault 连接类型动态选择 chunk 大小，通过 Vault chunked upload API（init → chunk → complete）逐块上传，每块附带 CRC32 校验值。
+
+#### Scenario: LAN 连接使用 2MB chunk
+- **WHEN** AuthManager.isResolvedLAN 为 true（当前 Vault URL 为局域网地址）
+- **THEN** chunkSize MUST 为 2 * 1024 * 1024（2MB）
+- **THEN** 日志 MUST 输出 chunkSize 和连接类型（LAN）
+
+#### Scenario: WAN 连接使用 512KB chunk
+- **WHEN** AuthManager.isResolvedLAN 为 false（当前 Vault URL 为 tunnel 或 fallback）
+- **THEN** chunkSize MUST 为 512 * 1024（512KB）
+- **THEN** 日志 MUST 输出 chunkSize 和连接类型（WAN）
+
+#### Scenario: chunk 大小在上传开始时确定
+- **WHEN** uploadToVault() 开始执行
+- **THEN** MUST 在计算 totalChunks 前查询 isResolvedLAN 确定 chunkSize
+- **THEN** 同一文件的所有 chunk MUST 使用相同的 chunkSize（上传过程中不切换）
 
 #### Scenario: 正常分块上传
-- **WHEN** 音频文件大小超过 512KB
-- **THEN** 系统将文件分割为 512KB 的 chunk，依次调用 `/ingest/audio/init` 获取 upload_id，`/ingest/audio/chunk` 上传每个 chunk（附带 chunk_crc32），最后调用 `/ingest/audio/complete` 完成上传（附带 file_crc32）
+- **WHEN** 音频文件大小超过 chunkSize
+- **THEN** 系统将文件分割为对应大小的 chunk，依次调用 `/ingest/audio/init` 获取 upload_id，`/ingest/audio/chunk` 上传每个 chunk（附带 chunk_crc32），最后调用 `/ingest/audio/complete` 完成上传（附带 file_crc32）
 
 #### Scenario: 小文件上传
-- **WHEN** 音频文件小于等于 512KB
+- **WHEN** 音频文件小于等于 chunkSize
 - **THEN** 系统仍使用 chunked upload 流程（init → 1 chunk → complete），保持上传路径统一
 
 ### Requirement: 断点续传（Resume Upload）
-iPhoneVaultUploader SHALL 在每个 chunk 上传成功后，将 uploadId 和 uploadedChunks 集合持久化到队列文件，App 重启后从断点继续上传。持久化策略为每 3 个 chunk 或最后一个 chunk 时写入。
+iPhoneVaultUploader SHALL 在每个 chunk 上传成功后在内存中更新 uploadedChunks，每 5 个 chunk 或最后一个 chunk 时将 uploadId 和 uploadedChunks 集合持久化到队列文件并切换到 MainActor 更新 UI，App 重启后从断点继续上传。
 
 #### Scenario: App 被系统杀死后恢复
 - **WHEN** App 在上传过程中被系统终止，重新启动后加载队列
@@ -204,7 +219,7 @@ AuthManager SHALL 提供 VaultEndpointType 枚举（lan/tunnel/loopback，含 pr
 
 #### Scenario: 上传进行中
 - **WHEN** 正在上传某个文件的 chunks
-- **THEN** currentUploadFileName 为当前文件名，uploadProgress 按 uploadedChunks.count / totalChunks 计算，uploadSpeed 通过 iPhoneUploadProgressDelegate 的 URLSessionTaskDelegate 回调 + 已上传 chunk 数 * chunkSize / 耗时 计算
+- **THEN** currentUploadFileName 为当前文件名，uploadProgress 按 uploadedChunks.count / totalChunks 计算，uploadSpeed 通过已上传 chunk 数 * chunkSize / 耗时 计算，每 5 个 chunk 或最后一个 chunk 时更新
 
 #### Scenario: 上传空闲
 - **WHEN** 队列处理完毕或无网络
@@ -259,16 +274,31 @@ processQueue SHALL 通过 isProcessingQueue 互斥锁和 processingKeys 去重�
 - **WHEN** 上传返回 400/403/422 等不可恢复的客户端错误
 - **THEN** 将 retryCount 设为 maxRetries（标记为 failed），保留在队列中而非移除，避免 UI 误显示为已上传
 
-### Requirement: 后台上传支持
-系统 SHALL 注册 BGProcessingTask（com.hemory.audioUpload），App 进入后台时提交后台任务请求。
+### Requirement: 后台上传支持（三层策略）
+系统 SHALL 通过三层策略最大化后台上传能力。
 
-#### Scenario: App 进入后台
-- **WHEN** App 被用户切到后台且 pendingCount > 0
-- **THEN** BackgroundTaskManager 调用 scheduleAudioUploadTask() 提交 BGProcessingTaskRequest
+#### Scenario: 第一层 — UIBackgroundTask 过渡延长
+- **WHEN** App 进入后台（applicationDidEnterBackground）且 pendingCount > 0
+- **THEN** MUST 申请 UIBackgroundTask（约 30 秒执行时间）
+- **THEN** MUST 立即调用 forceRetryAll() 触发上传队列
+- **THEN** MUST 同时调用 scheduleAudioUploadTask() 提交 BGProcessingTaskRequest
+- **THEN** 25 秒后自动结束 UIBackgroundTask
 
-#### Scenario: BGTask 触发
-- **WHEN** 系统在后台唤醒 App 执行 BGProcessingTask
-- **THEN** 检查 pendingCount > 0 则调用 forceRetryAll()，等待 25 秒后完成任务
+#### Scenario: 第二层 — BGProcessingTask 持续上传
+- **WHEN** 系统在后台唤醒 App 执行 BGProcessingTask（com.hemory.audioUpload）
+- **THEN** MUST 先调用 syncUploadStatus() 同步服务端状态
+- **THEN** MUST 调用 forceRetryAll() 触发上传队列
+- **THEN** MUST 持续等待（每 5 秒轮询 pendingCount 和 isUploading）直到队列清空或 task 过期
+- **THEN** 无待上传项时直接完成，不重新调度
+
+#### Scenario: BGProcessingTask 过期自动重新调度
+- **WHEN** BGProcessingTask expirationHandler 被系统调用
+- **THEN** MUST 标记 task 完成（success: false）
+- **THEN** 若 pendingCount > 0，MUST 调用 scheduleAudioUploadTask() 重新调度下一次后台任务
+
+#### Scenario: 第三层 — finishProcessing 自动调度
+- **WHEN** 上传队列处理结束但仍有待上传项（pendingUploads 非空）
+- **THEN** MUST 调用 BackgroundTaskManager.scheduleAudioUploadTask() 确保后台继续上传
 
 #### Scenario: 上传速度格式化
 - **WHEN** 需要显示上传速度
