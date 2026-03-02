@@ -458,8 +458,9 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
         stopSafetyTimer()
         stopFileSizeTimer()  // 停止文件大小采样
         
-        // 停止 ExtendedRuntimeSession
+        // 停止录音 ExtendedRuntimeSession，改为启动上传 ExtendedRuntimeSession
         extendedRuntimeManager.stopSession()
+        VaultUploader.shared.startUploadRuntimeSession()
         audioRecorder?.stop()
         // 注意：不在这里重置 sessionBaseFileName / sessionSegmentIndex
         // 因为 audioRecorder.stop() 会触发 delegate 回调 → finalizeRecording()

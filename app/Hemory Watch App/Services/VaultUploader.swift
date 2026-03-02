@@ -12,6 +12,7 @@
 
 import Foundation
 import Network
+import WatchKit
 
 class VaultUploader: ObservableObject {
     static let shared = VaultUploader()
@@ -861,6 +862,7 @@ class VaultUploader: ObservableObject {
                 self.allowCellularOnce = false
                 self.status = .idle
                 self.stopNetworkMonitoring()
+                self.stopUploadRuntimeSession()
             }
             if Thread.isMainThread {
                 finish()
@@ -1555,6 +1557,53 @@ class VaultUploader: ObservableObject {
         }
     }
     
+    // MARK: - 后台上传支持
+    
+    /// 上传专用 ExtendedRuntimeSession — 录音结束后保持后台运行继续上传
+    private var uploadRuntimeSession: WKExtendedRuntimeSession?
+    
+    /// 启动上传 ExtendedRuntimeSession（最长 1 小时后台执行）
+    /// 仅在有待上传项且录音未进行时启动
+    func startUploadRuntimeSession() {
+        guard uploadRuntimeSession == nil || uploadRuntimeSession?.state != .running else {
+            LogManager.shared.debug(.network, "VaultUploader: upload runtime session already running")
+            return
+        }
+        guard !pendingUploads.isEmpty else {
+            LogManager.shared.debug(.network, "VaultUploader: no pending uploads, skip upload runtime session")
+            return
+        }
+        
+        uploadRuntimeSession?.invalidate()
+        uploadRuntimeSession = WKExtendedRuntimeSession()
+        uploadRuntimeSession?.delegate = UploadRuntimeDelegate.shared
+        uploadRuntimeSession?.start()
+        LogManager.shared.info(.network, "VaultUploader: starting upload ExtendedRuntimeSession")
+    }
+    
+    /// 停止上传 ExtendedRuntimeSession（队列清空时调用）
+    func stopUploadRuntimeSession() {
+        guard let session = uploadRuntimeSession, session.state == .running else { return }
+        session.invalidate()
+        uploadRuntimeSession = nil
+        LogManager.shared.info(.network, "VaultUploader: stopped upload ExtendedRuntimeSession")
+    }
+    
+    /// 注册后台刷新任务 — 系统会在合适时机唤醒 App 继续上传
+    func scheduleBackgroundUploadRefresh() {
+        let refreshDate = Date().addingTimeInterval(15 * 60) // 15 分钟后
+        WKApplication.shared().scheduleBackgroundRefresh(
+            withPreferredDate: refreshDate,
+            userInfo: ["type": "uploadQueue"] as NSDictionary
+        ) { error in
+            if let error = error {
+                LogManager.shared.error(.network, "VaultUploader: background upload refresh schedule failed: \(error.localizedDescription)")
+            } else {
+                LogManager.shared.info(.network, "VaultUploader: background upload refresh scheduled for \(refreshDate)")
+            }
+        }
+    }
+    
     // MARK: - 持久化
     
     private func loadPendingUploads() {
@@ -1659,5 +1708,34 @@ class UploadProgressDelegate: NSObject, URLSessionTaskDelegate {
         totalBytesExpectedToSend: Int64
     ) {
         onProgress(totalBytesSent, totalBytesExpectedToSend)
+    }
+}
+
+// MARK: - Upload ExtendedRuntimeSession Delegate
+
+class UploadRuntimeDelegate: NSObject, WKExtendedRuntimeSessionDelegate {
+    static let shared = UploadRuntimeDelegate()
+    
+    func extendedRuntimeSessionDidStart(_ extendedRuntimeSession: WKExtendedRuntimeSession) {
+        LogManager.shared.info(.network, "UploadRuntimeDelegate: session started — background upload enabled")
+        DispatchQueue.main.async {
+            VaultUploader.shared.forceRetryAll()
+        }
+    }
+    
+    func extendedRuntimeSessionWillExpire(_ extendedRuntimeSession: WKExtendedRuntimeSession) {
+        LogManager.shared.warning(.network, "UploadRuntimeDelegate: session will expire (~30s remaining)")
+    }
+    
+    func extendedRuntimeSession(_ extendedRuntimeSession: WKExtendedRuntimeSession,
+                                 didInvalidateWith reason: WKExtendedRuntimeSessionInvalidationReason,
+                                 error: Error?) {
+        LogManager.shared.info(.network, "UploadRuntimeDelegate: session invalidated — reason=\(reason.rawValue), error=\(error?.localizedDescription ?? "none")")
+        // 还有待上传项时注册后台刷新继续
+        DispatchQueue.main.async {
+            if !VaultUploader.shared.pendingUploads.isEmpty {
+                VaultUploader.shared.scheduleBackgroundUploadRefresh()
+            }
+        }
     }
 }

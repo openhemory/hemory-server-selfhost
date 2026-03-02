@@ -86,9 +86,20 @@ struct HemoryWatchApp: App {
                         }
                     }
                     
-                    // 离开前台时停止调度前台定时器
+                    // 离开前台时停止调度前台定时器 + 触发后台上传
                     if newPhase == .background || newPhase == .inactive {
                         RecordingScheduleService.shared.handleSceneInactive()
+                        
+                        // 进入后台时立即触发上传队列（利用系统给的短暂后台时间）
+                        if !VaultUploader.shared.pendingUploads.isEmpty {
+                            LogManager.shared.info(.app, "Scene background: triggering upload queue")
+                            VaultUploader.shared.forceRetryAll()
+                        }
+                        
+                        // 有待上传文件时注册后台刷新，系统会定期唤醒 App 继续上传
+                        if !VaultUploader.shared.pendingUploads.isEmpty {
+                            VaultUploader.shared.scheduleBackgroundUploadRefresh()
+                        }
                     }
                 }
                 .onAppear {
@@ -99,6 +110,21 @@ struct HemoryWatchApp: App {
             await MainActor.run {
                 LogManager.shared.info(.app, "Background app refresh triggered for recording schedule")
                 RecordingScheduleService.shared.handleBackgroundRefresh()
+            }
+        }
+        .backgroundTask(.appRefresh("uploadQueueRefresh")) {
+            LogManager.shared.info(.app, "Background app refresh triggered for upload queue")
+            guard await WatchAuthManager.shared.hasValidToken() else {
+                LogManager.shared.info(.app, "Background upload refresh skipped — no valid token")
+                return
+            }
+            await VaultUploader.shared.syncUploadStatus()
+            await MainActor.run {
+                VaultUploader.shared.forceRetryAll()
+                // 还有待上传项时继续注册下一次后台刷新
+                if !VaultUploader.shared.pendingUploads.isEmpty {
+                    VaultUploader.shared.scheduleBackgroundUploadRefresh()
+                }
             }
         }
     }

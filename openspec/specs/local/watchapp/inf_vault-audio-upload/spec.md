@@ -362,11 +362,55 @@ VaultUploader 和 RecordingManager 的 @Published 属性 MUST 在主线程上更
 - **THEN** 有记录被清理时 MUST 保存更新后的列表
 
 ### Requirement: chunk 上传进度持久化节流
-系统 SHOULD 减少 chunk 上传过程中的磁盘 I/O 频率，降低主线程压力。
+系统 SHOULD 减少 chunk 上传过程中的磁盘 I/O 和主线程切换频率，降低主线程压力。
 
-#### Scenario: 节流 savePendingUploads 调用
+#### Scenario: 节流 MainActor 切换和 savePendingUploads 调用
 - **WHEN** 分块上传过程中每个 chunk 完成
-- **THEN** SHOULD 每 3 个 chunk 或最后一个 chunk 时才调用 savePendingUploads()
+- **THEN** SHOULD 每 5 个 chunk 或最后一个 chunk 时才切换到 MainActor 更新 UI 和调用 savePendingUploads()
 - **THEN** MUST 始终在内存中更新 uploadedChunks（不受节流影响）
-- **THEN** MUST 始终更新 UI 进度（uploadProgress、uploadSpeed、status 不受节流影响）
-- **THEN** 断点续传时最多丢失 2 个 chunk 的进度（可接受）
+- **THEN** 断点续传时最多丢失 4 个 chunk 的进度（可接受）
+
+### Requirement: 动态 chunk 大小策略
+系统 SHALL 根据当前 Vault 连接类型（LAN/WAN）动态选择 chunk 大小，LAN 下使用更大的 chunk 以减少 HTTP 往返开销。
+
+#### Scenario: LAN 连接使用 2MB chunk
+- **WHEN** WatchAuthManager.isResolvedLAN 为 true（当前 Vault URL 为局域网地址）
+- **THEN** chunkSize MUST 为 2 * 1024 * 1024（2MB）
+- **THEN** 日志 MUST 输出 chunkSize 和连接类型（LAN）
+
+#### Scenario: WAN 连接使用 512KB chunk
+- **WHEN** WatchAuthManager.isResolvedLAN 为 false（当前 Vault URL 为 tunnel 或 fallback）
+- **THEN** chunkSize MUST 为 512 * 1024（512KB）
+- **THEN** 日志 MUST 输出 chunkSize 和连接类型（WAN）
+
+#### Scenario: chunk 大小在上传开始时确定
+- **WHEN** uploadToVault() 开始执行
+- **THEN** MUST 在计算 totalChunks 前查询 isResolvedLAN 确定 chunkSize
+- **THEN** 同一文件的所有 chunk MUST 使用相同的 chunkSize（上传过程中不切换）
+
+### Requirement: 后台上传支持
+系统 MUST 在 Apple watchOS 规范允许的范围内最大化后台上传能力，确保录音结束后即使用户不看屏幕也能继续上传。
+
+#### Scenario: 录音结束后启动上传 ExtendedRuntimeSession
+- **WHEN** 用户停止录音且有待上传文件
+- **THEN** MUST 停止录音 ExtendedRuntimeSession 后立即启动上传专用 ExtendedRuntimeSession
+- **THEN** 上传 ExtendedRuntimeSession 使用 physical-therapy 类型，支持最长 1 小时后台执行
+- **THEN** 上传 ExtendedRuntimeSession 启动后 MUST 立即调用 forceRetryAll() 开始上传
+- **THEN** 上传队列清空后 MUST 自动停止上传 ExtendedRuntimeSession
+
+#### Scenario: 进入后台时立即触发上传队列
+- **WHEN** App scenePhase 变为 .background 且有待上传文件
+- **THEN** MUST 立即调用 forceRetryAll() 触发上传队列处理
+- **THEN** MUST 注册 Background App Refresh（uploadQueueRefresh）以便系统后续唤醒继续上传
+
+#### Scenario: Background App Refresh 触发上传
+- **WHEN** 系统触发 uploadQueueRefresh Background App Refresh
+- **THEN** MUST 检查 JWT token 有效性
+- **THEN** MUST 调用 syncUploadStatus() 同步上传状态
+- **THEN** MUST 调用 forceRetryAll() 处理上传队列
+- **THEN** 仍有待上传项时 MUST 注册下一次 Background App Refresh（15 分钟后）
+
+#### Scenario: 上传 ExtendedRuntimeSession 过期后降级
+- **WHEN** 上传 ExtendedRuntimeSession 过期或被系统终止
+- **THEN** 仍有待上传项时 MUST 注册 Background App Refresh 继续上传
+- **THEN** MUST NOT 在 session 过期后尝试立即重启 session（避免系统限制）
