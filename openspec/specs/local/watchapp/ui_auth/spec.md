@@ -107,3 +107,22 @@ Watch App SHALL 根据认证状态决定功能可用性，实现三层权限控�
 - **THEN** App MUST 继续允许录音功能（第一层）
 - **THEN** 访问列表等功能时 MUST 再次提示登录（第二层）
 - **THEN** 访问云端功能时 MUST 再次提示登录（第三层）
+
+### Requirement: 上传认证失败后手动重新登录
+当上传过程中 session/token 失效导致认证失败时，App SHALL 提供手动重新登录入口，避免反复自动弹出登录页。
+
+#### Scenario: 首次认证失败自动弹出登录
+- **WHEN** 上传过程中认证失败，用户点击 Upload 按钮尝试重新上传
+- **THEN** App MUST 通过 `requireValidToken` 自动弹出登录 sheet
+
+#### Scenario: 首次重新登录失败后禁用自动登录
+- **WHEN** 用户在自动弹出的登录 sheet 中登录失败或取消（sheet 关闭但 token 仍无效）
+- **THEN** App MUST 禁用后续 Upload 按钮的自动登录弹出（设置 `authAutoLoginDisabled = true`）
+- **THEN** 用户点击 Upload 按钮时 MUST NOT 弹出登录 sheet
+- **THEN** 用户只能通过录音列表中的 "Re-login" 按钮手动触发重新登录
+
+#### Scenario: 手动重新登录成功后恢复正常流程
+- **WHEN** 用户通过 "Re-login" 按钮手动触发登录且登录成功
+- **THEN** App MUST 重置 `authAutoLoginDisabled = false`
+- **THEN** App MUST 自动刷新上传状态并恢复上传队列
+- **THEN** 后续 Upload 按钮恢复正常的自动登录弹出行为

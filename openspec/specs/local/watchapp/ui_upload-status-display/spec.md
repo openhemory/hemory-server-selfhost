@@ -67,3 +67,24 @@
 - **THEN** 遍历该组的 `allRecordings` 数组，统计不在 `VaultUploader.pendingUploads` 中的子录音数量
 - **AND** 进度值 = 已上传子录音数 / 总子录音数
 - **AND** 当进度值 = 1.0 时显示绿色对勾，0 < 进度值 < 1.0 时显示圆形进度条，进度值 = 0 时显示橙色上传图标
+
+### Requirement: 认证失败时显示手动重新登录按钮
+当上传因认证失败（session/token 失效）而暂停时，录音列表 MUST 在 Upload 按钮下方显示 "Re-login" 按钮，供用户手动触发重新登录。
+
+#### Scenario: 认证失败显示 Re-login 按钮
+- **WHEN** `VaultUploader.status` 为 `.failed(error: "Authentication failed")` 或 `.failed(error: "Not logged in")`
+- **THEN** 录音列表的 Upload 按钮下方 MUST 显示红色 "Re-login" 按钮
+- **AND** 按钮包含图标 `person.crop.circle.badge.exclamationmark` 和文字 "Re-login"
+- **AND** 按钮样式为红色前景、红色半透明背景、红色边框
+
+#### Scenario: 点击 Re-login 按钮弹出登录页
+- **WHEN** 用户点击 "Re-login" 按钮
+- **THEN** App MUST 弹出 `WatchAuthView` 登录 sheet，提示文字为"重新登录以恢复上传"
+- **AND** 登录模式为完整登录（Tier 3，调用后端获取 token）
+- **AND** 登录成功后 MUST 自动刷新上传状态并恢复上传队列
+
+#### Scenario: 首次认证失败后禁用自动弹出登录
+- **WHEN** 上传触发认证失败，且用户首次尝试重新登录也失败（登录 sheet 关闭但 token 仍无效）
+- **THEN** App MUST 设置 `authAutoLoginDisabled = true`，后续 Upload 按钮点击 MUST NOT 自动弹出登录 sheet
+- **AND** 用户只能通过手动点击 "Re-login" 按钮触发重新登录
+- **AND** 登录成功后 MUST 重置 `authAutoLoginDisabled`，恢复正常上传流程

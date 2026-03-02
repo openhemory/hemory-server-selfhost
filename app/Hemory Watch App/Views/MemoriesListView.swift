@@ -21,6 +21,8 @@ struct MemoriesListView: View {
     @State private var selectedGroup: RecordingGroup?
     // 标记：登录成功后自动刷新上传状态
     @State private var pendingRefreshAfterLogin = false
+    /// 认证失败后禁止自动弹出登录，改为手动触发
+    @State private var authAutoLoginDisabled = false
     // Wi-Fi Only upload setting
     @AppStorage("wifiOnlyUpload") private var wifiOnlyUpload = false
     @State private var showCellularAlert = false
@@ -89,6 +91,28 @@ struct MemoriesListView: View {
                         }
                         .buttonStyle(.plain)
                         .disabled(viewModel.isRefreshingUploadStatus)
+                        
+                        // 认证失败时显示手动重新登录按钮
+                        if isAuthFailed {
+                            Button(action: manualReLogin) {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "person.crop.circle.badge.exclamationmark")
+                                        .font(.system(size: 12, weight: .medium))
+                                    Text("Re-login")
+                                        .font(.system(size: 11, weight: .medium))
+                                }
+                                .foregroundColor(.red.opacity(0.9))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 8)
+                                .background(Color.red.opacity(0.1))
+                                .cornerRadius(8)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 8)
+                                        .stroke(Color.red.opacity(0.3), lineWidth: 1)
+                                )
+                            }
+                            .buttonStyle(.plain)
+                        }
                         
                         // 上传进度指示器 — 后台正在上传时显示
                         if uploader.currentUploadFileName != nil {
@@ -251,12 +275,25 @@ struct MemoriesListView: View {
             // 登录成功后自动刷新上传状态，然后触发上传
             if hasToken && pendingRefreshAfterLogin {
                 pendingRefreshAfterLogin = false
+                authAutoLoginDisabled = false
                 Task {
                     await viewModel.refreshUploadStatus()
                     await MainActor.run {
                         VaultUploader.shared.forceRetryAll()
                     }
                 }
+            }
+            // 登录失败（sheet 关闭但 token 仍无效）→ 禁用自动弹出登录
+            if !hasToken && !authState.showAuthSheet && pendingRefreshAfterLogin {
+                authAutoLoginDisabled = true
+                pendingRefreshAfterLogin = false
+            }
+        }
+        .onChange(of: authState.showAuthSheet) { _, isShowing in
+            // 登录 sheet 被关闭但 token 仍无效 → 首次失败后禁用自动登录
+            if !isShowing && !authState.hasValidToken && pendingRefreshAfterLogin {
+                authAutoLoginDisabled = true
+                pendingRefreshAfterLogin = false
             }
         }
         .alert("Cellular Upload", isPresented: $showCellularAlert) {
@@ -272,6 +309,15 @@ struct MemoriesListView: View {
     
     // MARK: - Helpers
     
+    /// 上传器是否因认证失败而暂停
+    private var isAuthFailed: Bool {
+        if case .failed(let error) = uploader.status,
+           error.contains("Authentication") || error.contains("Not logged in") {
+            return true
+        }
+        return false
+    }
+    
     private func loadMore() {
         displayCount = min(displayCount + pageSize, viewModel.recordingGroups.count)
     }
@@ -286,6 +332,10 @@ struct MemoriesListView: View {
     }
     
     private func doTriggerUpload() {
+        // 认证失败且已禁用自动登录时，不弹出登录 sheet，让用户手动点击 Re-login
+        if authAutoLoginDisabled && !authState.hasValidToken {
+            return
+        }
         if authState.requireValidToken(prompt: "登录以刷新上传状态") {
             Task {
                 await viewModel.refreshUploadStatus()
@@ -296,6 +346,15 @@ struct MemoriesListView: View {
         } else {
             pendingRefreshAfterLogin = true
         }
+    }
+    
+    /// 手动触发重新登录（认证失败后用户点击）
+    private func manualReLogin() {
+        authAutoLoginDisabled = false
+        pendingRefreshAfterLogin = true
+        authState.authPromptText = "重新登录以恢复上传"
+        authState.authLocalOnly = false
+        authState.showAuthSheet = true
     }
     
     private func formatUploadSpeed(_ bytesPerSec: Double) -> String {
