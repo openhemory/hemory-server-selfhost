@@ -269,6 +269,9 @@ class VaultUploader: ObservableObject {
         // 确保网络监控已启动
         startNetworkMonitoring()
         
+        // 确保后台上传 session 运行（录音中由录音 session 保活，此处兜底）
+        startUploadRuntimeSession()
+        
         // 立即尝试处理
         processQueue()
     }
@@ -1563,8 +1566,13 @@ class VaultUploader: ObservableObject {
     private var uploadRuntimeSession: WKExtendedRuntimeSession?
     
     /// 启动上传 ExtendedRuntimeSession（最长 1 小时后台执行）
-    /// 仅在有待上传项且录音未进行时启动
+    /// 仅在有待上传项且录音 ExtendedRuntimeSession 未运行时启动
     func startUploadRuntimeSession() {
+        // 录音 session 运行时不启动上传 session（watchOS 同时只允许一个）
+        if ExtendedRuntimeManager.shared.isRunning {
+            LogManager.shared.debug(.network, "VaultUploader: skip upload runtime session — recording session active")
+            return
+        }
         guard uploadRuntimeSession == nil || uploadRuntimeSession?.state != .running else {
             LogManager.shared.debug(.network, "VaultUploader: upload runtime session already running")
             return
