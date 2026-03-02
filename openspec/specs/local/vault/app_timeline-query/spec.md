@@ -16,6 +16,8 @@ Vault SHALL 提供 API 查询指定日期的时间线数据。
 - **WHEN** GET `/timeline/{date}`（date 格式 YYYY-MM-DD），已认证用户
 - **THEN** MUST 读取 `{user_id}/timeline/{YYYY}/{MMDD}.json` 并返回完整内容
 - **THEN** 响应 MUST 包含 `date`、`version`、`updated_at`、`segments` 字段
+- **THEN** 响应 MAY 包含 `srt_generated_at` 字段（全日 SRT 最后生成时间，ISO 8601）
+- **THEN** 响应 MAY 包含 `density_generated_at` 字段（说话密度最后生成时间，ISO 8601）
 
 #### Scenario: 条件请求（版本比较）
 - **WHEN** GET `/timeline/{date}` 携带 `If-None-Match: {version}` 请求头
@@ -96,3 +98,30 @@ Vault SHALL 提供内部 API 接收 Worker 的时间线增强数据。
 #### Scenario: 时间线文件不存在
 - **WHEN** 对应日期的时间线文件不存在
 - **THEN** MUST 返回 404，Worker 可通过 rebuild 修复
+
+### Requirement: 全天 SRT 导出 API
+Vault SHALL 提供 API 将指定日期的所有音频 SRT 合并为全天时间偏移的 SRT 文件。
+
+#### Scenario: 导出全天 SRT
+- **WHEN** GET `/timeline/{date}/srt`（date 格式 YYYY-MM-DD），已认证用户
+- **THEN** MUST 扫描 `{user_id}/audio/{YYYY}/{MMDD}/` 下所有 `.json` 元数据文件
+- **THEN** MUST 按 `sessionStartTime` 排序各会话
+- **THEN** 对每个会话的每个 segment，MUST 读取对应的 `.srt` 文件（命名规则：`{baseName}_{segmentIndex:02d}.srt`，或 `{baseName}.srt` 作为后备）
+- **THEN** MUST 以 `sessionStartTime`（UTC ISO 8601，取自 audio JSON 元数据）转换为本地时区后，相对当天本地 00:00:00 的偏移量，加上 segment 在会话内的累积时长偏移，重新计算每条 SRT 条目的绝对时间戳
+- **THEN** MUST NOT 使用文件名（base_name）推算时间偏移，MUST 以 audio JSON 中的 `sessionStartTime` 为唯一时间来源
+- **THEN** MUST 将所有条目按时间排序、重新编号，合并为一个完整的 SRT 文件
+- **THEN** 响应 MUST 为 `text/plain; charset=utf-8`，并包含 `Content-Disposition: attachment; filename="{date}.srt"` 头
+
+#### Scenario: 无音频数据
+- **WHEN** 指定日期不存在音频目录或无任何 JSON 元数据
+- **THEN** MUST 返回 404
+
+#### Scenario: 无 SRT 内容
+- **WHEN** 指定日期有音频元数据但所有 segment 均无 SRT 文件或内容为空
+- **THEN** MUST 返回 404
+
+#### Scenario: 认证
+- **WHEN** JWT 认证用户请求全天 SRT
+- **THEN** MUST 仅返回该用户的 SRT 数据
+- **WHEN** Worker 通过共享密钥认证请求
+- **THEN** MUST 允许通过 `user_id` query parameter 指定用户

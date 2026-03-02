@@ -21,11 +21,6 @@ from hemory_vault.timeline.models import (
 logger = logging.getLogger(__name__)
 
 
-def _parse_base_name_time(base_name: str) -> datetime:
-    """Parse base_name (YYYYMMDD_HHmmss) to naive datetime (no timezone)."""
-    return datetime.strptime(base_name, "%Y%m%d_%H%M%S")
-
-
 def _format_time_utc(dt: datetime) -> str:
     """Format datetime to ISO 8601 UTC format.
     
