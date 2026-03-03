@@ -57,7 +57,8 @@ CREATE TABLE IF NOT EXISTS job_steps (
     retry_count INTEGER DEFAULT 0,
     max_retries INTEGER DEFAULT 3,
     shard_index INTEGER,
-    shard_total INTEGER
+    shard_total INTEGER,
+    trigger_mode TEXT DEFAULT 'auto'
 );
 CREATE INDEX IF NOT EXISTS idx_steps_job ON job_steps(job_id);
 CREATE INDEX IF NOT EXISTS idx_steps_status ON job_steps(status);
@@ -115,9 +116,27 @@ def init_jobs_db(db_path: Path) -> sqlite3.Connection:
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA busy_timeout=5000")
     conn.executescript(_SCHEMA_SQL)
+    _migrate_schema(conn)
     conn.commit()
     logger.info("Jobs DB initialized: %s", db_path)
     return conn
+
+
+def _migrate_schema(conn: sqlite3.Connection) -> None:
+    """Add columns that may be missing from older databases."""
+    cols = {
+        row[1]
+        for row in conn.execute("PRAGMA table_info(job_steps)").fetchall()
+    }
+    migrations: list[tuple[str, str]] = [
+        ("shard_index", "ALTER TABLE job_steps ADD COLUMN shard_index INTEGER"),
+        ("shard_total", "ALTER TABLE job_steps ADD COLUMN shard_total INTEGER"),
+        ("trigger_mode", "ALTER TABLE job_steps ADD COLUMN trigger_mode TEXT DEFAULT 'auto'"),
+    ]
+    for col_name, ddl in migrations:
+        if col_name not in cols:
+            conn.execute(ddl)
+            logger.info("Migrated job_steps: added column %s", col_name)
 
 
 # --- Jobs CRUD ---
@@ -222,8 +241,8 @@ def insert_step(conn: sqlite3.Connection, step: JobStep) -> None:
     conn.execute(
         """INSERT INTO job_steps
            (step_id, job_id, type, name, status, params, depends_on,
-            created_at, max_retries, shard_index, shard_total)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            created_at, max_retries, shard_index, shard_total, trigger_mode)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (
             step.step_id, step.job_id, step.type, step.name,
             step.status.value,
@@ -232,6 +251,7 @@ def insert_step(conn: sqlite3.Connection, step: JobStep) -> None:
             step.created_at.isoformat() if step.created_at else now,
             step.max_retries,
             step.shard_index, step.shard_total,
+            step.trigger_mode,
         ),
     )
     conn.commit()
@@ -243,8 +263,8 @@ def insert_steps_batch(conn: sqlite3.Connection, steps: list[JobStep]) -> None:
     conn.executemany(
         """INSERT INTO job_steps
            (step_id, job_id, type, name, status, params, depends_on,
-            created_at, max_retries, shard_index, shard_total)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            created_at, max_retries, shard_index, shard_total, trigger_mode)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         [
             (
                 s.step_id, s.job_id, s.type, s.name,
@@ -253,6 +273,7 @@ def insert_steps_batch(conn: sqlite3.Connection, steps: list[JobStep]) -> None:
                 json.dumps(s.depends_on) if s.depends_on else None,
                 s.created_at.isoformat() if s.created_at else now,
                 s.max_retries, s.shard_index, s.shard_total,
+                s.trigger_mode,
             )
             for s in steps
         ],
@@ -277,6 +298,7 @@ def update_step_status(
     worker_id: str | None = None,
     progress: float | None = None,
     increment_retry: bool = False,
+    expected_status: StepStatus | None = None,
 ) -> bool:
     now = _now_iso()
     sets: list[str] = ["status = ?"]
@@ -288,18 +310,25 @@ def update_step_status(
     if progress is not None:
         sets.append("progress = ?")
         vals.append(progress)
-    if status == StepStatus.LEASED:
+    if status in (StepStatus.LEASED, StepStatus.RUNNING):
         sets.append("leased_at = ?")
         vals.append(now)
+    elif status == StepStatus.QUEUED:
+        sets.append("leased_at = NULL")
     if status in (StepStatus.SUCCEEDED, StepStatus.FAILED, StepStatus.CANCELED):
         sets.append("completed_at = ?")
         vals.append(now)
     if increment_retry:
         sets.append("retry_count = retry_count + 1")
 
+    where = "step_id = ?"
     vals.append(step_id)
+    if expected_status is not None:
+        where += " AND status = ?"
+        vals.append(expected_status.value)
+
     cur = conn.execute(
-        f"UPDATE job_steps SET {', '.join(sets)} WHERE step_id = ?", vals,
+        f"UPDATE job_steps SET {', '.join(sets)} WHERE {where}", vals,
     )
     conn.commit()
     return cur.rowcount > 0
@@ -365,6 +394,7 @@ def lease_next_step(
             SELECT s.step_id FROM job_steps s
             JOIN jobs j ON j.job_id = s.job_id
             WHERE s.status = 'queued'
+              AND j.status IN ('pending', 'running')
               AND s.type IN ({placeholders})
               AND COALESCE(json_extract(s.params, '$._placeholder'), 0) != 1
               AND NOT EXISTS (
@@ -640,6 +670,7 @@ def _row_to_step(row: sqlite3.Row) -> JobStep:
         max_retries=row["max_retries"] or 3,
         shard_index=row["shard_index"],
         shard_total=row["shard_total"],
+        trigger_mode=row["trigger_mode"] if "trigger_mode" in row.keys() else "auto",
     )
 
 

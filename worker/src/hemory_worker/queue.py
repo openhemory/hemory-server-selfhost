@@ -70,6 +70,7 @@ class TaskQueue:
         on_task_failed: Optional[Callable[[Task, str], Coroutine]] = None,
         heartbeat_fn: Optional[Callable[[str], Coroutine]] = None,
         heartbeat_interval: int = 60,
+        release_fn: Optional[Callable[[str], Coroutine]] = None,
     ):
         self.max_queue_size = max_queue_size
         self.max_concurrent_tasks = max_concurrent_tasks
@@ -77,6 +78,7 @@ class TaskQueue:
         self.on_task_failed = on_task_failed
         self.heartbeat_fn = heartbeat_fn
         self.heartbeat_interval = heartbeat_interval
+        self.release_fn = release_fn
 
         # Internal state
         self._queue: asyncio.PriorityQueue[PrioritizedTask] = asyncio.PriorityQueue(
@@ -192,29 +194,44 @@ class TaskQueue:
         self._shutting_down = True
 
         # Wait for active tasks to complete (with timeout)
-        max_wait = 60  # seconds
+        max_wait = 5  # seconds
         start_wait = time.time()
         while self._active_tasks and (time.time() - start_wait) < max_wait:
             await asyncio.sleep(0.1)
 
-        if self._active_tasks:
-            logger.warning(
-                f"Timeout waiting for {len(self._active_tasks)} active task(s) to complete"
-            )
-
         self._running = False
 
-        # Cancel idle workers (they'll be waiting on queue.get)
+        # Cancel workers (they should be idle or draining by now)
         for worker in self._workers:
             worker.cancel()
 
-        # Wait for workers to finish
         results = await asyncio.gather(*self._workers, return_exceptions=True)
         for r in results:
             if isinstance(r, Exception) and not isinstance(r, asyncio.CancelledError):
                 logger.error(f"Worker error during shutdown: {r}")
 
         self._workers.clear()
+
+        # Now that all workers have stopped, release any remaining active tasks
+        if self._active_tasks and self.release_fn:
+            for task_id in list(self._active_tasks.keys()):
+                try:
+                    await self.release_fn(task_id)
+                    logger.info(f"Released active task on shutdown: {task_id}")
+                except Exception as e:
+                    logger.error(f"Failed to release task {task_id} on shutdown: {e}")
+
+        # Release queued (not yet processing) tasks
+        if self.release_fn:
+            while not self._queue.empty():
+                try:
+                    item = self._queue.get_nowait()
+                    await self.release_fn(item.task.task_id)
+                    logger.info(f"Released queued task on shutdown: {item.task.task_id}")
+                except asyncio.QueueEmpty:
+                    break
+                except Exception as e:
+                    logger.error(f"Failed to release queued task on shutdown: {e}")
 
         # Cancel heartbeat loop
         if self._heartbeat_task:
@@ -271,6 +288,7 @@ class TaskQueue:
                     f"(retry={item.retry_count})"
                 )
 
+                cancelled = False
                 start_time = time.time()
                 try:
                     if self.process_fn:
@@ -285,6 +303,12 @@ class TaskQueue:
                         f"Task completed: {task.task_id} ({elapsed_ms}ms)"
                     )
 
+                except asyncio.CancelledError:
+                    # Leave task in _active_tasks so stop() can release it
+                    cancelled = True
+                    logger.info(f"Task cancelled during shutdown: {task.task_id}")
+                    raise
+
                 except Exception as e:
                     elapsed_ms = int((time.time() - start_time) * 1000)
                     logger.error(
@@ -294,7 +318,8 @@ class TaskQueue:
                     await self._handle_task_failure(item, str(e))
 
                 finally:
-                    self._active_tasks.pop(task.task_id, None)
+                    if not cancelled:
+                        self._active_tasks.pop(task.task_id, None)
                     self._queue.task_done()
 
             except asyncio.CancelledError:

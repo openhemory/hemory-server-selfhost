@@ -6,6 +6,7 @@ Referenced by cli.py as "hemory_vault.api.app:create_app".
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -19,7 +20,7 @@ import crc32c as _crc32c
 from pathlib import Path
 from typing import Optional
 
-from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, HTTPException, Response, UploadFile
+from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.responses import FileResponse
 
 from hemory_vault import __version__
@@ -73,6 +74,7 @@ from hemory_vault.core_data.filesystem import (
     init_user_space,
     parse_speakers_from_srt,
     read_audio_metadata,
+    resolve_audio_file_path,
     write_meta,
     write_speakers,
     write_srt,
@@ -103,6 +105,9 @@ def create_app() -> FastAPI:
 
     # Initialize storage backend
     backend: StorageBackend = LocalStorageBackend(config.vault_data_path)
+
+    # In-memory worker heartbeat tracker (worker_id → last_seen ISO timestamp)
+    _worker_heartbeats: dict[str, str] = {}
 
     # Initialize domain services
     voiceprint_mgr = VoiceprintManager(backend, config)
@@ -144,6 +149,30 @@ def create_app() -> FastAPI:
         failure_threshold=config.azure_asr_circuit_breaker_threshold,
         cooldown_s=config.azure_asr_circuit_breaker_cooldown_s,
     )
+    breakers.register(
+        "asr_service",
+        max_concurrent=config.asr_service_max_concurrent,
+        failure_threshold=config.asr_service_circuit_breaker_threshold,
+        cooldown_s=config.asr_service_circuit_breaker_cooldown_s,
+    )
+    breakers.register(
+        "openrouter_llm",
+        max_concurrent=config.llm_max_concurrent,
+        failure_threshold=config.llm_circuit_breaker_threshold,
+        cooldown_s=config.llm_circuit_breaker_cooldown_s,
+    )
+    breakers.register(
+        "hemory_llm",
+        max_concurrent=config.llm_max_concurrent,
+        failure_threshold=config.llm_circuit_breaker_threshold,
+        cooldown_s=config.llm_circuit_breaker_cooldown_s,
+    )
+    breakers.register(
+        "hemory_image",
+        max_concurrent=config.llm_max_concurrent,
+        failure_threshold=config.llm_circuit_breaker_threshold,
+        cooldown_s=config.llm_circuit_breaker_cooldown_s,
+    )
     step_scheduler = StepScheduler(jobs_conn, orch_engine, orch_pool, breakers, config)
 
     # Auth dependency: dual (JWT + shared-secret) or legacy shared secret only
@@ -166,6 +195,33 @@ def create_app() -> FastAPI:
         # Pre-load voiceprint model
         if config.voiceprint_enabled:
             voiceprint_mgr.load_model()
+
+        # --- pi-bridge LLM service ---
+        pi_bridge_process = None
+        vault_executor = None
+        if config.pi_bridge_url:
+            from hemory_vault.llm.process import PiBridgeProcess
+            pi_bridge_process = PiBridgeProcess(
+                pi_bridge_url=config.pi_bridge_url,
+                config_dir=config.vault_data_path / ".pi-bridge",
+            )
+            try:
+                await asyncio.wait_for(pi_bridge_process.ensure_running(), timeout=15.0)
+                # Attach vault-side step executor to orchestrator engine
+                from hemory_vault.orchestrator.vault_executor import VaultStepExecutor
+                vault_executor = VaultStepExecutor(
+                    conn=jobs_conn,
+                    engine=orch_engine,
+                    breakers=breakers,
+                    pi_bridge_url=config.pi_bridge_url,
+                )
+                orch_engine.set_vault_executor(vault_executor)
+                logger.info("Vault-side LLM step executor enabled")
+            except Exception as exc:
+                logger.error("pi-bridge startup failed: %s (continuing without LLM)", exc)
+                pi_bridge_process = None
+        else:
+            logger.info("pi-bridge disabled (pi_bridge_url is empty)")
 
         # --- Vault endpoint registration ---
         registrar: VaultRegistrar | None = None
@@ -196,20 +252,29 @@ def create_app() -> FastAPI:
         await step_scheduler.start_cleanup(interval_s=60.0)
 
         # --- Background task cleanup ---
-        import asyncio
         cleanup_task = None
         cleanup_running = True
 
         async def cleanup_stale_tasks():
-            """Periodically reset tasks with expired heartbeats (24h timeout)."""
+            """Periodically reset tasks with expired heartbeats (30min timeout)."""
+            # Run once immediately at startup
+            try:
+                logger.info("Running startup stale task cleanup...")
+                reset_count = await asyncio.to_thread(
+                    _reset_stale_tasks, backend, config.vault_data_path
+                )
+                if reset_count > 0:
+                    logger.warning(f"Startup: reset {reset_count} stale tasks to pending")
+            except Exception as e:
+                logger.error(f"Startup stale task cleanup failed: {e}")
+
             while cleanup_running:
                 try:
-                    await asyncio.sleep(3600)  # Run every hour
+                    await asyncio.sleep(300)  # Run every 5 minutes
                     if not cleanup_running:
                         break
                     
                     logger.info("Running stale task cleanup...")
-                    # Run blocking I/O in thread to avoid blocking event loop
                     reset_count = await asyncio.to_thread(
                         _reset_stale_tasks, backend, config.vault_data_path
                     )
@@ -235,6 +300,10 @@ def create_app() -> FastAPI:
         await worker_pool.stop_sync()
         if registrar is not None:
             await registrar.stop()
+        if vault_executor is not None:
+            await vault_executor.stop()
+        if pi_bridge_process is not None:
+            await pi_bridge_process.stop()
         voiceprint_mgr.unload_model()
         logger.info("Hemory Vault stopped")
 
@@ -1184,12 +1253,15 @@ def create_app() -> FastAPI:
         else:
             try:
                 from hemory_vault.orchestrator.storage import build_fs_uri
-                audio_path = audio_file_path(user_id, base_name, 0)
+                try:
+                    audio_path = resolve_audio_file_path(backend, user_id, base_name, 0)
+                except FileNotFoundError:
+                    audio_path = audio_file_path(user_id, base_name, 0)
                 resolved = backend.resolve_path(audio_path) if isinstance(backend, LocalStorageBackend) else None
                 if resolved and resolved.exists():
                     audio_uri = build_fs_uri(resolved)
                     job = orch_engine.create_job_dag(
-                        "transcription",
+                        "audio_processing",
                         user_id,
                         {"base_name": base_name, "audio_uri": audio_uri},
                     )
@@ -1211,6 +1283,7 @@ def create_app() -> FastAPI:
         status: str = "pending",
         limit: int = 10,
         user_id: Optional[str] = None,
+        worker_id: Optional[str] = None,
         auth_user_id: Optional[str] | AuthInfo = Depends(auth),
     ) -> ListTasksResponse:
         """List pending audio processing tasks.
@@ -1219,6 +1292,12 @@ def create_app() -> FastAPI:
         """
         response.headers["Deprecation"] = "true"
         response.headers["Link"] = '</api/tasks>; rel="successor-version"'
+
+        # Track worker polling activity
+        if worker_id:
+            from datetime import datetime, timezone
+            _worker_heartbeats[worker_id] = datetime.now(timezone.utc).isoformat()
+
         if not isinstance(backend, LocalStorageBackend):
             raise HTTPException(
                 status_code=500,
@@ -1409,14 +1488,13 @@ def create_app() -> FastAPI:
                 detail=f"Invalid base_name format: {base_name}",
             )
         
-        # Build file path
-        file_path = audio_file_path(user_id, base_name, segment_index)
-        
-        # Check if file exists
-        if not backend.exists(file_path):
+        # Build file path (check both .aac and .m4a)
+        try:
+            file_path = resolve_audio_file_path(backend, user_id, base_name, segment_index)
+        except FileNotFoundError:
             raise HTTPException(
                 status_code=404,
-                detail=f"Audio file not found: {file_path}",
+                detail=f"Audio file not found for {base_name} segment {segment_index}",
             )
         
         # Resolve to local filesystem path
@@ -1435,13 +1513,104 @@ def create_app() -> FastAPI:
             )
         
         # Determine media type from extension
-        media_type = "audio/aac" if local_path.suffix == ".aac" else "application/octet-stream"
+        _media_types = {".aac": "audio/aac", ".m4a": "audio/mp4"}
+        media_type = _media_types.get(local_path.suffix, "application/octet-stream")
         
         return FileResponse(
             path=str(local_path),
             media_type=media_type,
             filename=local_path.name,
         )
+
+    # --- POST /ingest/audio/{user_id}/upload-srt ---
+
+    @app.post(
+        "/ingest/audio/{user_id}/upload-srt",
+        status_code=201,
+    )
+    async def upload_srt(
+        user_id: str,
+        file: UploadFile = File(..., description="SRT file"),
+        audio_dir: str = Form(..., description="Relative audio directory path"),
+        auth_user_id: Optional[str] | AuthInfo = Depends(auth),
+    ) -> dict[str, str]:
+        """Receive a preprocessed SRT file from Worker and store it.
+
+        Writes the SRT file into the audio directory alongside the original
+        audio segments so that downstream processing can find it.
+        Empty SRT files are accepted (represents silence / no speech detected).
+        """
+        user_id = _enforce_user_id(auth_user_id, user_id)
+
+        if not isinstance(backend, LocalStorageBackend):
+            raise HTTPException(
+                status_code=500,
+                detail="SRT upload requires LocalStorageBackend",
+            )
+
+        # Sanitize filename: strip path separators to prevent traversal
+        raw_filename = file.filename or "unknown.srt"
+        filename = Path(raw_filename).name  # basename only, strips ../
+        if not filename.endswith(".srt") or not filename:
+            raise HTTPException(
+                status_code=422,
+                detail="File must have .srt extension",
+            )
+
+        # Resolve audio_dir and validate it stays inside the user's audio tree
+        try:
+            audio_root = backend.resolve_path(f"{user_id}/audio").resolve()
+            resolved_dir = backend.resolve_path(audio_dir).resolve()
+            resolved_dir.relative_to(audio_root)
+        except (ValueError, OSError):
+            raise HTTPException(
+                status_code=403,
+                detail="audio_dir escapes user audio directory",
+            )
+
+        if not resolved_dir.exists():
+            raise HTTPException(
+                status_code=404,
+                detail=f"Audio directory not found: {audio_dir}",
+            )
+
+        if not resolved_dir.is_dir():
+            raise HTTPException(
+                status_code=422,
+                detail="audio_dir is not a directory",
+            )
+
+        # Final target path — guaranteed inside resolved_dir (filename has no separators)
+        target_path = resolved_dir / filename
+        content = await file.read()
+        # Empty content is valid (silence / no speech detected)
+        target_path.write_bytes(content)
+        logger.info(f"SRT stored: {audio_dir}/{filename} ({len(content)} bytes)")
+
+        # Invalidate cached daily SRT and density so next request regenerates them.
+        # audio_dir format: {user_id}/audio/{YYYY}/{MMDD}
+        try:
+            parts = audio_dir.strip("/").split("/")
+            # parts = [user_id, "audio", YYYY, MMDD]
+            if len(parts) >= 4 and parts[1] == "audio":
+                yr, md = parts[2], parts[3]
+                if len(yr) == 4 and len(md) == 4:
+                    date_str = f"{yr}-{md[:2]}-{md[2:]}"
+                    from hemory_vault.core_data.filesystem import write_timeline_locked
+
+                    def _invalidate_srt_cache(existing: dict | None) -> dict:
+                        if existing is None:
+                            return {"date": date_str, "version": 0, "updated_at": None, "segments": []}
+                        existing.pop("srt_generated_at", None)
+                        existing.pop("density_generated_at", None)
+                        return existing
+
+                    write_timeline_locked(backend, user_id, date_str, _invalidate_srt_cache)
+                    logger.info("Invalidated SRT/density cache for %s/%s", user_id, date_str)
+        except Exception:
+            logger.debug("Could not invalidate SRT cache for %s", audio_dir, exc_info=True)
+
+        return {"path": f"{audio_dir}/{filename}", "status": "uploaded"}
 
     # --- POST /ingest/tasks/{task_id}/claim --- (DEPRECATED: use GET /internal/tasks/next)
 
@@ -1495,6 +1664,10 @@ def create_app() -> FastAPI:
 
         now_iso = datetime.now(timezone.utc).isoformat()
         timeout_threshold = timedelta(minutes=20)
+
+        # Track worker activity
+        if req.worker_id:
+            _worker_heartbeats[req.worker_id] = now_iso
 
         def _claim_updater(existing_meta: dict | None) -> dict:
             if existing_meta is None:
@@ -1650,6 +1823,10 @@ def create_app() -> FastAPI:
 
         now_iso = datetime.now(timezone.utc).isoformat()
 
+        # Track worker heartbeat in memory
+        if req.worker_id:
+            _worker_heartbeats[req.worker_id] = now_iso
+
         def _heartbeat_updater(existing_meta: dict | None) -> dict:
             if existing_meta is None:
                 raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
@@ -1737,6 +1914,10 @@ def create_app() -> FastAPI:
         from datetime import datetime, timezone
 
         now_iso = datetime.now(timezone.utc).isoformat()
+
+        # Track worker activity
+        if req.worker_id:
+            _worker_heartbeats[req.worker_id] = now_iso
 
         def _complete_updater(existing_meta: dict | None) -> dict:
             if existing_meta is None:
@@ -1830,6 +2011,10 @@ def create_app() -> FastAPI:
         from datetime import datetime, timezone
 
         now_iso = datetime.now(timezone.utc).isoformat()
+
+        # Track worker activity
+        if req.worker_id:
+            _worker_heartbeats[req.worker_id] = now_iso
 
         def _fail_updater(existing_meta: dict | None) -> dict:
             if existing_meta is None:
@@ -2153,11 +2338,137 @@ def create_app() -> FastAPI:
 
         return result
 
+    @app.post("/internal/reset-stale-tasks")
+    async def reset_stale_tasks_endpoint(request: Request) -> dict:
+        """Manually trigger stale task cleanup — reset processing tasks with expired heartbeats."""
+        from hemory_vault.admin.admin_page import _check_admin_auth
+        if not _check_admin_auth(request):
+            raise HTTPException(status_code=401, detail="Unauthorized")
+        reset_count = await asyncio.to_thread(
+            _reset_stale_tasks, backend, config.vault_data_path
+        )
+        return {"ok": True, "reset_count": reset_count}
+
+    @app.get("/admin/workers")
+    async def admin_get_workers(request: Request) -> dict:
+        """Admin API: worker status from in-memory heartbeat tracker + task metadata."""
+        from hemory_vault.admin.admin_page import _check_admin_auth
+        if not _check_admin_auth(request):
+            raise HTTPException(status_code=401, detail="Unauthorized")
+
+        from datetime import datetime, timezone
+
+        now = datetime.now(timezone.utc)
+
+        # 1. Scan audio metadata for per-worker task stats
+        def _scan_workers() -> dict[str, dict]:
+            found: dict[str, dict] = {}
+            if not config.vault_data_path.exists():
+                return found
+            for user_dir in config.vault_data_path.iterdir():
+                if not user_dir.is_dir() or user_dir.name.startswith("."):
+                    continue
+                audio_root = user_dir / "audio"
+                if not audio_root.exists():
+                    continue
+                for json_file in audio_root.rglob("*.json"):
+                    try:
+                        meta = json.loads(json_file.read_text(encoding="utf-8"))
+                        proc = meta.get("processing", {})
+                        wid = proc.get("worker_id")
+                        if not wid:
+                            continue
+                        task_status = proc.get("status", "unknown")
+                        if wid not in found:
+                            found[wid] = {"active": 0, "completed": 0, "failed": 0}
+                        if task_status == "processing":
+                            found[wid]["active"] += 1
+                        elif task_status == "completed":
+                            found[wid]["completed"] += 1
+                        elif task_status == "failed":
+                            found[wid]["failed"] += 1
+                    except Exception:
+                        pass
+            return found
+
+        task_stats = await asyncio.to_thread(_scan_workers)
+
+        # 2. Build worker list from in-memory heartbeat tracker
+        workers = []
+        seen_ids = set()
+
+        for wid, last_hb_iso in _worker_heartbeats.items():
+            seen_ids.add(wid)
+            try:
+                hb_time = datetime.fromisoformat(last_hb_iso.replace("Z", "+00:00"))
+                age_s = (now - hb_time).total_seconds()
+            except Exception:
+                age_s = 9999
+
+            stats = task_stats.get(wid, {})
+            active = stats.get("active", 0)
+            if age_s < 120:
+                status = "busy" if active > 0 else "idle"
+            else:
+                status = "offline"
+
+            workers.append({
+                "worker_id": wid,
+                "status": status,
+                "active_tasks": active,
+                "completed_tasks": stats.get("completed", 0),
+                "last_heartbeat": last_hb_iso,
+            })
+
+        # 3. Add workers found in metadata but not in heartbeat tracker (historical)
+        for wid, stats in task_stats.items():
+            if wid in seen_ids:
+                continue
+            workers.append({
+                "worker_id": wid,
+                "status": "offline",
+                "active_tasks": stats.get("active", 0),
+                "completed_tasks": stats.get("completed", 0),
+                "last_heartbeat": "",
+            })
+
+        return {"workers": workers}
+
+    @app.get("/admin/task-stats")
+    async def admin_get_task_stats(request: Request) -> dict:
+        """Admin API: scan audio metadata to get task status distribution."""
+        from hemory_vault.admin.admin_page import _check_admin_auth
+        if not _check_admin_auth(request):
+            raise HTTPException(status_code=401, detail="Unauthorized")
+
+        def _scan_stats() -> dict:
+            stats: dict[str, int] = {}
+            if not config.vault_data_path.exists():
+                return stats
+            for user_dir in config.vault_data_path.iterdir():
+                if not user_dir.is_dir() or user_dir.name.startswith("."):
+                    continue
+                audio_root = user_dir / "audio"
+                if not audio_root.exists():
+                    continue
+                for json_file in audio_root.rglob("*.json"):
+                    try:
+                        meta = json.loads(json_file.read_text(encoding="utf-8"))
+                        proc = meta.get("processing", {})
+                        st = proc.get("status", "unknown")
+                        stats[st] = stats.get(st, 0) + 1
+                    except Exception:
+                        pass
+            return stats
+
+        stats = await asyncio.to_thread(_scan_stats)
+        return {"task_stats": stats}
+
     # --- Timeline API ---
     from hemory_vault.timeline.api import create_internal_timeline_router, create_timeline_router
     
     # User-facing timeline endpoints: use JWT or shared-secret auth
-    timeline_router = create_timeline_router(backend, auth, _extract_auth_user_id)
+    timeline_router = create_timeline_router(backend, auth, _extract_auth_user_id, config=config)
     app.include_router(timeline_router)
     
     # Internal timeline endpoints: always use shared-secret auth (for Worker communication)
@@ -2236,10 +2547,10 @@ def _find_user_for_conv(vault_data_path: Path, conv_id: str) -> str | None:
 
 
 def _reset_stale_tasks(backend: StorageBackend, vault_data_path: Path) -> int:
-    """Reset tasks with expired heartbeats (24h timeout) back to pending.
+    """Reset tasks with expired heartbeats (30min timeout) back to pending.
 
     Scans all users' audio directories for tasks with status=processing
-    and last_heartbeat older than 24 hours.
+    and last_heartbeat older than 30 minutes.
 
     Returns:
         Number of tasks reset.
@@ -2248,7 +2559,7 @@ def _reset_stale_tasks(backend: StorageBackend, vault_data_path: Path) -> int:
     from hemory_vault.core_data.filesystem import update_audio_metadata_locked
 
     reset_count = 0
-    timeout_threshold = timedelta(hours=24)
+    timeout_threshold = timedelta(minutes=30)
     now = datetime.now(timezone.utc)
 
     if not vault_data_path.exists():
