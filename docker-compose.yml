@@ -2,6 +2,33 @@
 # 用法: cp .env.deploy.example .env.deploy && 编辑 .env.deploy && docker compose up -d
 
 services:
+  pi-bridge:
+    image: projecthemory/hemory-pi-bridge:latest
+    build:
+      context: ./pi-bridge
+    ports:
+      - "${PI_BRIDGE_PORT:-3100}:3100"
+    volumes:
+      - ${VAULT_DATA_PATH:-~/.hemory/vault}:/data/vault:ro
+    environment:
+      - PI_BRIDGE_CONFIG_DIR=/data/vault/.pi-bridge
+      - PI_BRIDGE_PORT=3100
+      - OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-}
+      - LLM_API_KEY=${LLM_API_KEY:-}
+      - LLM_API_BASE_URL=${LLM_API_BASE_URL:-}
+      - LLM_PROXY=${LLM_PROXY:-}
+      - OPENROUTER_PROXY=${OPENROUTER_PROXY:-}
+      - BANANA_API_KEY=${BANANA_API_KEY:-}
+      - HTTP_PROXY=${HTTP_PROXY:-}
+      - HTTPS_PROXY=${HTTPS_PROXY:-}
+      - NO_PROXY=${NO_PROXY:-localhost,127.0.0.1}
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:3100/health').then(r => process.exit(r.ok ? 0 : 1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
   vault:
     image: projecthemory/hemory-vault:latest
     build:
@@ -14,6 +41,10 @@ services:
       - .env.deploy
     environment:
       - HEMORY_VAULT_VAULT_DATA_PATH=/data/vault
+      - HEMORY_VAULT_PI_BRIDGE_URL=http://pi-bridge:3100
+    depends_on:
+      pi-bridge:
+        condition: service_healthy
     restart: unless-stopped
 
   worker:

@@ -167,7 +167,7 @@ class HealthResponse(BaseModel):
 
 # --- Task Management Models ---
 
-TaskProcessingStatus = Literal["uploading", "pending", "processing", "completed", "failed"]
+TaskProcessingStatus = Literal["uploading", "pending", "processing", "preprocessed", "completed", "failed"]
 
 
 class TaskProcessingInfo(BaseModel):

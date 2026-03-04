@@ -52,6 +52,23 @@ class TaskAssignResponse(BaseModel):
     params: dict[str, Any] = Field(default_factory=dict)
 
 
+class SchedulerProgressRequest(BaseModel):
+    worker_id: str
+    progress: float = 0.0
+    step: str | None = None
+
+
+class SchedulerCompleteRequest(BaseModel):
+    worker_id: str
+    result: dict[str, Any] = Field(default_factory=dict)
+
+
+class SchedulerFailRequest(BaseModel):
+    worker_id: str
+    error: str
+    retryable: bool = True
+
+
 # --- Helpers ---
 
 def _task_to_response(task, *, include_poll: bool = False) -> TaskResponse:
@@ -224,15 +241,10 @@ def create_scheduler_router(
             params=task.params,
         )
 
-    class ProgressRequest(BaseModel):
-        worker_id: str
-        progress: float = 0.0
-        step: str | None = None
-
     @router.post("/internal/tasks/{task_id}/progress")
     async def task_progress(
         task_id: str,
-        req: ProgressRequest,
+        req: SchedulerProgressRequest,
         _: None = Depends(verify_internal),
     ) -> dict:
         try:
@@ -243,14 +255,10 @@ def create_scheduler_router(
             raise HTTPException(status_code=404, detail="Task not found")
         return {"ok": True}
 
-    class CompleteRequest(BaseModel):
-        worker_id: str
-        result: dict[str, Any] = Field(default_factory=dict)
-
     @router.post("/internal/tasks/{task_id}/complete")
     async def task_complete(
         task_id: str,
-        req: CompleteRequest,
+        req: SchedulerCompleteRequest,
         _: None = Depends(verify_internal),
     ) -> dict:
         try:
@@ -261,15 +269,10 @@ def create_scheduler_router(
             raise HTTPException(status_code=404, detail="Task not found")
         return {"ok": True}
 
-    class FailRequest(BaseModel):
-        worker_id: str
-        error: str
-        retryable: bool = True
-
     @router.post("/internal/tasks/{task_id}/fail")
     async def task_fail(
         task_id: str,
-        req: FailRequest,
+        req: SchedulerFailRequest,
         _: None = Depends(verify_internal),
     ) -> dict:
         try:

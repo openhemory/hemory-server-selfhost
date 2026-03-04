@@ -129,7 +129,19 @@ actor AuthManager {
     }
     
     private func refreshAccessToken(refreshToken: String) async throws -> String {
-        let url = URL(string: "\(EnvironmentConfig.shared.apiEndpoint)/api/v1/auth/refresh")!
+        let baseURL: String
+        let refreshPath: String
+        if ConnectionMode.current == .selfhost {
+            baseURL = KeychainService.shared.getSelfHostVaultURL() ?? ""
+            refreshPath = "/auth/refresh"
+        } else {
+            baseURL = EnvironmentConfig.shared.apiEndpoint
+            refreshPath = "/api/v1/auth/refresh"
+        }
+        guard let url = URL(string: "\(baseURL)\(refreshPath)"), !baseURL.isEmpty else {
+            logger.error("Token refresh failed: invalid URL (baseURL=\(baseURL))")
+            throw AuthError.routerUnavailable
+        }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -189,6 +201,83 @@ actor AuthManager {
         return tokenResponse.accessToken
     }
     
+    // MARK: - Selfhost Login
+    
+    func signInSelfHost(vaultURL: String, password: String, lanURL: String? = nil, tunnelURL: String? = nil) async throws -> User {
+        let url = URL(string: "\(vaultURL)/auth/login")!
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.timeoutInterval = 10
+        
+        let body: [String: Any] = ["username": "admin", "password": password]
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let httpResponse = response as? HTTPURLResponse else {
+            throw AuthError.routerUnavailable
+        }
+        
+        switch httpResponse.statusCode {
+        case 200...299:
+            let tokenResponse = try JSONDecoder().decode(TokenResponse.self, from: data)
+            
+            try keychain.saveAccessToken(tokenResponse.accessToken)
+            try keychain.saveRefreshToken(tokenResponse.refreshToken)
+            cachedAccessToken = tokenResponse.accessToken
+            
+            try keychain.saveSelfHostVaultURL(vaultURL)
+            
+            // 保存 LAN 和 Tunnel URL（如果提供）
+            if let lan = lanURL {
+                try? keychain.saveSelfHostLanURL(lan)
+            }
+            if let tunnel = tunnelURL {
+                try? keychain.saveSelfHostTunnelURL(tunnel)
+            }
+            
+            ConnectionMode.current = .selfhost
+            isVaultBound = true
+            try? keychain.saveVaultBound(true)
+            
+            // 绑定用户目录（基于服务端返回的 userId）
+            let serverUserId = tokenResponse.userId
+            try? keychain.saveLastAppleUserId(serverUserId)
+            let dirName = UserDirectoryBindingService.shared.autoBindUser(serverUserId)
+            logger.info("Selfhost login: userId=\(serverUserId.prefix(10))..., directory=\(dirName)")
+            
+            let user = User(appleUserId: serverUserId)
+            try keychain.saveUserData(user)
+            cachedUser = user
+            
+            // 确保用户数据目录存在
+            await FileSystemService.shared.setupBaseDirectories()
+            
+            let accessToken = tokenResponse.accessToken
+            let refreshToken = tokenResponse.refreshToken
+            let userId = tokenResponse.userId
+            await MainActor.run {
+                WatchConnectivityService.shared.syncTokensToWatch(
+                    accessToken: accessToken,
+                    refreshToken: refreshToken,
+                    userId: userId,
+                    vaultEndpoint: vaultURL,
+                    bound: true
+                )
+            }
+            
+            return user
+        case 401:
+            throw AuthError.identityRejected
+        case 429:
+            throw AuthError.loginFailed
+        case 503:
+            throw AuthError.routerUnavailable
+        default:
+            throw AuthError.loginFailed
+        }
+    }
+    
     func signInWithApple(credential: ASAuthorizationAppleIDCredential) async throws -> User {
         logger.info("Signing in with Apple ID")
         
@@ -202,13 +291,11 @@ actor AuthManager {
             .compactMap { $0 }.joined(separator: " ")
         let email = credential.email
         
-        // 立即保存 Apple User ID 到 Keychain（用于离线模式和用户数据隔离）
+        // 保存 Apple User ID 到 Keychain（用于离线模式识别，登录成功后会用服务端 userId 覆盖）
         let appleUserId = credential.user
         try? keychain.saveLastAppleUserId(appleUserId)
         
-        // 绑定用户到目录（第一个用户使用 default，后续用户使用 hash）
-        let directoryName = UserDirectoryBindingService.shared.autoBindUser(appleUserId)
-        logger.info("Saved Apple User ID: \(appleUserId.prefix(10))..., directory: \(directoryName)")
+        logger.info("Apple Sign In started: appleUserId=\(appleUserId.prefix(10))...")
         
         // 调用后端 API（可能因 router 不可用而失败）
         let response: TokenResponse
@@ -240,6 +327,12 @@ actor AuthManager {
         try keychain.saveAccessToken(response.accessToken)
         try keychain.saveRefreshToken(response.refreshToken)
         cachedAccessToken = response.accessToken
+        
+        // 使用服务端返回的 userId 绑定用户目录（确保与 Vault 一致）
+        let serverUserId = response.userId
+        try? keychain.saveLastAppleUserId(serverUserId)
+        let dirName = UserDirectoryBindingService.shared.autoBindUser(serverUserId)
+        logger.info("Cloud login: serverUserId=\(serverUserId.prefix(10))..., directory=\(dirName)")
         
         // 解析绑定状态
         isVaultBound = response.bound ?? false
@@ -317,13 +410,22 @@ actor AuthManager {
     func signOut() async {
         logger.info("Signing out")
         
-        // 调用后端登出 API（best effort）
-        if let token = cachedAccessToken ?? (try? keychain.getAccessToken()) {
-            try? await logoutFromBackend(accessToken: token)
+        // Cloud 模式才调用后端登出 API
+        if ConnectionMode.current == .cloud {
+            if let token = cachedAccessToken ?? (try? keychain.getAccessToken()) {
+                try? await logoutFromBackend(accessToken: token)
+            }
         }
         
         try? keychain.clearAllAuthData()
-        try? keychain.deleteVaultEndpoint()
+        if ConnectionMode.current == .cloud {
+            try? keychain.deleteVaultEndpoint()
+        }
+        // selfhost: 保留 selfHostVaultURL 和 ConnectionMode 便于重新登录
+        
+        // 删除缓存的密码（用户手动退出时必须重新输入密码）
+        try? keychain.deleteSelfHostPassword()
+        
         cachedAccessToken = nil
         cachedUser = nil
         isVaultBound = false
@@ -382,6 +484,14 @@ actor AuthManager {
     /// 解析 Vault URL：每次重新连接时刷新 endpoints，LAN 优先探测
     /// 所有需要 vault URL 的消费者统一调用此方法
     func resolveVaultURL(forceRefresh: Bool = false) async -> String? {
+        // Selfhost 模式直接返回保存的 vault URL
+        if ConnectionMode.current == .selfhost {
+            let url = KeychainService.shared.getSelfHostVaultURL()
+            resolvedVaultURL = url
+            resolvedIsLAN = false
+            return url
+        }
+        
         // 1. 缓存有效且非强制刷新时：
         //    - 如果缓存的是 LAN 地址，直接返回
         //    - 如果缓存的是 tunnel，仍然尝试 LAN 探测（LAN 优先策略）

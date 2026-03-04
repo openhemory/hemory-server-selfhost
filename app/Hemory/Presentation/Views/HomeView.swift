@@ -102,12 +102,15 @@ struct HomeView: View {
                             .padding(.bottom, HemorySpacing.sm)
                         
                         // 健康数据图层开关
-                        if timelineViewModel.isHealthKitAvailable || timelineViewModel.isCalendarAuthorized {
+                        if timelineViewModel.isHealthKitAvailable || timelineViewModel.isCalendarAuthorized || !timelineViewModel.speechDensityBuckets.isEmpty {
                             HealthLayerToggleView(
                                 showHeartRate: $timelineViewModel.showHeartRate,
                                 showStepCount: $timelineViewModel.showStepCount,
                                 showSleep: $timelineViewModel.showSleep,
-                                showCalendar: $timelineViewModel.showCalendar
+                                showCalendar: $timelineViewModel.showCalendar,
+                                showSpeechDensity: $timelineViewModel.showSpeechDensity,
+                                showSegments: $timelineViewModel.showSegments,
+                                showAISplit: timelineViewModel.aiSplitSegments.isEmpty ? nil : $timelineViewModel.showAISplit
                             )
                             .padding(.bottom, HemorySpacing.sm)
                         }
@@ -184,6 +187,30 @@ struct HomeView: View {
             if showInsightModal {
                 InsightModal(isPresented: $showInsightModal, segments: timelineViewModel.segments)
             }
+            
+            // AI Split loading overlay
+            if timelineViewModel.isLoadingAISplit {
+                Color.black.opacity(0.3)
+                    .ignoresSafeArea()
+                    .allowsHitTesting(true)
+                
+                VStack(spacing: 16) {
+                    ProgressView()
+                        .progressViewStyle(CircularProgressViewStyle(tint: .green))
+                        .scaleEffect(1.3)
+                    Text("AI 正在分析对话...")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundColor(.white)
+                    Text("可能需要 30 秒到 2 分钟")
+                        .font(.system(size: 12))
+                        .foregroundColor(.white.opacity(0.6))
+                }
+                .padding(32)
+                .background(
+                    RoundedRectangle(cornerRadius: 16)
+                        .fill(Color(hex: "1A1A26").opacity(0.95))
+                )
+            }
         }
         .overlay {
             if showDatePicker {
@@ -220,6 +247,10 @@ struct HomeView: View {
                 initialFileURL: pendingFileURL
             )
             .presentationDetents([.large])
+        }
+        .sheet(item: $selectedAISplitSegment) { segment in
+            AISplitDetailSheet(segment: segment)
+                .presentationDetents([.medium])
         }
 
     }
@@ -371,19 +402,87 @@ struct HomeView: View {
         .background(Color.hemoryYellow.opacity(0.08))
     }
     
+    // MARK: - Day SRT State
+    @State private var isDayingSRT = false
+    @State private var showDaySRTError = false
+    @State private var daySRTErrorMessage = ""
+    @State private var daySRTFileURL: URL?
+    @State private var showDaySRTShare = false
+    
+    // MARK: - Speech Density State
+    @State private var isLoadingDensity = false
+    @State private var showDensityError = false
+    @State private var densityErrorMessage = ""
+    
+    // MARK: - AI Split State
+    @State private var showAISplitError = false
+    @State private var aiSplitErrorMessage = ""
+    @State private var selectedAISplitSegment: AISplitSegment?
+    
     // MARK: - Date Summary Bar
     private var dateSummaryBar: some View {
-        VStack(spacing: HemorySpacing.xs) {
-            HStack(spacing: HemorySpacing.lg) {
-                summaryItem(icon: "waveform", value: "\(timelineViewModel.sessionCount)", label: "会话")
-                summaryItem(icon: "clock", value: formattedDuration, label: "时长")
-                summaryItem(icon: "chart.bar.fill", value: "已覆盖\(timelineViewModel.coveragePercentage)%", label: "")
+        HStack(spacing: HemorySpacing.sm) {
+            Text("\(timelineViewModel.sessionCount)段 · \(formattedDuration) · \(timelineViewModel.coveragePercentage)%")
+                .font(.system(size: 12))
+                .foregroundColor(.hemoryGray400)
+            
+            Spacer()
+            
+            compactButton(
+                icon: isDayingSRT ? nil : "text.quote",
+                label: "字幕",
+                color: .hemoryBlue,
+                isLoading: isDayingSRT
+            ) { downloadDaySRT() }
+            .disabled(isDayingSRT)
+            
+            compactButton(
+                icon: isLoadingDensity ? nil : "text.bubble.fill",
+                label: "语密",
+                color: .orange,
+                isLoading: isLoadingDensity
+            ) { loadSpeechDensity() }
+            .disabled(isLoadingDensity)
+            
+            compactButton(
+                icon: timelineViewModel.isLoadingAISplit ? nil : "scissors",
+                label: "AI拆分",
+                color: .green,
+                isLoading: timelineViewModel.isLoadingAISplit
+            ) { loadAISplit(force: false) }
+            .disabled(timelineViewModel.isLoadingAISplit)
+            .contextMenu {
+                Button {
+                    loadAISplit(force: true)
+                } label: {
+                    Label("重新生成", systemImage: "arrow.clockwise")
+                }
             }
         }
         .padding(.horizontal, HemorySpacing.md)
-        .padding(.vertical, HemorySpacing.sm)
+        .padding(.vertical, 6)
         .background(Color.hemoryCard.opacity(0.5))
         .cornerRadius(HemoryRadius.md)
+        .alert("下载失败", isPresented: $showDaySRTError) {
+            Button("知道了", role: .cancel) {}
+        } message: {
+            Text(daySRTErrorMessage)
+        }
+        .alert("语密计算失败", isPresented: $showDensityError) {
+            Button("知道了", role: .cancel) {}
+        } message: {
+            Text(densityErrorMessage)
+        }
+        .alert("AI 拆分失败", isPresented: $showAISplitError) {
+            Button("知道了", role: .cancel) {}
+        } message: {
+            Text(aiSplitErrorMessage)
+        }
+        .sheet(isPresented: $showDaySRTShare) {
+            if let url = daySRTFileURL {
+                ShareSheet(activityItems: [url])
+            }
+        }
     }
     
     private var formattedDuration: String {
@@ -396,17 +495,25 @@ struct HomeView: View {
         return mins > 0 ? "\(hours)时\(mins)分" : "\(hours)时"
     }
     
-    private func summaryItem(icon: String, value: String, label: String) -> some View {
-        HStack(spacing: HemorySpacing.xs) {
-            Image(systemName: icon)
-                .font(.system(size: 12))
-                .foregroundColor(.hemoryBlue)
-            Text(value)
-                .font(HemoryFont.headline(14))
-                .foregroundColor(.white)
-            Text(label)
-                .font(HemoryFont.caption())
-                .foregroundColor(.hemoryGray400)
+    private func compactButton(icon: String?, label: String, color: Color, isLoading: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 3) {
+                if isLoading {
+                    ProgressView()
+                        .scaleEffect(0.5)
+                        .tint(color)
+                } else if let icon {
+                    Image(systemName: icon)
+                        .font(.system(size: 10))
+                }
+                Text(label)
+                    .font(.system(size: 10, weight: .medium))
+            }
+            .foregroundColor(color)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3)
+            .background(color.opacity(0.12))
+            .cornerRadius(6)
         }
     }
     
@@ -440,13 +547,15 @@ struct HomeView: View {
                 }
                 
                 // Segment color blocks layer (background overlay)
-                ForEach(timelineViewModel.segments) { segment in
-                    segmentColorBlock(segment, rangeStart: 0)
-                }
-                
-                // 前一天跨夜录音块（从 00:00 开始）
-                ForEach(timelineViewModel.crossMidnightSegments) { xmid in
-                    crossMidnightBlock(xmid)
+                if timelineViewModel.showSegments {
+                    ForEach(timelineViewModel.segments) { segment in
+                        segmentColorBlock(segment, rangeStart: 0)
+                    }
+                    
+                    // 前一天跨夜录音块（从 00:00 开始）
+                    ForEach(timelineViewModel.crossMidnightSegments) { xmid in
+                        crossMidnightBlock(xmid)
+                    }
                 }
                 
                 // Heart rate overlay
@@ -459,9 +568,26 @@ struct HomeView: View {
                     StepCountOverlayView(samples: timelineViewModel.healthData.stepCounts, hourHeight: TimelineConfig.hourHeight, leadingOffset: 60)
                 }
                 
+                // Speech density overlay
+                if timelineViewModel.showSpeechDensity && !timelineViewModel.speechDensityBuckets.isEmpty {
+                    SpeechDensityOverlayView(buckets: timelineViewModel.speechDensityBuckets, hourHeight: TimelineConfig.hourHeight, leadingOffset: 60)
+                }
+                
                 // Calendar overlay (above segments, below current time indicator)
                 if timelineViewModel.showCalendar && !timelineViewModel.calendarEvents.isEmpty {
                     CalendarOverlayView(events: timelineViewModel.calendarEvents, hourHeight: TimelineConfig.hourHeight, leadingOffset: 60)
+                }
+                
+                // AI Split overlay (green blocks)
+                if timelineViewModel.showAISplit && !timelineViewModel.aiSplitSegments.isEmpty {
+                    AISplitOverlayView(
+                        segments: timelineViewModel.aiSplitSegments,
+                        hourHeight: TimelineConfig.hourHeight,
+                        leadingOffset: 60,
+                        onTap: { segment in
+                            selectedAISplitSegment = segment
+                        }
+                    )
                 }
                 
                 // Tap interaction overlay (captures taps, moves indicator then acts)
@@ -565,6 +691,97 @@ struct HomeView: View {
         }
     }
     
+    /// 下载全天 SRT 并弹出分享
+    private func downloadDaySRT() {
+        isDayingSRT = true
+        Task {
+            do {
+                guard let baseURL = await AuthManager.shared.resolveVaultURL() else {
+                    throw URLError(.badURL)
+                }
+                let dateStr = timelineViewModel.dateString
+                let token = try await AuthManager.shared.ensureValidToken()
+                let userTZ = TimeZone.current.identifier
+                guard var components = URLComponents(string: "\(baseURL)/timeline/\(dateStr)/srt") else {
+                    throw URLError(.badURL)
+                }
+                components.queryItems = [URLQueryItem(name: "tz", value: userTZ)]
+                guard let url = components.url else {
+                    throw URLError(.badURL)
+                }
+                var request = URLRequest(url: url)
+                request.httpMethod = "GET"
+                request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+                
+                let (data, response) = try await URLSession.shared.data(for: request)
+                
+                guard let httpResponse = response as? HTTPURLResponse else {
+                    throw URLError(.badServerResponse)
+                }
+                if httpResponse.statusCode == 401 {
+                    await AuthManager.shared.handleUnauthorized()
+                    throw URLError(.userAuthenticationRequired)
+                }
+                guard httpResponse.statusCode == 200 else {
+                    let body = String(data: data, encoding: .utf8) ?? ""
+                    throw NSError(domain: "DaySRT", code: httpResponse.statusCode,
+                                  userInfo: [NSLocalizedDescriptionKey: "HTTP \(httpResponse.statusCode): \(body)"])
+                }
+                
+                let tempDir = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("srt_export", isDirectory: true)
+                try? FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+                let fileURL = tempDir.appendingPathComponent("\(dateStr).srt")
+                try? FileManager.default.removeItem(at: fileURL)
+                try data.write(to: fileURL)
+                
+                await MainActor.run {
+                    daySRTFileURL = fileURL
+                    isDayingSRT = false
+                    showDaySRTShare = true
+                }
+            } catch {
+                await MainActor.run {
+                    isDayingSRT = false
+                    daySRTErrorMessage = error.localizedDescription
+                    showDaySRTError = true
+                }
+            }
+        }
+    }
+    
+    private func loadSpeechDensity() {
+        isLoadingDensity = true
+        let targetDate = timelineViewModel.dateString
+        Task {
+            let response = await TimelineService.shared.fetchSpeechDensity(for: targetDate)
+            await MainActor.run {
+                guard timelineViewModel.dateString == targetDate else {
+                    isLoadingDensity = false
+                    return
+                }
+                isLoadingDensity = false
+                if let response, !response.buckets.isEmpty {
+                    timelineViewModel.speechDensityBuckets = response.buckets
+                    timelineViewModel.showSpeechDensity = true
+                } else {
+                    densityErrorMessage = "当天无 SRT 数据，请先确认已有录音并完成转写"
+                    showDensityError = true
+                }
+            }
+        }
+    }
+    
+    private func loadAISplit(force: Bool) {
+        Task {
+            await timelineViewModel.loadAISplit(force: force)
+            if let error = timelineViewModel.aiSplitError {
+                aiSplitErrorMessage = error
+                showAISplitError = true
+            }
+        }
+    }
+    
     /// 消费导入动作（onChange 和 onAppear 共用）
     private func consumeImportAction(_ action: ImportAction) {
         let now = Date()
@@ -609,9 +826,10 @@ struct HomeView: View {
     
     /// 命中检测结果
     private enum TapHitResult {
+        case aiSplit(AISplitSegment)
+        case calendarEvent(CalendarEvent)
         case conversation(TimelineSegment)
         case crossMidnight(CrossMidnightSegment)
-        case calendarEvent(CalendarEvent)
         case emptyTime(Date)
     }
     
@@ -634,10 +852,35 @@ struct HomeView: View {
     }
     
     /// 检测点击位置命中了什么
+    /// 优先级: AI 分段 > 日程 > 对话块 > 跨夜块 > 空白（导入）
     private func hitTest(minutes: Int) -> TapHitResult {
         let cal = Calendar.current
         
-        // 优先级 1: 对话块（convId 不为空的 segment）
+        // 优先级 1: AI 分段块
+        if timelineViewModel.showAISplit {
+            for segment in timelineViewModel.aiSplitSegments {
+                let startMin = segment.startHour * 60 + segment.startMinute
+                let endMin = segment.endHour * 60 + segment.endMinute
+                let effectiveEnd = max(endMin, startMin + 1)
+                if minutes >= startMin && minutes < effectiveEnd {
+                    return .aiSplit(segment)
+                }
+            }
+        }
+        
+        // 优先级 2: 日程块
+        if timelineViewModel.showCalendar {
+            for event in timelineViewModel.calendarEvents {
+                let startMin = cal.component(.hour, from: event.startDate) * 60 + cal.component(.minute, from: event.startDate)
+                let endMin = cal.component(.hour, from: event.endDate) * 60 + cal.component(.minute, from: event.endDate)
+                let effectiveEnd = event.isAllDay ? 24 * 60 : max(endMin, startMin + 1)
+                if minutes >= startMin && minutes < effectiveEnd {
+                    return .calendarEvent(event)
+                }
+            }
+        }
+        
+        // 优先级 3: 对话块（convId 不为空的 segment）
         for segment in timelineViewModel.segments {
             guard segment.convId != nil else { continue }
             let startMin = cal.component(.hour, from: segment.startDate) * 60 + cal.component(.minute, from: segment.startDate)
@@ -648,7 +891,7 @@ struct HomeView: View {
             }
         }
         
-        // 优先级 2: 跨午夜录音块（从 00:00 开始到 endDate）
+        // 优先级 4: 跨午夜录音块
         for xmid in timelineViewModel.crossMidnightSegments {
             let endMin = cal.component(.hour, from: xmid.endDate) * 60 + cal.component(.minute, from: xmid.endDate)
             if minutes >= 0 && minutes < max(endMin, 1) {
@@ -656,17 +899,7 @@ struct HomeView: View {
             }
         }
         
-        // 优先级 3: 日程块
-        for event in timelineViewModel.calendarEvents {
-            let startMin = cal.component(.hour, from: event.startDate) * 60 + cal.component(.minute, from: event.startDate)
-            let endMin = cal.component(.hour, from: event.endDate) * 60 + cal.component(.minute, from: event.endDate)
-            let effectiveEnd = event.isAllDay ? 24 * 60 : max(endMin, startMin + 1)
-            if minutes >= startMin && minutes < effectiveEnd {
-                return .calendarEvent(event)
-            }
-        }
-        
-        // 优先级 3: 空白时间区域
+        // 优先级 5: 空白时间（弹出导入菜单）
         return .emptyTime(roundToHalfHour(minutes))
     }
     
@@ -676,13 +909,15 @@ struct HomeView: View {
         let result = hitTest(minutes: minutes)
         
         switch result {
+        case .aiSplit(let segment):
+            selectedAISplitSegment = segment
+        case .calendarEvent(let event):
+            tappedCalendarEventTitle = event.title
+            showCalendarEventAlert = true
         case .conversation:
             break
         case .crossMidnight:
             break
-        case .calendarEvent(let event):
-            tappedCalendarEventTitle = event.title
-            showCalendarEventAlert = true
         case .emptyTime(let startTime):
             tappedStartTime = startTime
             withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
@@ -915,6 +1150,7 @@ struct HomeView: View {
                     get: { timelineViewModel.currentDate },
                     set: { date in
                         timelineViewModel.goToDate(date)
+                        withAnimation(.easeInOut(duration: 0.25)) { showDatePicker = false }
                     }
                 ),
                 displayedComponents: .date

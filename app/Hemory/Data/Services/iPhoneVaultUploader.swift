@@ -193,7 +193,7 @@ class iPhoneVaultUploader: ObservableObject {
         if !pendingUploads.isEmpty {
             startNetworkMonitoring()
             DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { [weak self] in
-                self?.processQueue()
+                self?.resumePendingUploadsIfNeeded(trigger: "init")
             }
         }
     }
@@ -252,10 +252,21 @@ class iPhoneVaultUploader: ObservableObject {
                 self.savePendingUploads()
                 self.startNetworkMonitoring()
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
-                    self?.processQueue()
+                    self?.resumePendingUploadsIfNeeded(trigger: "enqueue")
                 }
             }
         }
+    }
+
+    /// 生命周期兜底：确保有待上传文件时队列始终可被拉起（不依赖具体页面）
+    func resumePendingUploadsIfNeeded(trigger: String = "manual") {
+        guard pendingCount > 0 else { return }
+        startNetworkMonitoring()
+        if !isProcessingQueue {
+            processQueue()
+        }
+        BackgroundTaskManager.shared.scheduleAudioUploadTask()
+        logger.info("Resume upload queue: trigger=\(trigger), pending=\(self.pendingCount), processing=\(self.isProcessingQueue)")
     }
 
     func retryUpload(fileName: String) {
@@ -1076,6 +1087,12 @@ class iPhoneVaultUploader: ObservableObject {
                 self.pendingUploads = uploads
                 self.pendingCount = uploads.count
                 if needsSave { self.savePendingUploads() }
+                if !uploads.isEmpty {
+                    self.startNetworkMonitoring()
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                        self?.resumePendingUploadsIfNeeded(trigger: "loadPendingUploads")
+                    }
+                }
             }
         }
     }
@@ -1111,6 +1128,10 @@ class iPhoneVaultUploader: ObservableObject {
         case uploading
         case uploaded
         case failed
+    }
+
+    var isQueueProcessing: Bool {
+        isProcessingQueue
     }
 
     func uploadStatus(for fileName: String) -> UploadStatusForUI {

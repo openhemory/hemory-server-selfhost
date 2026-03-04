@@ -14,7 +14,7 @@ Worker MUST 扫描 `{user_id}/audio/{YYYY}/{MMDD}/` 下的元数据 JSON，仅�
 
 #### Scenario: 跳过非 pending 状态
 - **WHEN** Worker 扫描到一个录音会话的元数据 JSON
-- **AND** `processing.status` 不为 `pending`（如 uploading / processing / completed / failed）
+- **AND** `processing.status` 不为 `pending`（如 uploading / processing / preprocessed / completed / failed）
 - **THEN** MUST 跳过该会话，不做任何处理
 
 ### Requirement: Worker SHALL 将输入音频转换为标准格式
@@ -101,6 +101,12 @@ Worker MUST 通过统一的 `PreprocessASRBackend` 接口调用预处理 ASR 转
 - **AND** MUST 通过 on-device 重试（最多 2 次）减少 server fallback 频率
 - **AND** 批量处理多个文件时 SHOULD 监控 server 错误，遇到限流错误时 SHOULD 暂停 server 请求，仅使用 on-device
 
+#### Open Issue: Apple ASR 高并发拒绝导致识别错误
+- **现象**：长录音（>15 分钟）处理时，大量 VAD chunk 连续调用 Apple SFSpeechRecognizer，从中后段开始密集出现 `kAFAssistantErrorDomain Code=1110 "No speech detected"` 错误，但实际音频包含正常语音
+- **已知原因**：每个 chunk 都 spawn 独立子进程创建新的 SFSpeechRecognizer 实例，高频连续调用导致 Apple 系统级资源耗尽或限流；handler 回调中 error 优先于 result 检查也会丢弃有效 partial result
+- **临时缓解**：已增加指数退避重试（on-device 3 次 1s/2s/4s + server 2 次 2s）、修复 handler 逻辑（result 优先）、chunk 间增加 0.5s 间隔
+- **待解决方向**：考虑复用单个长寿命子进程处理多个 chunk（避免反复 spawn）、引入自适应限流（根据连续失败次数动态增加间隔）、或在 on-device 连续失败时暂停一段时间后批量重试
+
 #### Scenario: 预处理 ASR 转写失败
 - **WHEN** 某个片段的预处理 ASR 转写失败
 - **THEN** MUST 记录错误并重试（最多 3 次），全部失败则标记该子录音为 failed
@@ -123,9 +129,10 @@ Worker MUST 将预处理 ASR 转写结果按时间区间生成标准 SRT 格式�
 - **THEN** MUST 生成 `{baseName}_{NN}.srt`
 
 #### Scenario: 主录音合并 SRT
-- **WHEN** 一个会话的所有子录音 SRT 均已生成
-- **THEN** MUST 按 segment_index 顺序合并所有子 SRT，生成 `{baseName}.srt`
+- **WHEN** Worker 处理完一个子录音的预处理
+- **THEN** MUST 立即按 segment_index 顺序合并所有已有子 SRT，重写 `{baseName}.srt`
 - **AND** 合并时 MUST 累加前序 segment 的 duration 作为时间偏移，使时间戳连续递增
+- **AND** 缺失的子 SRT 文件 MUST 跳过，不影响其他 segment 的合并
 
 #### Scenario: SRT 输出位置
 - **WHEN** SRT 文件生成完成
@@ -138,15 +145,32 @@ Worker MUST 将预处理 ASR 转写结果按时间区间生成标准 SRT 格式�
   ```
 
 ### Requirement: Worker SHALL 管理子录音的处理状态
-Worker MUST 在处理过程中更新每个子录音的状态，支持断点续处理。
+Worker MUST 在处理过程中更新每个子录音的状态，支持增量处理和断点续处理。
 
 #### Scenario: 开始处理
 - **WHEN** Worker 开始处理某个子录音
-- **THEN** MUST 将该子录音状态更新为 `preprocessing`
+- **THEN** MUST 将该子录音的 `preprocessStatus` 更新为 `preprocessing`
 
 #### Scenario: 处理完成
 - **WHEN** Worker 完成某个子录音的 SRT 生成
-- **THEN** MUST 将该子录音状态更新为 `preprocessed`
+- **THEN** MUST 将该子录音的 `preprocessStatus` 更新为 `preprocessed`
+- **THEN** MUST 通过 Vault API `POST /ingest/audio/{user_id}/{base_name}/segment-status` 回写状态
+
+#### Scenario: 增量处理 — 跳过已完成子录音
+- **WHEN** Worker 处理一个录音会话
+- **AND** 某个子录音的 `preprocessStatus` 已为 `preprocessed`
+- **THEN** MUST 跳过该子录音的音频下载和 ASR 转写
+- **AND** MUST 从 Vault 下载该子录音已有的 SRT 文件用于合并
+
+#### Scenario: 增量处理 — 即时合并 SRT
+- **WHEN** Worker 完成一个新子录音的预处理
+- **THEN** MUST 立即重写合并主 SRT（包含所有已有 SRT + 新生成 SRT）
+- **AND** 不必等待所有子录音处理完成，已处理部分的字幕即时可用
+
+#### Scenario: 会话级状态
+- **WHEN** Worker 完成一个录音会话中所有待处理子录音的预处理
+- **THEN** MUST 将 `processing.status` 设为 `preprocessed`（而非 `completed`）
+- **AND** MUST 在 `processing` 中记录 `processed_segment_count`（已处理的 segment 数量）
 
 #### Scenario: 并发控制
 - **WHEN** Worker 处理多个主录音

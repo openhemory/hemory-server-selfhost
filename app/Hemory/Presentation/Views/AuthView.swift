@@ -17,6 +17,7 @@ struct AuthView: View {
     @State private var errorMessage: String?
     @State private var isNetworkAvailable: Bool = true
     @State private var canUseBiometrics: Bool = false
+    @State private var showSelfHostLogin = false
     
     private static let taglines: [(en: String, zh: String, features: String)] = [
         ("Say it. Search it. Own it", "说出来，搜得到，永远是你的", "转录  搜索  数据主权"),
@@ -59,22 +60,38 @@ struct AuthView: View {
                         .font(.largeTitle.bold())
                         .foregroundColor(.white)
                     
-                    VStack(spacing: 6) {
-                        Text(tagline.en)
-                            .font(.subheadline)
-                            .foregroundColor(.gray)
-                        Text(tagline.zh)
-                            .font(.subheadline)
-                            .foregroundColor(.gray)
-                        Text(tagline.features)
-                            .font(.caption2)
-                            .foregroundColor(.gray.opacity(0.6))
-                    }
-                    .multilineTextAlignment(.center)
+                    Text(tagline.en)
+                        .font(.subheadline)
+                        .foregroundColor(.gray)
+                        .multilineTextAlignment(.center)
                 }
                 
                 Spacer()
                 
+                // 自托管服务器连接（主要入口）
+                Button(action: { showSelfHostLogin = true }) {
+                    HStack(spacing: 12) {
+                        Image(systemName: "server.rack")
+                            .font(.system(size: 20))
+                        Text("连接自托管服务器")
+                            .font(.headline)
+                    }
+                    .foregroundColor(.white)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 56)
+                    .background(
+                        LinearGradient(
+                            colors: [Color.blue, Color.purple],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    )
+                    .cornerRadius(12)
+                }
+                .padding(.horizontal, 40)
+                
+                // 暂时隐藏 Apple 登录（云服务）
+                /*
                 // Sign in button
                 SignInWithAppleButton(.signIn) { request in
                     request.requestedScopes = [.fullName, .email]
@@ -85,6 +102,7 @@ struct AuthView: View {
                 .frame(height: 50)
                 .cornerRadius(12)
                 .padding(.horizontal, 40)
+                */
                 
                 // 离线模式按钮（仅在网络不可用、设备支持生物识别、且曾经登录过时显示）
                 if !isNetworkAvailable && canUseBiometrics && hasLastUser {
@@ -137,6 +155,10 @@ struct AuthView: View {
         }
         .onDisappear {
             networkMonitor.cancel()
+        }
+        .fullScreenCover(isPresented: $showSelfHostLogin) {
+            SelfHostLoginView()
+                .environmentObject(appState)
         }
     }
     

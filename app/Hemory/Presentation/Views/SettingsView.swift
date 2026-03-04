@@ -10,6 +10,7 @@ import HealthKit
 
 struct SettingsView: View {
     @Binding var isPresented: Bool
+    @EnvironmentObject var appState: AppState
     var safeAreaTop: CGFloat = 0
     var syncStatus: SyncStatus = .synced
     var conflictCount: Int = 0
@@ -19,6 +20,7 @@ struct SettingsView: View {
     @State private var showWatchLogs = false
     @State private var showIPhoneLogs = false
     @State private var showMCPServerShare = false
+    @State private var showSignOutConfirm = false
     @State private var healthKitAvailable = HKHealthStore.isHealthDataAvailable()
     @State private var defaultWakeHour: Int = {
         if let stored = UserDefaults.standard.object(forKey: "timeline.defaultWakeHour") as? Int {
@@ -114,50 +116,94 @@ struct SettingsView: View {
     
     // MARK: - Account Section
     private var accountSection: some View {
-        CardView {
-            HStack(spacing: 16) {
-                // Avatar
-                ZStack {
-                    Circle()
-                        .fill(LinearGradient.hemoryPrimaryGradient)
-                        .frame(width: 64, height: 64)
-                    Text("H")
-                        .font(.system(size: 24, weight: .bold))
-                        .foregroundColor(.white)
-                }
-                
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Text("Hemory")
-                            .font(HemoryFont.headline(18))
-                            .foregroundColor(.white)
-                        
-                        // PRO Badge 🧪
-                        HStack(spacing: 4) {
-                            Image(systemName: "crown.fill")
-                                .font(.system(size: 10))
-                                .foregroundColor(.hemoryYellow)
-                            Text("PRO 🧪")
-                                .font(.system(size: 10, weight: .bold))
+        VStack(alignment: .leading, spacing: HemorySpacing.sm) {
+            Text("账号")
+                .font(HemoryFont.small())
+                .foregroundColor(.hemoryGray500)
+                .padding(.horizontal, 4)
+            
+            CardView(padding: 0) {
+                VStack(spacing: 0) {
+                    HStack(spacing: 16) {
+                        ZStack {
+                            Circle()
+                                .fill(LinearGradient.hemoryPrimaryGradient)
+                                .frame(width: 56, height: 56)
+                            Image(systemName: ConnectionMode.current == .selfhost ? "server.rack" : "person.crop.circle.fill")
+                                .font(.system(size: 22))
+                                .foregroundColor(.white)
                         }
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(LinearGradient.hemoryPrimaryGradient)
-                        .cornerRadius(HemoryRadius.sm)
+                        
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(appState.currentUser?.name ?? accountDisplayName)
+                                .font(HemoryFont.headline(16))
+                                .foregroundColor(.white)
+                            
+                            HStack(spacing: 6) {
+                                Text(ConnectionMode.current == .selfhost ? "自托管" : "iCloud")
+                                    .font(.system(size: 11, weight: .medium))
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(ConnectionMode.current == .selfhost ? Color.orange.opacity(0.2) : Color.hemoryBlue.opacity(0.2))
+                                    .foregroundColor(ConnectionMode.current == .selfhost ? .orange : .hemoryBlue)
+                                    .cornerRadius(4)
+                                
+                                Text(accountIdText)
+                                    .font(HemoryFont.caption())
+                                    .foregroundColor(.hemoryGray500)
+                                    .lineLimit(1)
+                            }
+                        }
+                        
+                        Spacer()
                     }
+                    .padding(HemorySpacing.md)
                     
-                    Text("hello@hemory.app 🧪")
-                        .font(HemoryFont.caption())
-                        .foregroundColor(.hemoryGray500)
+                    Divider().background(Color.hemoryGray800).padding(.horizontal, HemorySpacing.md)
+                    
+                    Button {
+                        showSignOutConfirm = true
+                    } label: {
+                        HStack {
+                            Image(systemName: "rectangle.portrait.and.arrow.right")
+                                .font(.system(size: 16))
+                                .foregroundColor(.hemoryRed)
+                            Text("退出登录")
+                                .font(HemoryFont.body())
+                                .foregroundColor(.hemoryRed)
+                            Spacer()
+                        }
+                        .padding(HemorySpacing.md)
+                        .contentShape(Rectangle())
+                    }
                 }
-                
-                Spacer()
-                
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 14))
-                    .foregroundColor(.hemoryGray600)
             }
         }
+        .alert("退出登录", isPresented: $showSignOutConfirm) {
+            Button("退出", role: .destructive) {
+                Task {
+                    await appState.signOut()
+                    isPresented = false
+                }
+            }
+            Button("取消", role: .cancel) { }
+        } message: {
+            Text("退出后可使用其他账号登录，本地数据不会被删除。")
+        }
+    }
+    
+    private var accountDisplayName: String {
+        if let userId = appState.currentUser?.appleUserId {
+            return String(userId.prefix(12)) + "..."
+        }
+        return "未知用户"
+    }
+    
+    private var accountIdText: String {
+        if let userId = appState.currentUser?.appleUserId {
+            return String(userId.prefix(8))
+        }
+        return ""
     }
     
     // MARK: - Device Section
@@ -524,4 +570,5 @@ extension SettingsRow where Trailing == EmptyView {
 
 #Preview {
     SettingsView(isPresented: .constant(true))
+        .environmentObject(AppState())
 }

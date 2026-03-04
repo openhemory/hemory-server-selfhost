@@ -278,6 +278,13 @@ extension WatchSessionManager: WCSessionDelegate {
             }
             replyHandler?(["status": "received"])
             
+        case "signOut":
+            LogManager.shared.info(.upload, "WatchSessionManager: signOut received from iPhone")
+            DispatchQueue.main.async {
+                NotificationCenter.default.post(name: .iPhoneRequestedSignOut, object: nil)
+            }
+            replyHandler?(["status": "received"])
+            
         default:
             LogManager.shared.warning(.upload, "WatchSessionManager: unknown action: \(action)")
             replyHandler?(["status": "unknown action"])
@@ -289,4 +296,5 @@ extension Notification.Name {
     static let startRecordingFromIntent = Notification.Name("startRecordingFromIntent")
     static let watchAuthTokensSynced = Notification.Name("watchAuthTokensSynced")
     static let recordingScheduleUpdated = Notification.Name("recordingScheduleUpdated")
+    static let iPhoneRequestedSignOut = Notification.Name("iPhoneRequestedSignOut")
 }

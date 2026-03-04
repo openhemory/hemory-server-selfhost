@@ -57,10 +57,13 @@ class StepScheduler:
         worker_rank = profile_rank(worker.resource_profile)
 
         # Filter capabilities by circuit breaker availability (atomic acquire)
+        # Also exclude vault-execution steps — they run in-process, not via Worker
         allowed_caps = []
         acquired_providers: list[str] = []
         for cap in capabilities:
             step_cfg = STEP_TYPE_REGISTRY.get(cap)
+            if step_cfg and step_cfg.execution == "vault":
+                continue  # Vault-side steps are not leasable by Workers
             if step_cfg and step_cfg.provider:
                 if not self._breakers.acquire(step_cfg.provider):
                     continue
@@ -333,6 +336,9 @@ class StepScheduler:
         for wid in stale_ids:
             await self._requeue_worker_steps(wid)
 
+        # 3. Retry queued vault-side steps (breaker may have recovered)
+        await self._retry_queued_vault_steps()
+
     async def _requeue_worker_steps(self, worker_id: str) -> None:
         leased = await asyncio.to_thread(
             jobs_db.list_steps_by_status, self._conn, StepStatus.LEASED.value,
@@ -357,6 +363,48 @@ class StepScheduler:
                 )
                 self._release_breaker_for_step(step, failed=True)
                 self._engine.on_step_fail(step.step_id)
+
+    async def _retry_queued_vault_steps(self) -> None:
+        """Periodically sweep QUEUED vault-side steps whose DAG deps are met.
+
+        Covers the case where a vault step failed, was set back to QUEUED,
+        but the circuit breaker was OPEN at that moment — without this sweep
+        the step would sit in QUEUED forever since Workers skip vault steps.
+        Only steps with all depends_on in SUCCEEDED are dispatched, so DAG
+        ordering is never violated.
+        """
+        vault_executor = getattr(self._engine, "_vault_executor", None)
+        if vault_executor is None:
+            return
+
+        queued = await asyncio.to_thread(
+            jobs_db.list_steps_by_status, self._conn, StepStatus.QUEUED.value,
+        )
+        # Cache job status to avoid repeated lookups
+        job_status_cache: dict[str, JobStatus] = {}
+        for step in queued:
+            step_cfg = STEP_TYPE_REGISTRY.get(step.type)
+            if not step_cfg or step_cfg.execution != "vault":
+                continue
+            if step.step_id in vault_executor._running_tasks:
+                continue
+            # Skip steps belonging to terminal jobs
+            if step.job_id not in job_status_cache:
+                job = await asyncio.to_thread(jobs_db.get_job, self._conn, step.job_id)
+                job_status_cache[step.job_id] = job.status if job else JobStatus.FAILED
+            if job_status_cache[step.job_id] in (
+                JobStatus.SUCCEEDED, JobStatus.FAILED, JobStatus.CANCELED,
+            ):
+                continue
+            # Respect DAG: skip steps whose dependencies haven't all succeeded
+            if step.depends_on:
+                siblings = await asyncio.to_thread(
+                    jobs_db.list_steps_by_job, self._conn, step.job_id,
+                )
+                succeeded = {s.step_id for s in siblings if s.status == StepStatus.SUCCEEDED}
+                if not all(d in succeeded for d in step.depends_on):
+                    continue
+            await vault_executor.try_execute(step.step_id)
 
     # --- Query helpers ---
 

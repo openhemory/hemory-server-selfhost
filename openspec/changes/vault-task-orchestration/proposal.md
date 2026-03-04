@@ -3,12 +3,12 @@
 当前 Vault 同时承担 API 网关、任务调度、文件中转三重职责，导致：
 
 1. **I/O 放大**：Worker 通过 Vault HTTP 拉/传大文件，所有音频数据经 Vault 中转，出入网带宽成为瓶颈。
-2. **长任务不透明**：多步骤任务（VAD → 分段 → ASR → 合并 → 声纹）缺少统一状态机，客户端只能粗粒度轮询。
-3. **外部云无保护**：Azure ASR 等外部服务并发调用缺少限流、重试、熔断。
+2. **长任务不透明**：多步骤任务缺少统一状态机，客户端只能粗粒度轮询。
+3. **外部云无保护**：外部 ASR 服务并发调用缺少限流、重试、熔断。
 4. **失败恢复粗糙**：任务失败后整体重跑，无法只重跑失败片段。
-5. **扩展受限**：调度逻辑与 Vault 进程耦合，Worker 无法直接访问存储。
+5. **缺少智能分段**：录音没有自动按对话场景分段，用户需手动管理大量连续录音。
 
-本 change 采用"控制面/数据面分离 + Artifact 引用传递 + DAG 编排 + 分段并发 + 强容错"架构，分阶段落地。
+本 change 采用"控制面/数据面分离 + Artifact 引用传递 + DAG 编排 + 五步流水线 + 强容错"架构，分阶段落地。
 
 ## 架构模型
 
@@ -39,23 +39,30 @@ Client (iOS / Watch / MCP)
 │  │  POST /internal/steps/{id}/complete               │ │
 │  │  POST /internal/steps/{id}/fail                   │ │
 │  └───────────────────────────────────────────────────┘ │
+│                                                       │
+│  ┌───────────────────────────────────────────────────┐ │
+│  │  Conversation API (existing)                       │ │
+│  │  POST /ingest/transcription     ← 创建 conv       │ │
+│  │  POST /internal/timeline/enhance ← 更新 timeline   │ │
+│  └───────────────────────────────────────────────────┘ │
 └──────────────────────────────────────────────────────┘
          │ lease step                    ▲ complete/fail
          ▼                               │
    ┌───────────┐                  ┌───────────┐
-   │ Worker A  │ ──直读直写──→    │  Storage   │
-   │ gpu-large │                  │ fs:// now  │
-   │ slots: 2  │                  │ s3:// next │
-   └───────────┘                  └───────────┘
-         │
-         ▼
-   ┌───────────┐
-   │ Azure ASR │  ← 令牌桶限流 + 熔断
-   │ 等外部云   │
+   │ Worker    │ ──fs://直读写──→ │  Storage   │
+   │           │                  │ vault_data │
+   │ 配置:     │                  │ fs:// now  │
+   │ vault_data│                  │ s3:// next │
+   │ =挂载路径 │                  └───────────┘
    └───────────┘
+         │
+         ├──→ OpenRouter LLM  ← 对话分段 + 标题摘要
+         └──→ ASR Service     ← 专业转写 + 说话人分离
 ```
 
-**关键变化**：Worker 直读直写存储，Vault 只传元数据和 artifact_uri，不再中转二进制文件。
+**关键变化**：
+- Worker 通过配置 `vault_data_path` 直读直写 Vault 数据目录，Vault 只传元数据和 artifact_uri
+- 处理产物中，SRT 等文件直接写入 `fs://vault_data`；conversation 创建等重要操作通过 Vault API 写入
 
 ## What Changes
 
@@ -65,8 +72,8 @@ Client (iOS / Watch / MCP)
 
 | 概念 | 说明 |
 |------|------|
-| `job` | 用户视角任务（如"转写这段音频"） |
-| `job_step` | DAG 节点（VAD、分段 ASR、合并等），可 fan-out/fan-in |
+| `job` | 用户视角任务（如"处理这段音频"） |
+| `job_step` | DAG 节点，可 fan-out/fan-in |
 | `artifact` | 每步产物引用（`fs://...` 或 `s3://...`），步骤间仅传 URI |
 | `attempt` | 步骤的重试记录 |
 
@@ -77,31 +84,53 @@ Step:     QUEUED → LEASED → RUNNING → SUCCEEDED / FAILED
 Attempt:  RUNNING → SUCCEEDED / FAILED
 ```
 
-### 2. 标准流程（音频并发转写）
+### 2. 五步流水线（核心处理流程）
 
 ```
-job: transcribe audio
+job: process audio recording
   │
-  ├─ step 1: preprocess (VAD)
-  │    input:  artifact_uri = fs://vault_data/{user}/audio/.../raw.aac
-  │    output: artifact_uri = fs://vault_data/{user}/audio/.../segments.json
+  ├─ Step 1: 预处理 ASR（preprocess_asr）
+  │    ─ 读取 fs://vault_data/{user}/audio/.../ 下的原始音频
+  │    ─ FFmpeg 转码 → VAD 分段 → 预处理 ASR 转写
+  │    ─ 产出：带精确时间戳的 SRT 字幕文件
+  │    ─ 输出直接写入 fs://vault_data（同目录下 .srt 文件）
   │
-  ├─ step 2: fan-out ASR (N 个并发分段)
-  │    step 2.1: asr_segment_0  → artifact: segment_0.srt
-  │    step 2.2: asr_segment_1  → artifact: segment_1.srt
-  │    ...
-  │    step 2.N: asr_segment_N  → artifact: segment_N.srt
+  ├─ Step 2: 对话分段（conversation_segmentation）
+  │    ─ 输入：Step 1 的 SRT（时间线 ASR）+ 对应录音的元数据
+  │    ─ 调用 OpenRouter 廉价大模型（如 gemini-2.0-flash）
+  │    ─ 使用分段 prompt：将时间线上的 ASR 文本按对话场景分段
+  │    ─ 每个分段输出：开始时间、结束时间、简要标题、摘要
+  │    ─ 通过 Vault API（POST /ingest/transcription）创建 conversation
+  │    ─ conversation 填入开始时间、结束时间、标题、摘要
   │
-  ├─ step 3: fan-in merge
-  │    input:  [segment_0.srt, ..., segment_N.srt]
-  │    output: artifact_uri = fs://.../{base_name}.srt
+  ├─ Step 3: 专业 ASR 转写（professional_asr）  [fan-out]
+  │    ─ 触发条件：用户交互 star 某个 conversation，或根据策略自动选择
+  │    ─ 根据 conversation 的时间范围，从 audio 时间线中动态提取多段音频
+  │    ─ fan-out 并行发送给 ASR 服务转写
+  │    ─ 每段 ASR 结果包含说话人区分（spk_01, spk_02...）
+  │    ─ 合并时按不同分段重命名说话人：p1_spk_01, p1_spk_02, p2_spk_01...
+  │    ─ fan-in 合并生成 conversation 正式 ASR
+  │    ─ 产出通过 Vault API 更新 conversation 的 SRT
   │
-  └─ step 4: voiceprint (可选)
-       input:  raw audio artifact_uri
-       output: voiceprint embedding
+  ├─ Step 4: 声纹聚类（voiceprint_clustering）
+  │    ─ 输入：Step 3 的 ASR（含 pN_spk_N 标记）+ 对应的音频特征片段
+  │    ─ 从特征片段音频计算声纹向量
+  │    ─ 对所有 pN_spk_N 进行跨分段声纹聚类
+  │    ─ 合并同一说话人的不同标签（如 p1_spk_01 = p3_spk_02）
+  │    ─ 产出：统一说话人标签的 ASR + 声纹向量
+  │
+  └─ Step 5: 声纹匹配（voiceprint_matching）
+       ─ 输入：Step 4 的声纹向量 + 聚类结果
+       ─ 与用户声纹库进行匹配
+       ─ 匹配成功：将说话人标签替换为已知姓名
+       ─ 匹配失败：添加新的说话人到声纹库
+       ─ 产出通过 Vault API 更新 conversation 的说话人信息
 ```
 
-失败只重跑失败片段（step 2.3 失败 → 只重跑 2.3），不影响已成功的分段。
+**失败恢复**：
+- Step 3 fan-out 中某段失败 → 只重跑失败片段，已成功分段的产物保留
+- Step 1/2 失败 → 整步重试，不影响其他 job
+- Step 4/5 失败 → 重试，不影响已生成的 ASR
 
 ### 3. Client-Facing API（JWT 认证）
 
@@ -110,7 +139,7 @@ job: transcribe audio
 POST /api/jobs
 Authorization: Bearer <jwt>
 Body: {
-    "type": "transcription",
+    "type": "audio_processing",
     "params": {"base_name": "20260226_140000"},
     "priority": "normal"
 }
@@ -124,15 +153,16 @@ Body: {
 GET /api/jobs/{job_id}
 → 200 {
     "job_id": "...",
-    "type": "transcription",
+    "type": "audio_processing",
     "status": "running",
-    "progress": 0.65,
-    "current_step": "asr_segment",
+    "progress": 0.35,
+    "current_step": "conversation_segmentation",
     "steps": [
-        {"name": "preprocess", "status": "succeeded"},
-        {"name": "asr_segment", "status": "running", "progress": "3/5"},
-        {"name": "merge", "status": "queued"},
-        {"name": "voiceprint", "status": "queued"}
+        {"name": "preprocess_asr", "status": "succeeded"},
+        {"name": "conversation_segmentation", "status": "running", "progress": "2/5"},
+        {"name": "professional_asr", "status": "queued"},
+        {"name": "voiceprint_clustering", "status": "queued"},
+        {"name": "voiceprint_matching", "status": "queued"}
     ],
     "created_at": "...",
     "error": null,
@@ -157,7 +187,9 @@ X-Ingest-Secret: <shared_secret>
 Body: {
     "worker_id": "worker-mac-mini-01",
     "resource_profile": "gpu-medium",
-    "capabilities": ["preprocess", "asr_segment", "voiceprint"],
+    "capabilities": ["preprocess_asr", "conversation_segmentation",
+                     "professional_asr", "voiceprint_clustering",
+                     "voiceprint_matching"],
     "max_concurrent_tasks": 3,
     "hardware": {"gpu_model": "Apple M2", "cpu_cores": 8, "ram_mb": 16384}
 }
@@ -172,39 +204,74 @@ Body: {
 }
 
 # 领取步骤（Pull 模式）
-GET /internal/steps/lease?worker_id=xxx&capabilities=asr_segment,preprocess
+GET /internal/steps/lease?worker_id=xxx&capabilities=preprocess_asr,conversation_segmentation
 → 200 {
     "step_id": "...",
     "job_id": "...",
-    "type": "asr_segment",
-    "params": {"segment_index": 3},
+    "type": "preprocess_asr",
+    "params": {"base_name": "20260226_140000", "user_id": "user123"},
     "input_artifacts": [
-        {"name": "audio_segment", "uri": "fs://vault_data/user123/audio/.../seg_3.aac"}
+        {"name": "audio_raw", "uri": "fs://vault_data/user123/audio/2026/0226/20260226_140000.aac"}
     ]
 }
 → 204 No Content
 
 # 上报进度
 POST /internal/steps/{step_id}/progress
-Body: {"worker_id": "...", "progress": 0.65, "message": "transcribing..."}
+Body: {"worker_id": "...", "progress": 0.65, "message": "transcribing segment 3/5..."}
 
 # 步骤完成
 POST /internal/steps/{step_id}/complete
 Body: {
     "worker_id": "...",
     "output_artifacts": [
-        {"name": "transcript", "uri": "fs://vault_data/user123/audio/.../seg_3.srt"}
+        {"name": "preprocess_srt", "uri": "fs://vault_data/user123/audio/2026/0226/20260226_140000.srt"}
     ]
 }
 
 # 步骤失败
 POST /internal/steps/{step_id}/fail
-Body: {"worker_id": "...", "error": "Azure ASR 429", "retryable": true}
+Body: {"worker_id": "...", "error": "ASR service 429", "retryable": true}
 ```
 
-### 5. Artifact URI 与存储抽象
+### 5. Worker 存储配置与读写策略
 
-统一 URI 规范，Worker 直读直写：
+Worker 通过配置文件直接访问 Vault 数据目录：
+
+```python
+class WorkerConfig(BaseSettings):
+    # Vault 数据目录挂载路径（fs:// URI 的根路径）
+    vault_data_path: Path = Path("/vault_data")
+    # ...其他配置
+```
+
+**读写策略**：
+
+| 操作 | 方式 | 说明 |
+|------|------|------|
+| 读取原始音频 | `fs://` 直读 | Worker 直接从 vault_data 目录读取 |
+| 写入预处理 SRT | `fs://` 直写 | 直接写入 vault_data 对应的音频目录 |
+| 创建 conversation | Vault API | 通过 `POST /ingest/transcription` 调用 |
+| 更新 conversation ASR | Vault API | 通过 Vault API 写入正式转写结果 |
+| 更新说话人信息 | Vault API | 通过 Vault API 更新声纹匹配结果 |
+| 读取录音元数据 | `fs://` 直读 | Worker 直接读取元数据 JSON |
+| 写入 VAD segments | `fs://` 直写 | 中间产物直接写入 |
+
+**原则**：数据文件（SRT、VAD segments 等）直接读写 fs://；涉及业务逻辑和数据一致性的操作（conversation 创建、ASR 更新、声纹库更新）通过 Vault API。
+
+部署配置（Docker volume 挂载）：
+```yaml
+services:
+  worker:
+    volumes:
+      - vault_data:/vault_data:rw  # 与 Vault 共享同一 volume
+    environment:
+      HEMORY_WORKER_VAULT_DATA_PATH: /vault_data
+```
+
+### 6. Artifact URI 与存储抽象
+
+统一 URI 规范，Worker 通过 `vault_data_path` 直读直写：
 
 | 阶段 | URI 格式 | 说明 |
 |------|----------|------|
@@ -219,17 +286,15 @@ class StorageClient:
     def exists(self, uri: str) -> bool: ...
 ```
 
-Worker 增加本地缓存（按内容哈希），减少重复下载。
+### 7. 外部服务保护
 
-### 6. 外部云保护
-
-对 Azure ASR 等外部服务：
+对 OpenRouter LLM 和 ASR 服务：
 - 令牌桶限流（per-provider 并发上限）
 - 熔断器（连续失败 N 次后暂停调用，冷却后半开探测）
 - 指数退避重试（429/5xx 自动重试）
 - 慢任务隔离队列与超时切断
 
-### 7. 持久化（SQLite jobs.db）
+### 8. 持久化（SQLite jobs.db）
 
 ```sql
 CREATE TABLE jobs (
@@ -300,7 +365,7 @@ CREATE TABLE workers (
 );
 ```
 
-### 8. 配置扩展
+### 9. 配置扩展
 
 ```python
 class VaultConfig(BaseSettings):
@@ -312,10 +377,23 @@ class VaultConfig(BaseSettings):
     step_lease_timeout_s: int = 1200
     resource_profiles_order: list[str] = ["cpu-only", "gpu-medium", "gpu-large"]
 
-    # --- External Cloud ---
-    azure_asr_max_concurrent: int = 5
-    azure_asr_circuit_breaker_threshold: int = 5
-    azure_asr_circuit_breaker_cooldown_s: int = 60
+    # --- External Service Protection ---
+    asr_max_concurrent: int = 5
+    asr_circuit_breaker_threshold: int = 5
+    asr_circuit_breaker_cooldown_s: int = 60
+    llm_max_concurrent: int = 10
+    llm_circuit_breaker_threshold: int = 5
+    llm_circuit_breaker_cooldown_s: int = 30
+
+class WorkerConfig(BaseSettings):
+    # --- Storage ---
+    vault_data_path: Path = Path("/vault_data")   # fs:// 根路径，挂载 Vault 数据目录
+
+    # --- LLM (对话分段) ---
+    llm_provider: str = "openrouter"
+    llm_api_key: str = ""
+    llm_model: str = "google/gemini-2.0-flash-001"  # 廉价模型用于分段
+    llm_base_url: str = "https://openrouter.ai/api/v1"
 ```
 
 ## 与现有 API 的迁移关系
@@ -330,6 +408,7 @@ class VaultConfig(BaseSettings):
 | 无 | `POST /api/jobs` | 客户端创建任务 |
 | 无 | `GET /api/jobs/{id}` | 步骤级进度查询 |
 | 无 | `POST /internal/workers/register` | Worker 注册 |
+| `POST /ingest/transcription` | 保留 | Worker 创建 conversation 时调用 |
 
 过渡期：旧 `/ingest/tasks` 系列 API 保留但标记 deprecated。
 
@@ -337,8 +416,10 @@ class VaultConfig(BaseSettings):
 
 | 阶段 | 内容 | 前置 |
 |------|------|------|
-| Phase 1a | 共享文件存储挂载到 Worker，去掉 Vault 文件 HTTP 中转 | Docker volume 配置 |
-| Phase 1b | Orchestrator + DAG 引擎 + 步骤级状态机 + 重试 | 无 |
+| Phase 1a | Worker `vault_data_path` 配置，共享文件存储挂载，去掉 Vault 文件 HTTP 中转 | Docker volume 配置 |
+| Phase 1b | Orchestrator + DAG 引擎 + 五步流水线状态机 + 重试 | 无 |
+| Phase 1c | Step 1（预处理 ASR）+ Step 2（对话分段）实现 | worker-preprocess change |
+| Phase 1d | Step 3（专业 ASR）+ Step 4/5（声纹聚类与匹配）实现 | Phase 1c |
 | Phase 2 | 存储抽象层切到 S3 兼容对象存储 | MinIO/S3 部署 |
 | Phase 3 | SSE/WebSocket 推送 + 自动扩缩容 | 可选 |
 
@@ -352,7 +433,7 @@ class VaultConfig(BaseSettings):
 
 ### Modified Capabilities
 - `spec.local.vault.app_ingest`: 旧任务 API deprecated，转发到 orchestrator
-- `spec.local.worker.inf_task-fetch`: Worker 适配新 Internal API + 直读直写存储
+- `spec.local.worker.dom_preprocess`: Worker 适配新 Internal API + 直读直写存储（预处理 ASR 本身由 worker-preprocess change 实现）
 
 ## Impact
 
@@ -362,8 +443,8 @@ class VaultConfig(BaseSettings):
   - `db.py`: jobs.db 初始化与 CRUD
   - `engine.py`: DAG 引擎 + 步骤调度 + 并发控制
   - `api.py`: `/api/jobs` + `/internal/workers` + `/internal/steps`
-  - `profiles.py`: 资源档位与任务类型注册
-  - `circuit_breaker.py`: 外部云熔断器
+  - `profiles.py`: 资源档位与任务类型注册（五步流水线 DAG 模板）
+  - `circuit_breaker.py`: 外部服务熔断器
   - `storage.py`: StorageClient 抽象层
 
 **修改代码**:
@@ -371,19 +452,27 @@ class VaultConfig(BaseSettings):
 - `ingest/api.py`: 旧 API deprecated
 
 **Worker 侧**:
+- `config.py`: 新增 `vault_data_path`（fs:// 根路径）、LLM 配置
 - 新增 `StorageClient` 直读直写
+- 新增对话分段模块（LLM 调用 + conversation 创建）
 - 适配步骤级 API（lease/progress/complete/fail）
+- 专业 ASR 模块（fan-out 并行 + 说话人分段重命名 + fan-in 合并）
+- 声纹聚类与匹配模块
 
 ## Risks
 
 1. **共享文件系统单点**：NFS/volume 故障影响所有 Worker。缓解：Phase 2 切 S3。
-2. **DAG 复杂度**：步骤依赖管理增加复杂度。缓解：先支持线性 + fan-out/fan-in，不做通用 DAG。
-3. **向后兼容**：旧 Worker 使用 `/ingest/tasks`。缓解：保留旧 API 转发层。
-4. **SQLite 并发**：高并发写入瓶颈。缓解：WAL 模式 + 私有部署场景并发量低。
+2. **DAG 复杂度**：五步流水线 + fan-out/fan-in 增加复杂度。缓解：先支持线性 + fan-out/fan-in，不做通用 DAG。
+3. **LLM 分段质量**：廉价模型分段可能不准确。缓解：分段 prompt 迭代优化 + 用户可手动调整。
+4. **说话人重命名一致性**：跨分段 pN_spk_N 合并依赖声纹聚类准确率。缓解：Step 4/5 可独立重跑。
+5. **向后兼容**：旧 Worker 使用 `/ingest/tasks`。缓解：保留旧 API 转发层。
+6. **SQLite 并发**：高并发写入瓶颈。缓解：WAL 模式 + 私有部署场景并发量低。
 
 ## 验收指标
 
 1. Vault 出入网字节下降 70% 以上
 2. 同等机器下任务吞吐提升 2-4 倍
-3. 长任务成功率 ≥ 99%
-4. 故障恢复时间（MTTR）控制在分钟级
+3. 录音自动分段为有意义的 conversation，每个含标题和摘要
+4. 专业 ASR 转写准确率达到商用水平，说话人区分正确
+5. 声纹匹配覆盖率 ≥ 90%（已知说话人）
+6. 故障恢复时间（MTTR）控制在分钟级

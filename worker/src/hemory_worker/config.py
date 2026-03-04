@@ -56,9 +56,15 @@ class WorkerConfig(BaseSettings):
     port: int = 8035
 
     def model_post_init(self, __context) -> None:
-        """Generate worker_id if not set."""
+        """Generate worker_id if not set, persist to file for reuse across restarts."""
         if not self.worker_id:
-            self.worker_id = f"worker-{uuid.uuid4().hex[:8]}"
+            id_file = Path.home() / ".hemory" / "worker_id"
+            if id_file.exists():
+                self.worker_id = id_file.read_text().strip()
+            else:
+                self.worker_id = f"worker-{uuid.uuid4().hex[:8]}"
+                id_file.parent.mkdir(parents=True, exist_ok=True)
+                id_file.write_text(self.worker_id)
         if self.temp_dir is None:
             import tempfile
             self.temp_dir = Path(tempfile.gettempdir()) / "hemory_worker"

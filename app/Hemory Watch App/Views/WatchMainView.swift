@@ -91,6 +91,7 @@ struct WatchMainView: View {
             }
             .sheet(isPresented: $showSettings) {
                 AuraSettingsView()
+                    .environmentObject(authState)
             }
             .overlay {
                 if authState.hasValidToken, let isBound = authState.vaultBound, !isBound {

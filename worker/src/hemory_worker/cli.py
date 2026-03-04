@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
 import sys
 
 from hemory_worker import __version__
@@ -48,6 +49,12 @@ def _serve(args: argparse.Namespace) -> None:
         level=logging.INFO,
         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
     )
+
+    # Pipeline debug logging is noisy and may leak ASR text; enable via env var.
+    if os.environ.get("HEMORY_WORKER_DEBUG"):
+        for mod in ("hemory_worker.pipeline", "hemory_worker.processor"):
+            logging.getLogger(mod).setLevel(logging.DEBUG)
+
     logger = logging.getLogger("hemory_worker")
 
     config = load_config()

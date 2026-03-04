@@ -96,6 +96,55 @@ final class KeychainService {
         try delete(key: vaultEndpointKey)
     }
     
+    // MARK: - Selfhost Vault URL
+    
+    private let selfHostVaultURLKey = "selfhost_vault_url"
+    private let selfHostLanURLKey = "selfhost_lan_url"
+    private let selfHostTunnelURLKey = "selfhost_tunnel_url"
+    
+    // MARK: - Selfhost Password (Biometric Protected)
+    
+    private let selfHostPasswordKey = "selfhost_password_biometric"
+    
+    func saveSelfHostVaultURL(_ url: String) throws {
+        try save(key: selfHostVaultURLKey, data: url.data(using: .utf8)!)
+    }
+    
+    func getSelfHostVaultURL() -> String? {
+        guard let data = try? load(key: selfHostVaultURLKey) else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+    
+    func deleteSelfHostVaultURL() throws {
+        try delete(key: selfHostVaultURLKey)
+    }
+    
+    func saveSelfHostLanURL(_ url: String) throws {
+        try save(key: selfHostLanURLKey, data: url.data(using: .utf8)!)
+    }
+    
+    func getSelfHostLanURL() -> String? {
+        guard let data = try? load(key: selfHostLanURLKey) else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+    
+    func deleteSelfHostLanURL() throws {
+        try delete(key: selfHostLanURLKey)
+    }
+    
+    func saveSelfHostTunnelURL(_ url: String) throws {
+        try save(key: selfHostTunnelURLKey, data: url.data(using: .utf8)!)
+    }
+    
+    func getSelfHostTunnelURL() -> String? {
+        guard let data = try? load(key: selfHostTunnelURLKey) else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+    
+    func deleteSelfHostTunnelURL() throws {
+        try delete(key: selfHostTunnelURLKey)
+    }
+    
     // MARK: - Vault Bound Status
     
     private let vaultBoundKey = "vault_bound"
@@ -134,6 +183,27 @@ final class KeychainService {
         // 注意：不清空 last_apple_user_id，保留用于离线模式下的用户识别
     }
     
+    /// 保存密码（生物识别保护）
+    func saveSelfHostPassword(_ password: String) throws {
+        guard let data = password.data(using: .utf8) else {
+            throw KeychainError.encodingFailed
+        }
+        try saveBiometricProtected(key: selfHostPasswordKey, data: data)
+    }
+    
+    /// 读取密码（需要生物识别验证）
+    func getSelfHostPassword() async throws -> String? {
+        guard let data = try await loadBiometricProtected(key: selfHostPasswordKey) else {
+            return nil
+        }
+        return String(data: data, encoding: .utf8)
+    }
+    
+    /// 删除密码
+    func deleteSelfHostPassword() throws {
+        try delete(key: selfHostPasswordKey)
+    }
+    
     // MARK: - Private
     
     private func save(key: String, data: Data) throws {
@@ -151,6 +221,59 @@ final class KeychainService {
         guard status == errSecSuccess else {
             throw KeychainError.saveFailed(status)
         }
+    }
+    
+    /// 保存数据（生物识别保护）
+    private func saveBiometricProtected(key: String, data: Data) throws {
+        try? delete(key: key)
+        
+        let access = SecAccessControlCreateWithFlags(
+            nil,
+            kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly,
+            .biometryCurrentSet,
+            nil
+        )
+        
+        guard let access = access else {
+            throw KeychainError.biometricSetupFailed
+        }
+        
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: key,
+            kSecValueData as String: data,
+            kSecAttrAccessControl as String: access
+        ]
+        
+        let status = SecItemAdd(query as CFDictionary, nil)
+        guard status == errSecSuccess else {
+            throw KeychainError.saveFailed(status)
+        }
+    }
+    
+    /// 读取数据（需要生物识别验证）
+    private func loadBiometricProtected(key: String) async throws -> Data? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: key,
+            kSecReturnData as String: true,
+            kSecUseOperationPrompt as String: "验证以访问已保存的密码"
+        ]
+        
+        var result: AnyObject?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        
+        if status == errSecItemNotFound { return nil }
+        if status == errSecUserCanceled {
+            throw KeychainError.userCanceled
+        }
+        guard status == errSecSuccess else {
+            throw KeychainError.loadFailed(status)
+        }
+        
+        return result as? Data
     }
     
     private func load(key: String) throws -> Data? {
@@ -190,4 +313,7 @@ enum KeychainError: Error {
     case saveFailed(OSStatus)
     case loadFailed(OSStatus)
     case deleteFailed(OSStatus)
+    case encodingFailed
+    case biometricSetupFailed
+    case userCanceled
 }

@@ -32,6 +32,7 @@
 		A10000010000000000000011 /* VoiceprintProfile.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000011 /* VoiceprintProfile.swift */; };
 		A10000010000000000000012 /* AuthManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000012 /* AuthManager.swift */; };
 		A10000010000000000000013 /* KeychainService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000013 /* KeychainService.swift */; };
+		BIOM000100010001000100A1 /* BiometricAuthService.swift in Sources */ = {isa = PBXBuildFile; fileRef = BIOM000100010001000100A2 /* BiometricAuthService.swift */; };
 		A10000010000000000000014 /* EnvironmentConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000014 /* EnvironmentConfig.swift */; };
 		A10000010000000000000015 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000015 /* Assets.xcassets */; };
 		A10000010000000000000017 /* WiFiManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000010000000000000017 /* WiFiManager.swift */; };
@@ -87,6 +88,11 @@
 		CL01000100010001000100A1 /* CalendarEvent.swift in Sources */ = {isa = PBXBuildFile; fileRef = CL01000100010001000100A2 /* CalendarEvent.swift */; };
 		CL02000100010001000100A1 /* CalendarService.swift in Sources */ = {isa = PBXBuildFile; fileRef = CL02000100010001000100A2 /* CalendarService.swift */; };
 		CL03000100010001000100A1 /* CalendarOverlayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CL03000100010001000100A2 /* CalendarOverlayView.swift */; };
+		SD01000100010001000100A1 /* SpeechDensityOverlayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = SD01000100010001000100A2 /* SpeechDensityOverlayView.swift */; };
+		AS01000100010001000100A1 /* AISplitOverlayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AS01000100010001000100A2 /* AISplitOverlayView.swift */; };
+		SH01000100010001000100A1 /* ConnectionMode.swift in Sources */ = {isa = PBXBuildFile; fileRef = SH01000100010001000100A2 /* ConnectionMode.swift */; };
+		SH02000100010001000100A1 /* SelfHostScanView.swift in Sources */ = {isa = PBXBuildFile; fileRef = SH02000100010001000100A2 /* SelfHostScanView.swift */; };
+		SH03000100010001000100A1 /* SelfHostLoginView.swift in Sources */ = {isa = PBXBuildFile; fileRef = SH03000100010001000100A2 /* SelfHostLoginView.swift */; };
 		CL04000100010001000100A1 /* CalendarSourcePickerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CL04000100010001000100A2 /* CalendarSourcePickerView.swift */; };
 		CLKF001001001001001001A1 /* ClockFaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CLKF001001001001001001A2 /* ClockFaceView.swift */; };
 		CRC3001001001001001001A1 /* CRC32.swift in Sources */ = {isa = PBXBuildFile; fileRef = CRC3001001001001001001A2 /* CRC32.swift */; };
@@ -267,6 +273,7 @@
 		A20000010000000000000011 /* VoiceprintProfile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceprintProfile.swift; sourceTree = "<group>"; };
 		A20000010000000000000012 /* AuthManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthManager.swift; sourceTree = "<group>"; };
 		A20000010000000000000013 /* KeychainService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainService.swift; sourceTree = "<group>"; };
+		BIOM000100010001000100A2 /* BiometricAuthService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BiometricAuthService.swift; sourceTree = "<group>"; };
 		A20000010000000000000014 /* EnvironmentConfig.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EnvironmentConfig.swift; sourceTree = "<group>"; };
 		A20000010000000000000015 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		A20000010000000000000016 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
@@ -326,6 +333,11 @@
 		CL01000100010001000100A2 /* CalendarEvent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarEvent.swift; sourceTree = "<group>"; };
 		CL02000100010001000100A2 /* CalendarService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarService.swift; sourceTree = "<group>"; };
 		CL03000100010001000100A2 /* CalendarOverlayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarOverlayView.swift; sourceTree = "<group>"; };
+		SD01000100010001000100A2 /* SpeechDensityOverlayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeechDensityOverlayView.swift; sourceTree = "<group>"; };
+		AS01000100010001000100A2 /* AISplitOverlayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AISplitOverlayView.swift; sourceTree = "<group>"; };
+		SH01000100010001000100A2 /* ConnectionMode.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionMode.swift; sourceTree = "<group>"; };
+		SH02000100010001000100A2 /* SelfHostScanView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SelfHostScanView.swift; sourceTree = "<group>"; };
+		SH03000100010001000100A2 /* SelfHostLoginView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SelfHostLoginView.swift; sourceTree = "<group>"; };
 		CL04000100010001000100A2 /* CalendarSourcePickerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarSourcePickerView.swift; sourceTree = "<group>"; };
 		CLKF001001001001001001A2 /* ClockFaceView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ClockFaceView.swift; path = Views/ClockFaceView.swift; sourceTree = "<group>"; };
 		CRC3001001001001001001A2 /* CRC32.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CRC32.swift; path = "Hemory Watch App/Utils/CRC32.swift"; sourceTree = SOURCE_ROOT; };
@@ -613,6 +625,7 @@
 			isa = PBXGroup;
 			children = (
 				A20000010000000000000014 /* EnvironmentConfig.swift */,
+				SH01000100010001000100A2 /* ConnectionMode.swift */,
 				A20000010000000000000064 /* ShakeGesture.swift */,
 			);
 			path = Config;
@@ -627,6 +640,7 @@
 				FNDP010010010010010010A1 /* FileNameDateParser.swift */,
 				VBS0010010010010010010A2 /* VaultBindingService.swift */,
 				A20000010000000000000013 /* KeychainService.swift */,
+				BIOM000100010001000100A2 /* BiometricAuthService.swift */,
 				UDB0000100010001000100A2 /* UserDirectoryBindingService.swift */,
 				A20000010000000000000020 /* BluetoothManager.swift */,
 				A20000010000000000000019 /* BluetoothLogManager.swift */,
@@ -727,9 +741,13 @@
 				HK05000100010001000100A2 /* SleepOverlayView.swift */,
 				HK06000100010001000100A2 /* HealthLayerToggleView.swift */,
 				CL03000100010001000100A2 /* CalendarOverlayView.swift */,
+				SD01000100010001000100A2 /* SpeechDensityOverlayView.swift */,
+				AS01000100010001000100A2 /* AISplitOverlayView.swift */,
 				CL04000100010001000100A2 /* CalendarSourcePickerView.swift */,
 				PR01000100010001000100A2 /* PullToRefreshHeader.swift */,
 				RSCH005001001001001001A2 /* RecordingScheduleSettingsView.swift */,
+				SH02000100010001000100A2 /* SelfHostScanView.swift */,
+				SH03000100010001000100A2 /* SelfHostLoginView.swift */,
 			);
 			path = Views;
 			sourceTree = "<group>";
@@ -1133,6 +1151,7 @@
 				A10000010000000000000011 /* VoiceprintProfile.swift in Sources */,
 				A10000010000000000000012 /* AuthManager.swift in Sources */,
 				A10000010000000000000013 /* KeychainService.swift in Sources */,
+				BIOM000100010001000100A1 /* BiometricAuthService.swift in Sources */,
 				UDB0000100010001000100A1 /* UserDirectoryBindingService.swift in Sources */,
 				A10000010000000000000014 /* EnvironmentConfig.swift in Sources */,
 				A10000010000000000000020 /* BluetoothManager.swift in Sources */,
@@ -1188,6 +1207,11 @@
 				CL02000100010001000100A1 /* CalendarService.swift in Sources */,
 				UC01000100010001000100A1 /* UserConfigService.swift in Sources */,
 				CL03000100010001000100A1 /* CalendarOverlayView.swift in Sources */,
+				SD01000100010001000100A1 /* SpeechDensityOverlayView.swift in Sources */,
+				AS01000100010001000100A1 /* AISplitOverlayView.swift in Sources */,
+				SH01000100010001000100A1 /* ConnectionMode.swift in Sources */,
+				SH02000100010001000100A1 /* SelfHostScanView.swift in Sources */,
+				SH03000100010001000100A1 /* SelfHostLoginView.swift in Sources */,
 				CL04000100010001000100A1 /* CalendarSourcePickerView.swift in Sources */,
 				PR01000100010001000100A1 /* PullToRefreshHeader.swift in Sources */,
 				RSCH004001001001001001A1 /* RecordingSchedule.swift in Sources */,
@@ -1282,7 +1306,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				ASSETCATALOG_COMPILER_WIDGET_BACKGROUND_COLOR_NAME = WidgetBackground;
 				CODE_SIGN_ENTITLEMENTS = "Hemory Watch Widget/Hemory Watch Widget.entitlements";
-				CURRENT_PROJECT_VERSION = 28;
+				CURRENT_PROJECT_VERSION = 31;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = "Hemory Watch Widget/Info.plist";
 				MARKETING_VERSION = 2.0;
@@ -1308,7 +1332,7 @@
 				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 28;
+				CURRENT_PROJECT_VERSION = 31;
 				DEVELOPMENT_TEAM = KCS8N3QJ92;
 				FRAMEWORK_SEARCH_PATHS = (
 					"$(inherited)",
@@ -1351,7 +1375,7 @@
 				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 28;
+				CURRENT_PROJECT_VERSION = 31;
 				DEVELOPMENT_TEAM = KCS8N3QJ92;
 				FRAMEWORK_SEARCH_PATHS = (
 					"$(inherited)",
@@ -1500,7 +1524,7 @@
 				CODE_SIGN_ENTITLEMENTS = Hemory/Hemory.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 28;
+				CURRENT_PROJECT_VERSION = 31;
 				DEVELOPMENT_TEAM = KCS8N3QJ92;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Hemory/Info.plist;
@@ -1536,7 +1560,7 @@
 				CODE_SIGN_ENTITLEMENTS = Hemory/Hemory.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 28;
+				CURRENT_PROJECT_VERSION = 31;
 				DEVELOPMENT_TEAM = KCS8N3QJ92;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Hemory/Info.plist;
@@ -1572,7 +1596,7 @@
 				CODE_SIGN_ENTITLEMENTS = "Hemory Watch App/Hemory Watch App.entitlements";
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 28;
+				CURRENT_PROJECT_VERSION = 31;
 				DEVELOPMENT_TEAM = KCS8N3QJ92;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = "Hemory Watch App/Info.plist";
@@ -1600,7 +1624,7 @@
 				CODE_SIGN_ENTITLEMENTS = "Hemory Watch App/Hemory Watch App.entitlements";
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 28;
+				CURRENT_PROJECT_VERSION = 31;
 				DEVELOPMENT_TEAM = KCS8N3QJ92;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = "Hemory Watch App/Info.plist";
@@ -1626,7 +1650,7 @@
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 28;
+				CURRENT_PROJECT_VERSION = 31;
 				DEVELOPMENT_TEAM = KCS8N3QJ92;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
@@ -1646,7 +1670,7 @@
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 28;
+				CURRENT_PROJECT_VERSION = 31;
 				DEVELOPMENT_TEAM = KCS8N3QJ92;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
@@ -1668,7 +1692,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				ASSETCATALOG_COMPILER_WIDGET_BACKGROUND_COLOR_NAME = WidgetBackground;
 				CODE_SIGN_ENTITLEMENTS = "Hemory Watch Widget/Hemory Watch Widget.entitlements";
-				CURRENT_PROJECT_VERSION = 28;
+				CURRENT_PROJECT_VERSION = 31;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = "Hemory Watch Widget/Info.plist";
 				MARKETING_VERSION = 2.0;

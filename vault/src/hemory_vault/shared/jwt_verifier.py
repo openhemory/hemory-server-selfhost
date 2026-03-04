@@ -1,5 +1,5 @@
 """
-JWT Verifier for Vault - 从 router JWKS 端点获取公钥并验证 JWT
+JWT Verifier for Vault - 从 router JWKS 端点或本地 PEM 文件获取公钥并验证 JWT
 """
 
 from __future__ import annotations
@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import logging
 import time
+from pathlib import Path
 from typing import Any, Optional
 
 import httpx
@@ -24,13 +25,31 @@ class KeyNotFoundError(Exception):
 
 
 class JWTVerifier:
-    """JWT 验证器 - 从 router 获取公钥并缓存"""
+    """JWT 验证器 - 从 router JWKS 或本地 PEM 获取公钥并缓存"""
 
-    def __init__(self, router_jwks_url: str) -> None:
+    def __init__(
+        self,
+        router_jwks_url: str = "",
+        *,
+        expected_issuer: str = "hemory-router",
+    ) -> None:
         self.router_jwks_url = router_jwks_url
+        self.expected_issuer = expected_issuer
         self._public_keys: dict[str, Any] = {}  # kid -> public_key
         self._last_refresh: float = 0
         self._refresh_interval: int = 3600  # 1 小时
+        self._is_local: bool = False  # 本地 PEM 模式无需远程刷新
+
+    # ------------------------------------------------------------------
+    # Local PEM loading (selfhost 模式)
+    # ------------------------------------------------------------------
+
+    def load_local_key(self, public_key: Any, kid: str) -> None:
+        """加载本地 PEM 公钥（selfhost 模式），无需远程 JWKS。"""
+        self._public_keys[kid] = public_key
+        self._is_local = True
+        self._last_refresh = time.time()
+        logger.info("已加载本地公钥 (kid=%s, issuer=%s)", kid, self.expected_issuer)
 
     # ------------------------------------------------------------------
     # JWKS fetching
@@ -78,6 +97,14 @@ class JWTVerifier:
         # 缓存命中
         if kid and kid in self._public_keys and not force_refresh:
             return self._public_keys[kid]
+
+        # 本地模式不远程刷新
+        if self._is_local:
+            if kid and kid in self._public_keys:
+                return self._public_keys[kid]
+            if self._public_keys:
+                return next(iter(self._public_keys.values()))
+            raise KeyNotFoundError("No local public keys loaded")
 
         # 需要刷新
         if (
@@ -127,9 +154,11 @@ class JWTVerifier:
                 public_key,
                 algorithms=["RS256"],
                 audience="hemory",
-                issuer="hemory-router",
+                issuer=self.expected_issuer,
             )
         except jwt.InvalidTokenError:
+            if self._is_local:
+                raise  # 本地模式无需重试刷新
             # 可能是公钥轮换，尝试刷新公钥后重试一次
             public_key = self.get_public_key(force_refresh=True, kid=kid)
             return jwt.decode(
@@ -137,7 +166,7 @@ class JWTVerifier:
                 public_key,
                 algorithms=["RS256"],
                 audience="hemory",
-                issuer="hemory-router",
+                issuer=self.expected_issuer,
             )
 
 
@@ -149,9 +178,16 @@ _verifier: Optional[JWTVerifier] = None
 
 
 def init_jwt_verifier(router_jwks_url: str) -> None:
-    """初始化 JWT 验证器。"""
+    """初始化 JWT 验证器（cloud 模式，远程 JWKS）。"""
     global _verifier  # noqa: PLW0603
-    _verifier = JWTVerifier(router_jwks_url)
+    _verifier = JWTVerifier(router_jwks_url, expected_issuer="hemory-router")
+
+
+def init_jwt_verifier_local(public_key: Any, kid: str) -> None:
+    """初始化 JWT 验证器（selfhost 模式，本地 PEM 公钥）。"""
+    global _verifier  # noqa: PLW0603
+    _verifier = JWTVerifier(expected_issuer="hemory-vault")
+    _verifier.load_local_key(public_key, kid)
 
 
 def get_jwt_verifier() -> JWTVerifier:

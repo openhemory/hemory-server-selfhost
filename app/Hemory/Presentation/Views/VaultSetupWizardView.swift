@@ -84,29 +84,58 @@ struct VaultSetupWizardView: View {
                 .padding(.horizontal, 40)
             
             VStack(spacing: 16) {
-                // 自部署扫码
+                // 自部署扫码（醒目主按钮）
                 Button {
                     currentStep = .scanQR
                 } label: {
-                    HStack {
+                    HStack(spacing: 16) {
                         Image(systemName: "qrcode.viewfinder")
-                            .font(.title3)
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("扫码连接自部署 Vault")
-                                .font(.headline)
+                            .font(.system(size: 32))
+                            .foregroundStyle(
+                                LinearGradient(
+                                    colors: [.blue, .purple],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                )
+                            )
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("扫码连接 Vault")
+                                .font(.title3.bold())
+                                .foregroundColor(.white)
                             Text("扫描 Vault 管理页面上的 QR 码")
-                                .font(.caption)
+                                .font(.subheadline)
                                 .foregroundColor(.gray)
                         }
                         Spacer()
                         Image(systemName: "chevron.right")
+                            .font(.title3)
+                            .foregroundColor(.white.opacity(0.6))
                     }
-                    .padding()
-                    .background(Color.white.opacity(0.1))
-                    .cornerRadius(12)
+                    .padding(20)
+                    .background(
+                        LinearGradient(
+                            colors: [Color.blue.opacity(0.2), Color.purple.opacity(0.2)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16)
+                            .stroke(
+                                LinearGradient(
+                                    colors: [.blue, .purple],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                ),
+                                lineWidth: 2
+                            )
+                    )
+                    .cornerRadius(16)
+                    .shadow(color: .blue.opacity(0.3), radius: 10, x: 0, y: 5)
                 }
-                .foregroundColor(.white)
                 
+                // 暂时隐藏 SaaS 云服务
+                /*
                 // SaaS 自动分配
                 Button {
                     bindSaaS()
@@ -129,6 +158,7 @@ struct VaultSetupWizardView: View {
                     .cornerRadius(12)
                 }
                 .foregroundColor(.white)
+                */
             }
             .padding(.horizontal, 24)
             

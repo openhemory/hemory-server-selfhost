@@ -227,6 +227,133 @@ actor TimelineService: TimelineRepository {
         logger.info("🔨 [rebuildTimeline] ✅ rebuild started")
     }
     
+    // MARK: - Speech Density
+    
+    func fetchSpeechDensity(for date: String) async -> SpeechDensityResponse? {
+        guard let baseURL = await vaultBaseURL() else { return nil }
+        
+        let token: String
+        do {
+            token = try await AuthManager.shared.ensureValidToken()
+        } catch {
+            return nil
+        }
+        
+        let userTZ = TimeZone.current.identifier
+        guard var components = URLComponents(string: "\(baseURL)/timeline/\(date)/speech-density") else { return nil }
+        components.queryItems = [URLQueryItem(name: "tz", value: userTZ)]
+        guard let url = components.url else { return nil }
+        
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.timeoutInterval = 15
+        
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let httpResponse = response as? HTTPURLResponse,
+                  (200...299).contains(httpResponse.statusCode) else {
+                return nil
+            }
+            return try JSONDecoder().decode(SpeechDensityResponse.self, from: data)
+        } catch {
+            logger.debug("Speech density fetch failed for \(date): \(error.localizedDescription)")
+            return nil
+        }
+    }
+    
+    // MARK: - AI Split
+    
+    func fetchAISplit(for date: String, force: Bool = false) async -> AISplitResponse? {
+        // 非强制时先读缓存
+        if !force, let cached = getCachedAISplit(for: date) {
+            logger.info("🤖 [fetchAISplit] cache hit for \(date), segments=\(cached.segments.count)")
+            return cached
+        }
+        
+        guard let baseURL = await vaultBaseURL() else { return nil }
+        
+        let token: String
+        do {
+            token = try await AuthManager.shared.ensureValidToken()
+        } catch {
+            return nil
+        }
+        
+        let userTZ = TimeZone.current.identifier
+        guard let url = URL(string: "\(baseURL)/timeline/\(date)/ai-split") else { return nil }
+        
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.timeoutInterval = 120
+        
+        let body: [String: Any] = ["force": force, "tz": userTZ]
+        request.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let httpResponse = response as? HTTPURLResponse else { return nil }
+            
+            if httpResponse.statusCode == 401 {
+                await AuthManager.shared.handleUnauthorized()
+                return nil
+            }
+            
+            guard (200...299).contains(httpResponse.statusCode) else {
+                let body = String(data: data, encoding: .utf8) ?? ""
+                logger.error("AI split failed for \(date): HTTP \(httpResponse.statusCode) \(body.prefix(200))")
+                return nil
+            }
+            
+            let result = try JSONDecoder().decode(AISplitResponse.self, from: data)
+            if !result.segments.isEmpty {
+                saveAISplitToCache(data: data, for: date)
+            }
+            return result
+        } catch {
+            logger.error("AI split request failed for \(date): \(error.localizedDescription)")
+            return nil
+        }
+    }
+    
+    private nonisolated func aiSplitCacheURL(for date: String) -> URL {
+        let parts = date.split(separator: "-")
+        let dirName = UserDirectoryBindingService.shared.getCurrentUserDirectory()
+        let base = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Hemory/users/\(dirName)/ai_split")
+        guard parts.count == 3 else {
+            return base.appendingPathComponent("\(date).json")
+        }
+        let year = String(parts[0])
+        let mmdd = String(parts[1]) + String(parts[2])
+        return base.appendingPathComponent("\(year)/\(mmdd).json")
+    }
+    
+    nonisolated func getCachedAISplit(for date: String) -> AISplitResponse? {
+        let url = aiSplitCacheURL(for: date)
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        do {
+            let data = try Data(contentsOf: url)
+            return try JSONDecoder().decode(AISplitResponse.self, from: data)
+        } catch {
+            return nil
+        }
+    }
+    
+    private func saveAISplitToCache(data: Data, for date: String) {
+        let url = aiSplitCacheURL(for: date)
+        let dir = url.deletingLastPathComponent()
+        do {
+            try fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
+            try data.write(to: url, options: .atomic)
+            logger.info("🤖 [fetchAISplit] cached to \(url.lastPathComponent)")
+        } catch {
+            logger.warning("Failed to cache AI split for \(date): \(error.localizedDescription)")
+        }
+    }
+    
     // MARK: - Local Cache
     
     nonisolated func getCachedTimeline(for date: String) -> DailyTimeline? {

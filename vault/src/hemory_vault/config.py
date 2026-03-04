@@ -69,6 +69,10 @@ class VaultConfig(BaseSettings):
     port: int = Field(default=8034, description="Ingest API listen port")
 
     # --- Authentication ---
+    auth_mode: Literal["cloud", "selfhost"] = Field(
+        default="cloud",
+        description="Authentication mode: 'cloud' (Router JWT) or 'selfhost' (Vault self-signed JWT)",
+    )
     ingest_secret: Optional[str] = Field(
         default=None,
         description="Shared secret for ingest API authentication (legacy). None = no auth.",
@@ -126,6 +130,12 @@ class VaultConfig(BaseSettings):
     llm_model: str = Field(
         default="anthropic/claude-3.5-sonnet",
         description="LLM model identifier",
+    )
+
+    # --- pi-bridge LLM ---
+    pi_bridge_url: str = Field(
+        default="http://localhost:3100",
+        description="pi-bridge HTTP URL. Empty string disables pi-bridge integration.",
     )
 
     # --- Task Orchestration ---
@@ -190,6 +200,34 @@ class VaultConfig(BaseSettings):
         description="Circuit breaker cooldown in seconds",
     )
 
+    # --- External Service Protection (ASR service) ---
+    asr_service_max_concurrent: int = Field(
+        default=5,
+        description="Max concurrent professional ASR steps",
+    )
+    asr_service_circuit_breaker_threshold: int = Field(
+        default=5,
+        description="Consecutive failures before ASR circuit opens",
+    )
+    asr_service_circuit_breaker_cooldown_s: int = Field(
+        default=60,
+        description="ASR circuit breaker cooldown in seconds",
+    )
+
+    # --- External Service Protection (LLM) ---
+    llm_max_concurrent: int = Field(
+        default=10,
+        description="Max concurrent LLM (conversation segmentation) steps",
+    )
+    llm_circuit_breaker_threshold: int = Field(
+        default=5,
+        description="Consecutive failures before LLM circuit opens",
+    )
+    llm_circuit_breaker_cooldown_s: int = Field(
+        default=30,
+        description="LLM circuit breaker cooldown in seconds",
+    )
+
     # --- Data Retention ---
     retention_days: Optional[int] = Field(
         default=None,
@@ -223,6 +261,10 @@ class VaultConfig(BaseSettings):
         default=None,
         description="Admin password for claim management page (HTTP Basic Auth). None = admin disabled.",
     )
+    admin_password_hash: Optional[str] = Field(
+        default=None,
+        description="Bcrypt hash of admin password (from setup wizard). Takes precedence over admin_password.",
+    )
     vault_name: str = Field(
         default="Hemory Vault",
         description="Human-readable vault display name (shown in QR claim flow)",
@@ -233,6 +275,43 @@ class VaultConfig(BaseSettings):
     )
 
 
+import json as _json
+
+_SETUP_CONFIG_FILE = ".vault_setup.json"
+
+# 允许通过向导持久化的字段白名单
+_SETUP_FIELDS = {
+    "auth_mode", "admin_password_hash", "vault_name",
+    "router_url", "router_public_url", "router_jwks_url", "router_service_token",
+    "llm_api_key", "llm_base_url", "llm_model", "llm_provider", "summarize_enabled",
+    "ingest_secret",
+}
+
+
+def load_setup_config(vault_data_path: Path) -> dict:
+    """从 .vault_setup.json 读取向导保存的配置。"""
+    path = vault_data_path / _SETUP_CONFIG_FILE
+    if not path.exists():
+        return {}
+    try:
+        return _json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def save_setup_config(vault_data_path: Path, data: dict) -> None:
+    """保存向导配置到 .vault_setup.json（敏感字段已由调用方预处理）。"""
+    vault_data_path.mkdir(parents=True, exist_ok=True)
+    path = vault_data_path / _SETUP_CONFIG_FILE
+    path.write_text(_json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+    # 限制文件权限：仅属主可读写
+    os.chmod(path, 0o600)
+
+
+def is_setup_complete(vault_data_path: Path) -> bool:
+    return (vault_data_path / _SETUP_CONFIG_FILE).exists()
+
+
 def load_config() -> VaultConfig:
     """Load vault configuration from environment and defaults.
     
@@ -240,6 +319,34 @@ def load_config() -> VaultConfig:
         RuntimeError: If running in production with no authentication configured.
     """
     config = VaultConfig()
+
+    # 合并向导配置（优先级低于环境变量）
+    setup = load_setup_config(config.vault_data_path)
+    if setup:
+        applied = []
+        for key, value in setup.items():
+            if key not in _SETUP_FIELDS or value is None:
+                continue
+            env_key = f"HEMORY_VAULT_{key.upper()}"
+            if env_key not in os.environ and hasattr(config, key):
+                setattr(config, key, value)
+                applied.append(key)
+        if applied:
+            logger.info("Setup wizard config applied: %s", ", ".join(applied))
+        # 向导保存的代理设置 → 注入环境变量（供 httpx/requests 使用）
+        for proxy_key in ("http_proxy", "https_proxy"):
+            if setup.get(proxy_key) and proxy_key.upper() not in os.environ:
+                os.environ[proxy_key.upper()] = setup[proxy_key]
+
+    # selfhost 模式联动：自动禁用 Router 依赖
+    if config.auth_mode == "selfhost":
+        config.registration_enabled = False
+        config.session_validate_enabled = False
+        config.jwt_auth_enabled = True
+        logger.info(
+            "auth_mode=selfhost: registration_enabled=false, "
+            "session_validate_enabled=false, jwt_auth_enabled=true"
+        )
     
     # Safety check: refuse to start with no auth in production
     if not config.jwt_auth_enabled and config.ingest_secret is None:

@@ -46,33 +46,22 @@ argument-hint: [changelog 覆盖内容]
 
 5. **执行发布**
 
-   用户确认后，提示用户在终端执行命令（因为脚本有交互式确认）：
+   用户确认后，直接执行脚本（用 `yes` 管道自动确认脚本内的交互式提示）：
    ```bash
-   ./tools/testflight.sh -m "<changelog>" beta
+   cd <repo_root> && yes | ./tools/testflight.sh -m "<changelog>" beta
    ```
+  
+  完全自主执行完这个脚本，并自行解决遇到的问题。
 
-   直接输出可复制粘贴的完整命令。
+   使用 Execute 工具执行，设置足够的 timeout（构建+上传通常需要 10-20 分钟）。
+   使用 `fireAndForget: true` 后台执行，然后周期性检查日志输出。
 
 **Output**
 
-```
-## TestFlight 发布
-
-**版本:** <version> → Build <current> → <next>
-**Changelog:** <生成的 changelog>
-
-### 执行命令
-
-\`\`\`bash
-./tools/testflight.sh -m "<changelog>" beta
-\`\`\`
-
-请在终端执行上述命令。
-```
+展示执行结果：版本信息、构建状态、上传状态、Tag 信息。
 
 **Guardrails**
 - Changelog 严格控制在 100 字以内
 - 不要包含 `fix:`、`feat:` 等 git commit 前缀
 - 合并相似改动，避免重复
 - 优先展示用户可感知的功能变化
-- 不自动执行脚本（脚本有交互式确认步骤）

@@ -10,6 +10,7 @@
 
 import SwiftUI
 import Combine
+import WatchConnectivity
 
 @MainActor
 class WatchAuthState: ObservableObject {
@@ -31,6 +32,11 @@ class WatchAuthState: ObservableObject {
     
     /// Vault 绑定状态（nil = 未知，true = 已绑定，false = 未绑定）
     @Published var vaultBound: Bool? = nil
+    
+    /// 当前用户信息
+    var currentUser: WatchUser? {
+        try? WatchKeychainService.shared.getUserData()
+    }
     
     private var cancellables = Set<AnyCancellable>()
     
@@ -66,6 +72,17 @@ class WatchAuthState: ObservableObject {
                     }
                 } else if let bound {
                     self.vaultBound = bound
+                }
+            }
+            .store(in: &cancellables)
+        
+        // 监听 iPhone 发来的退出登录通知
+        NotificationCenter.default.publisher(for: .iPhoneRequestedSignOut)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self = self else { return }
+                Task {
+                    await self.signOutFromiPhone()
                 }
             }
             .store(in: &cancellables)
@@ -165,11 +182,39 @@ class WatchAuthState: ObservableObject {
         return false
     }
     
-    /// 登出
+    /// 登出（Watch 发起，通知 iPhone）
     func signOut() async {
         await WatchAuthManager.shared.signOut()
         isAppleLoggedIn = false
         hasValidToken = false
+        vaultBound = nil
+        
+        // 通知 iPhone 退出
+        syncSignOutToiPhone()
+    }
+    
+    /// iPhone 发起的退出（不反向通知，避免循环）
+    private func signOutFromiPhone() async {
+        await WatchAuthManager.shared.signOut()
+        isAppleLoggedIn = false
+        hasValidToken = false
+        vaultBound = nil
+    }
+    
+    /// 通知 iPhone 退出登录
+    private func syncSignOutToiPhone() {
+        WatchSessionManager.shared.ensureSessionActive { _ in
+            let message: [String: Any] = [
+                "action": "signOut",
+                "timestamp": Date().timeIntervalSince1970
+            ]
+            if let session = WCSession.default as WCSession?, session.isReachable {
+                session.sendMessage(message, replyHandler: nil) { error in
+                    LogManager.shared.warning(.network, "WatchAuthState: signOut to iPhone failed: \(error.localizedDescription)")
+                }
+                LogManager.shared.info(.network, "WatchAuthState: signOut sent to iPhone")
+            }
+        }
     }
     
     /// 处理从 iPhone 同步的 token
@@ -188,7 +233,24 @@ class WatchAuthState: ObservableObject {
             vaultEndpoint: vaultEndpoint,
             bound: bound
         )
+        
+        let wasLoggedIn = isAppleLoggedIn
         await refreshAuthStatus()
+        
+        // 首次登录：迁移野录音
+        if !wasLoggedIn && isAppleLoggedIn, let newUserId = userId {
+            // 发送通知请求停止录音（如果正在录音）
+            NotificationCenter.default.post(name: .stopRecordingBeforeMigration, object: nil)
+            
+            // 等待录音停止（最多 2 秒）
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            
+            // 迁移野录音
+            let migratedCount = RecordingManager.shared.migrateUnassignedRecordings(to: newUserId)
+            if migratedCount > 0 {
+                LogManager.shared.info(.app, "WatchAuthState: migrated \(migratedCount) unassigned recordings to user \(newUserId.prefix(10))…")
+            }
+        }
         
         // 如果正在显示登录页面，自动关闭（iPhone 已完成登录）
         if showAuthSheet {
@@ -200,4 +262,8 @@ class WatchAuthState: ObservableObject {
             await VaultUploader.shared.syncUploadStatus()
         }
     }
+}
+
+extension Notification.Name {
+    static let stopRecordingBeforeMigration = Notification.Name("stopRecordingBeforeMigration")
 }

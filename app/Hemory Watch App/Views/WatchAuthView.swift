@@ -2,99 +2,67 @@
 //  WatchAuthView.swift
 //  Hemory Watch App
 //
-//  Watch 登录视图 — Sign in with Apple
-//  作为 sheet 弹出，用于 Tier 2/Tier 3 认证
+//  Watch 登录视图 — 提示用户在 iPhone 端登录
+//  Watch 共享 iPhone 登录态，通过 WCSession 同步 token
 //
 
 import SwiftUI
-import AuthenticationServices
 
 struct WatchAuthView: View {
     @EnvironmentObject var authState: WatchAuthState
     @Environment(\.dismiss) private var dismiss
     
-    @State private var isLoading = false
-    @State private var errorMessage: String?
-    
-    /// 提示文字（根据触发场景不同显示不同内容）
+    /// 提示文字
     var promptText: String = "登录以查看您的录音"
     
-    /// 是否仅本地验证（不调用后端 API）
+    /// 是否仅本地验证（保留参数兼容，但行为统一为提示去 iPhone 登录）
     var localOnly: Bool = false
     
     var body: some View {
-        VStack(spacing: 10) {
-            // Logo + 提示
-            Image(systemName: "waveform.circle.fill")
-                .font(.system(size: 30))
+        VStack(spacing: 12) {
+            Image(systemName: "iphone.and.arrow.forward")
+                .font(.system(size: 28))
                 .foregroundStyle(
                     LinearGradient(colors: [.purple, .blue], startPoint: .topLeading, endPoint: .bottomTrailing)
                 )
             
-            Text(promptText)
+            Text("请在 iPhone 上登录")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundColor(.white)
+            
+            Text("登录后会自动同步到手表")
                 .font(.caption2)
                 .foregroundColor(.gray)
                 .multilineTextAlignment(.center)
                 .lineLimit(2)
             
-            // Sign in with Apple
-            SignInWithAppleButton(.signIn) { request in
-                request.requestedScopes = [.fullName, .email]
-            } onCompletion: { result in
-                handleSignIn(result)
+            if WatchSessionManager.shared.isPhoneReachable {
+                HStack(spacing: 4) {
+                    Circle()
+                        .fill(.green)
+                        .frame(width: 6, height: 6)
+                    Text("iPhone 已连接")
+                        .font(.system(size: 10))
+                        .foregroundColor(.green.opacity(0.8))
+                }
+            } else {
+                HStack(spacing: 4) {
+                    Circle()
+                        .fill(.orange)
+                        .frame(width: 6, height: 6)
+                    Text("iPhone 未连接")
+                        .font(.system(size: 10))
+                        .foregroundColor(.orange.opacity(0.8))
+                }
             }
-            .frame(height: 40)
-            .cornerRadius(8)
             
-            if let error = errorMessage {
-                Text(error)
-                    .font(.caption2)
-                    .foregroundColor(.red)
+            Button("关闭") {
+                dismiss()
             }
-            
-            if isLoading {
-                ProgressView()
-                    .tint(.white)
-            }
+            .font(.system(size: 13))
+            .foregroundColor(.gray)
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
-    }
-    
-    private func handleSignIn(_ result: Result<ASAuthorization, Error>) {
-        switch result {
-        case .success(let auth):
-            guard let credential = auth.credential as? ASAuthorizationAppleIDCredential else {
-                return
-            }
-            
-            if localOnly {
-                // Tier 2: 仅本地验证 — Apple 验证通过即可，不调后端
-                Task {
-                    await WatchAuthManager.shared.saveLocalAppleLogin(credential: credential)
-                    await authState.refreshAuthStatus()
-                    dismiss()
-                }
-            } else {
-                // Tier 3: 完整登录 — 调用后端 API 获取 token
-                isLoading = true
-                errorMessage = nil
-                Task {
-                    do {
-                        _ = try await WatchAuthManager.shared.signInWithApple(credential: credential)
-                        await authState.refreshAuthStatus()
-                        dismiss()
-                    } catch {
-                        errorMessage = "登录失败，请重试"
-                    }
-                    isLoading = false
-                }
-            }
-            
-        case .failure(let error):
-            if (error as NSError).code != ASAuthorizationError.canceled.rawValue {
-                errorMessage = "Apple 登录失败"
-            }
-        }
     }
 }

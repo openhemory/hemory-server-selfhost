@@ -226,3 +226,121 @@ extension DailyTimeline {
         return encoder
     }
 }
+
+// MARK: - Speech Density
+
+struct SpeechDensityBucket: Codable, Identifiable {
+    let minute: Int
+    let charCount: Int
+    let density: Double
+    
+    var id: Int { minute }
+    
+    enum CodingKeys: String, CodingKey {
+        case minute
+        case charCount = "char_count"
+        case density
+    }
+}
+
+struct SpeechDensityResponse: Codable {
+    let date: String
+    let bucketSizeMinutes: Int
+    let maxCharCount: Int
+    let buckets: [SpeechDensityBucket]
+    
+    enum CodingKeys: String, CodingKey {
+        case date
+        case bucketSizeMinutes = "bucket_size_minutes"
+        case maxCharCount = "max_char_count"
+        case buckets
+    }
+}
+
+// MARK: - AI Split
+
+struct AISplitSegment: Codable, Identifiable {
+    let startTime: String
+    let endTime: String
+    let durationMinutes: Int?
+    let category: AISplitCategory?
+    let title: String
+    let summary: String
+    let keyTopics: [String]?
+    
+    var id: String { "\(startTime)-\(endTime)" }
+    
+    enum CodingKeys: String, CodingKey {
+        case startTime = "start_time"
+        case endTime = "end_time"
+        case durationMinutes = "duration_minutes"
+        case category
+        case title
+        case summary
+        case keyTopics = "key_topics"
+    }
+    
+    /// Parse start_time (HH:MM:SS) to Date (today-based)
+    var startDate: Date {
+        Self.parseHHMMSS(startTime) ?? Date.distantPast
+    }
+    
+    var endDate: Date {
+        Self.parseHHMMSS(endTime) ?? Date.distantPast
+    }
+    
+    private static func parseHHMMSS(_ str: String) -> Date? {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm:ss"
+        formatter.timeZone = .current
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        return formatter.date(from: str)
+    }
+    
+    /// Start hour in local timezone (0-23)
+    var startHour: Int {
+        if let hour = Int(startTime.prefix(2)) { return hour }
+        return 0
+    }
+    
+    /// Start minute
+    var startMinute: Int {
+        let parts = startTime.split(separator: ":")
+        if parts.count >= 2, let m = Int(parts[1]) { return m }
+        return 0
+    }
+    
+    /// End hour
+    var endHour: Int {
+        if let hour = Int(endTime.prefix(2)) { return hour }
+        return 0
+    }
+    
+    /// End minute
+    var endMinute: Int {
+        let parts = endTime.split(separator: ":")
+        if parts.count >= 2, let m = Int(parts[1]) { return m }
+        return 0
+    }
+}
+
+enum AISplitCategory: String, Codable {
+    case meeting = "Meeting"
+    case media = "Media"
+    case daily = "Daily"
+    case fragment = "Fragment"
+}
+
+struct AISplitResponse: Codable {
+    let date: String
+    let segments: [AISplitSegment]
+    let cached: Bool?
+    let generatedAt: String?
+    
+    enum CodingKeys: String, CodingKey {
+        case date
+        case segments
+        case cached
+        case generatedAt = "generated_at"
+    }
+}

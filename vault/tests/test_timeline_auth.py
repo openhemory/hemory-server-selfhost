@@ -63,6 +63,12 @@ def jwt_enabled_client(tmp_path):
         cfg.azure_asr_max_concurrent = 5
         cfg.azure_asr_circuit_breaker_threshold = 5
         cfg.azure_asr_circuit_breaker_cooldown_s = 60
+        cfg.asr_service_max_concurrent = 5
+        cfg.asr_service_circuit_breaker_threshold = 5
+        cfg.asr_service_circuit_breaker_cooldown_s = 60
+        cfg.llm_max_concurrent = 10
+        cfg.llm_circuit_breaker_threshold = 5
+        cfg.llm_circuit_breaker_cooldown_s = 30
         cfg.host = "0.0.0.0"
         cfg.port = 8034
 
@@ -97,6 +103,12 @@ def jwt_no_secret_client(tmp_path):
         cfg.azure_asr_max_concurrent = 5
         cfg.azure_asr_circuit_breaker_threshold = 5
         cfg.azure_asr_circuit_breaker_cooldown_s = 60
+        cfg.asr_service_max_concurrent = 5
+        cfg.asr_service_circuit_breaker_threshold = 5
+        cfg.asr_service_circuit_breaker_cooldown_s = 60
+        cfg.llm_max_concurrent = 10
+        cfg.llm_circuit_breaker_threshold = 5
+        cfg.llm_circuit_breaker_cooldown_s = 30
         cfg.host = "0.0.0.0"
         cfg.port = 8034
 

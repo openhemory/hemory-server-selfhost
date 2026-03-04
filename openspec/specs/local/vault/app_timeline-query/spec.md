@@ -125,3 +125,39 @@ Vault SHALL 提供 API 将指定日期的所有音频 SRT 合并为全天时间�
 - **THEN** MUST 仅返回该用户的 SRT 数据
 - **WHEN** Worker 通过共享密钥认证请求
 - **THEN** MUST 允许通过 `user_id` query parameter 指定用户
+
+### Requirement: AI 对话分段 API
+Vault SHALL 提供 API 使用 LLM 对全天 SRT 进行对话分段。
+
+#### Scenario: 查询 AI 分段结果
+- **WHEN** GET `/timeline/{date}/ai-split`，已认证用户
+- **THEN** 如果存在缓存且 SRT 未变化，MUST 返回缓存结果（`cached: true`）
+- **THEN** 如果无缓存或 SRT 已变化，MUST 返回 404
+
+#### Scenario: 生成 AI 分段
+- **WHEN** POST `/timeline/{date}/ai-split`，已认证用户
+- **THEN** MUST 读取全天 SRT，调用 LLM 识别对话/会议/活动段落
+- **THEN** 返回 JSON 包含 `segments` 数组，每个 segment 包含 start_time、end_time、title、summary、duration_minutes、category、key_topics
+- **THEN** MUST 将结果持久化为 `{user_id}/timeline/{YYYY}/{MMDD}.ai_split.json`
+
+#### Scenario: 强制重新生成
+- **WHEN** POST `/timeline/{date}/ai-split?force=true`
+- **THEN** MUST 忽略缓存，重新调用 LLM 生成
+
+### Requirement: AI 分段缓存失效策略
+AI 分段缓存 SHALL 在 SRT 内容变化时自动失效。
+
+#### Scenario: 缓存有效性判定
+- **WHEN** 判定 ai_split.json 缓存是否有效
+- **THEN** MUST 计算当前 SRT 文件的 MD5 hash
+- **THEN** MUST 与缓存中记录的 `srt_hash` 比较，不一致则缓存失效
+- **THEN** 对于旧缓存（无 `srt_hash` 字段），MUST 回退到 `srt_size` 字节数比较
+
+#### Scenario: 缓存不存在
+- **WHEN** ai_split.json 文件不存在
+- **THEN** MUST 视为缓存未命中，需重新生成
+
+#### Scenario: SRT 文件不存在
+- **WHEN** 当天无 SRT 文件
+- **THEN** 生成时 MUST 返回错误提示用户先生成 SRT
+- **THEN** 查询缓存时，若缓存存在则仍可返回（SRT 被删不影响已有结果）

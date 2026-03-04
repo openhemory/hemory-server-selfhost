@@ -42,6 +42,7 @@ class TaskFetcher:
         self.client = httpx.AsyncClient(
             timeout=httpx.Timeout(30.0),
             headers=self._build_headers(),
+            trust_env=False,
         )
 
     def _build_headers(self) -> dict[str, str]:
@@ -176,7 +177,7 @@ class TaskFetcher:
             httpx.RequestError: On network errors
         """
         url = f"{self.vault_url}/ingest/tasks"
-        params = {"status": status, "limit": limit}
+        params = {"status": status, "limit": limit, "worker_id": self.worker_id}
 
         logger.debug(f"Fetching tasks: {url} (status={status}, limit={limit})")
         response = await self.client.get(url, params=params)
@@ -185,6 +186,25 @@ class TaskFetcher:
         data = response.json()
         list_response = ListTasksResponse(**data)
         return list_response.tasks
+
+    async def release_my_processing_tasks(self) -> int:
+        """Release all processing tasks owned by this worker back to pending.
+
+        Called on startup to clean up tasks from a previous unclean shutdown.
+        Returns the number of tasks released.
+        """
+        released = 0
+        try:
+            tasks = await self.list_tasks(status="processing", limit=100)
+            for task in tasks:
+                if task.processing and task.processing.worker_id == self.worker_id:
+                    success = await self.release_task(task.task_id)
+                    if success:
+                        released += 1
+                        logger.info(f"Startup: released stale task {task.task_id}")
+        except Exception as e:
+            logger.warning(f"Startup release_my_processing_tasks failed: {e}")
+        return released
 
     async def claim_task(self, task_id: str) -> Optional[Task]:
         """Claim a task from Vault.

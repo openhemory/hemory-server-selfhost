@@ -9,6 +9,7 @@ import SwiftUI
 
 struct AuraSettingsView: View {
     @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject var authState: WatchAuthState
 
     // Auto resume setting
     @AppStorage("autoResumeAfterInterruption") private var autoResume = true
@@ -20,6 +21,7 @@ struct AuraSettingsView: View {
     @State private var showLogViewer = false
     @State private var showADTSGateTest = false
     @State private var showScheduleDetail = false
+    @State private var showSignOutConfirm = false
 
     var body: some View {
         ZStack {
@@ -86,6 +88,39 @@ struct AuraSettingsView: View {
                         }
                         #endif
 
+                        // Sign Out
+                        if authState.isAppleLoggedIn || authState.hasValidToken {
+                            Button {
+                                showSignOutConfirm = true
+                            } label: {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("退出登录")
+                                            .font(.system(size: 12, weight: .medium))
+                                            .foregroundColor(.red.opacity(0.85))
+                                        
+                                        if let user = authState.currentUser {
+                                            Text(String(user.appleUserId.prefix(8)))
+                                                .font(.system(size: 9))
+                                                .foregroundColor(.white.opacity(0.4))
+                                        }
+                                    }
+                                    Spacer()
+                                    Image(systemName: "rectangle.portrait.and.arrow.right")
+                                        .font(.system(size: 12))
+                                        .foregroundColor(.red.opacity(0.6))
+                                }
+                                .padding(10)
+                                .background(Color.white.opacity(0.03))
+                                .cornerRadius(10)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 10)
+                                        .stroke(Color.red.opacity(0.15), lineWidth: 1)
+                                )
+                            }
+                            .buttonStyle(.plain)
+                        }
+
                         AuraSettingsItem(
                             label: "Version",
                             value: appVersion
@@ -105,6 +140,17 @@ struct AuraSettingsView: View {
         }
         .fullScreenCover(isPresented: $showScheduleDetail) {
             ScheduleDetailView()
+        }
+        .alert("退出登录", isPresented: $showSignOutConfirm) {
+            Button("退出", role: .destructive) {
+                Task {
+                    await authState.signOut()
+                    dismiss()
+                }
+            }
+            Button("取消", role: .cancel) { }
+        } message: {
+            Text("退出后需重新登录才能同步录音。")
         }
     }
     
@@ -224,4 +270,5 @@ struct AuraSettingsButton: View {
 
 #Preview {
     AuraSettingsView()
+        .environmentObject(WatchAuthState())
 }

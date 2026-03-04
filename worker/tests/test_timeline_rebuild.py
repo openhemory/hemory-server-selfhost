@@ -38,6 +38,8 @@ class TestRebuildDay:
             resp = client.post("/timeline/rebuild/user_abc/2026-02-22")
             assert resp.status_code == 202
             assert "user_abc/2026-02-22" in resp.json()["message"]
+            assert mock_cls.call_args is not None
+            assert mock_cls.call_args.kwargs["trust_env"] is False
 
     def test_rebuild_day_invalid_date(self, client) -> None:
         resp = client.post("/timeline/rebuild/user_abc/20260222")

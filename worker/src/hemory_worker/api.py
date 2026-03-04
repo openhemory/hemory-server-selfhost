@@ -66,6 +66,7 @@ def create_app() -> FastAPI:
         on_task_failed=on_task_failed_wrapper,
         heartbeat_fn=fetcher.heartbeat_task,
         heartbeat_interval=60,
+        release_fn=fetcher.release_task,
     )
 
     # Inject queue reference into fetcher
@@ -73,13 +74,25 @@ def create_app() -> FastAPI:
 
     @app.on_event("startup")
     async def _startup() -> None:
+        # Release tasks owned by this worker from a previous unclean shutdown
+        released = await fetcher.release_my_processing_tasks()
+        if released > 0:
+            logger.info(f"Startup: released {released} stale task(s) from previous run")
+
         await queue.start()
         await fetcher.start()
 
     @app.on_event("shutdown")
     async def _shutdown() -> None:
-        await fetcher.stop()
+        fetcher.running = False
+        if fetcher._task:
+            fetcher._task.cancel()
+            try:
+                await fetcher._task
+            except asyncio.CancelledError:
+                pass
         await queue.stop()
+        await fetcher.client.aclose()
         await processor.close()
 
     @app.get("/health")
@@ -90,7 +103,7 @@ def create_app() -> FastAPI:
         # 1. Vault connectivity check (critical)
         try:
             start = time.monotonic()
-            async with httpx.AsyncClient(timeout=2.0) as client:
+            async with httpx.AsyncClient(timeout=2.0, trust_env=False) as client:
                 resp = await client.get(f"{config.vault_url}/health")
                 resp.raise_for_status()
             latency = (time.monotonic() - start) * 1000

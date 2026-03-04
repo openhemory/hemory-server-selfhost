@@ -79,3 +79,24 @@ Vault MUST 通过 `POST /api/jobs/{job_id}/cancel` 取消任务。
 #### Scenario: 取消已终态的任务
 - **WHEN** job status 为 succeeded、failed 或 canceled
 - **THEN** MUST 返回 409 Conflict
+
+### Requirement: Vault SHALL 提供步骤条件触发接口
+Vault MUST 通过 `POST /api/jobs/{job_id}/trigger-step` 触发条件步骤执行。
+
+#### Scenario: 触发 professional_asr 步骤
+- **WHEN** 客户端调用 `POST /api/jobs/{job_id}/trigger-step?step=professional_asr`
+- **AND** 该步骤当前为 queued_conditional
+- **THEN** MUST 将该步骤变为 queued，开始调度
+- **THEN** MUST 返回 200
+
+#### Scenario: 触发已激活的步骤
+- **WHEN** 步骤已为 queued 或更后续状态
+- **THEN** MUST 返回幂等 200（不重复操作）
+
+#### Scenario: 触发前置未完成的步骤
+- **WHEN** 步骤的 depends_on 尚未全部 succeeded
+- **THEN** MUST 返回 409 Conflict，detail="Dependency steps not completed"
+
+#### Scenario: 触发不存在的步骤
+- **WHEN** step 参数不匹配任何步骤 name
+- **THEN** MUST 返回 404

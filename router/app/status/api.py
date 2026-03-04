@@ -42,20 +42,32 @@ async def _fetch_service_health(client: httpx.AsyncClient, url: str, service_nam
     try:
         start = time.monotonic()
         resp = await client.get(url, timeout=timeout)
+        latency = (time.monotonic() - start) * 1000
         resp.raise_for_status()
         data = resp.json()
-        return _parse_service_response(data, service_name)
+        svc = _parse_service_response(data, service_name)
+        if "connectivity" not in svc.checks:
+            svc.checks["connectivity"] = CheckResult(
+                status="healthy", latency_ms=round(latency, 1)
+            )
+        return svc
     except httpx.TimeoutException:
         return ServiceStatus(
             status="unhealthy",
             service=service_name,
-            checks={"connectivity": CheckResult(status="unhealthy", error="timeout")},
+            checks={"connectivity": CheckResult(status="unhealthy", error=f"timeout ({url})")},
+        )
+    except httpx.ConnectError:
+        return ServiceStatus(
+            status="unhealthy",
+            service=service_name,
+            checks={"connectivity": CheckResult(status="unhealthy", error=f"connection refused ({url})")},
         )
     except Exception as e:
         return ServiceStatus(
             status="unhealthy",
             service=service_name,
-            checks={"connectivity": CheckResult(status="unhealthy", error=str(type(e).__name__))},
+            checks={"connectivity": CheckResult(status="unhealthy", error=f"{type(e).__name__} ({url})")},
         )
 
 
@@ -95,17 +107,31 @@ async def _get_router_health() -> ServiceStatus:
 
 
 async def _get_vault_url() -> str:
-    """Get Vault health URL: try Redis registry first, fallback to config."""
+    """Get Vault health URL: try Redis registry first, fallback to config.
+
+    Endpoint priority for local health checks: loopback > lan > tunnel.
+    """
     config = get_config()
     try:
         from app.shared.redis import RedisService
         registries = RedisService().list_vault_registries()
         if registries:
             endpoints = registries[0].get("endpoints", [])
+            # Prefer loopback > lan > tunnel for status checks
+            priority = {"loopback": 0, "lan": 1, "tunnel": 2}
+            best_url = None
+            best_rank = 999
             for ep in endpoints:
-                url = ep.get("url", "") if isinstance(ep, dict) else ""
-                if url:
-                    return f"{url.rstrip('/')}/health"
+                if not isinstance(ep, dict):
+                    continue
+                url = ep.get("url", "")
+                ep_type = ep.get("type", "tunnel")
+                rank = priority.get(ep_type, 99)
+                if url and rank < best_rank:
+                    best_url = url
+                    best_rank = rank
+            if best_url:
+                return f"{best_url.rstrip('/')}/health"
     except Exception:
         pass
     return config.vault_health_url

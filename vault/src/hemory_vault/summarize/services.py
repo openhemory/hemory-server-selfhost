@@ -1,7 +1,7 @@
 """Summary and context generation module.
 
 Calls LLM to generate conversation summaries and session-level hemory.md.
-Supports OpenRouter, custom endpoints, and disabled mode.
+Supports pi-bridge (primary), OpenRouter/custom (legacy fallback), and disabled mode.
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ from hemory_vault.core_data.filesystem import conv_dir_path, write_session_conte
 
 logger = logging.getLogger(__name__)
 
-# --- Prompt Templates ---
+# --- Prompt Templates (legacy fallback, used when pi-bridge unavailable) ---
 
 SUMMARY_SYSTEM_PROMPT = """You are a meeting summarizer. Generate a concise summary in Markdown format.
 
@@ -73,22 +73,25 @@ class SummarizeEngine:
     ) -> None:
         self._backend = backend
         self._config = config
-        self._client: Any = None
+        self._client: Any = None  # Legacy OpenAI client
+        self._pi_client: Any = None  # PiBridgeClient
 
     @property
     def enabled(self) -> bool:
-        """Whether summary generation is enabled."""
         return self._config.summarize_enabled
 
+    @property
+    def _use_pi_bridge(self) -> bool:
+        return bool(self._config.pi_bridge_url)
+
+    def _get_pi_client(self) -> Any:
+        if self._pi_client is not None:
+            return self._pi_client
+        from hemory_vault.llm.client import PiBridgeClient
+        self._pi_client = PiBridgeClient(self._config.pi_bridge_url)
+        return self._pi_client
+
     def _get_client(self) -> Any:
-        """Get or create the OpenAI-compatible client.
-
-        Returns:
-            openai.OpenAI client instance.
-
-        Raises:
-            RuntimeError: If LLM is not configured.
-        """
         if self._client is not None:
             return self._client
 
@@ -178,7 +181,7 @@ class SummarizeEngine:
 
         # Call LLM
         try:
-            summary = self._call_llm(SUMMARY_SYSTEM_PROMPT, user_message)
+            summary = await self._call_llm(SUMMARY_SYSTEM_PROMPT, user_message, prompt_id="summarize")
         except Exception as e:
             logger.error(f"LLM call failed for summary generation of {conv_id}: {e}")
             return None
@@ -249,7 +252,7 @@ class SummarizeEngine:
 
         # Call LLM
         try:
-            context = self._call_llm(CONTEXT_SYSTEM_PROMPT, user_message)
+            context = await self._call_llm(CONTEXT_SYSTEM_PROMPT, user_message, prompt_id="context")
         except Exception as e:
             logger.error(f"LLM call failed for context generation of {conv_id}: {e}")
             return None
@@ -314,32 +317,54 @@ class SummarizeEngine:
 
     # --- LLM Call ---
 
-    def _call_llm(self, system_prompt: str, user_message: str) -> str:
-        """Call the LLM and return the response text.
+    async def _call_llm(self, system_prompt: str, user_message: str, prompt_id: str | None = None) -> str:
+        """Call the LLM via pi-bridge (primary) or legacy OpenAI SDK (fallback)."""
+        if self._use_pi_bridge:
+            try:
+                return await self._call_llm_pi_bridge(system_prompt, user_message, prompt_id)
+            except Exception as exc:
+                logger.warning("pi-bridge call failed, falling back to legacy: %s", exc)
+                if self._config.llm_provider == "disabled":
+                    raise
 
-        Args:
-            system_prompt: System message.
-            user_message: User message.
+        return await self._call_llm_legacy(system_prompt, user_message)
 
-        Returns:
-            LLM response text.
+    async def _call_llm_pi_bridge(self, system_prompt: str, user_message: str, prompt_id: str | None = None) -> str:
+        """Call LLM via pi-bridge HTTP service."""
+        pi_client = self._get_pi_client()
 
-        Raises:
-            Exception: If LLM call fails.
-        """
-        client = self._get_client()
+        kwargs: dict[str, Any] = {}
+        if prompt_id:
+            kwargs["prompt_id"] = prompt_id
+        else:
+            kwargs["system_prompt"] = system_prompt
 
-        response = client.chat.completions.create(
-            model=self._config.llm_model,
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_message},
-            ],
-            temperature=0.3,
+        result = await pi_client.complete(
+            messages=[{"role": "user", "content": user_message}],
+            temperature=1.0,
             max_tokens=2000,
+            **kwargs,
         )
+        return result.content
 
-        return response.choices[0].message.content
+    async def _call_llm_legacy(self, system_prompt: str, user_message: str) -> str:
+        """Call the LLM via legacy OpenAI SDK (in thread to avoid blocking)."""
+        import asyncio
+
+        def _sync_call():
+            client = self._get_client()
+            response = client.chat.completions.create(
+                model=self._config.llm_model,
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_message},
+                ],
+                temperature=1.0,
+                max_tokens=2000,
+            )
+            return response.choices[0].message.content
+
+        return await asyncio.to_thread(_sync_call)
 
 
 # --- Helpers ---

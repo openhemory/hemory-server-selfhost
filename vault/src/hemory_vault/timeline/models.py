@@ -75,3 +75,10 @@ class TimelineRebuildRequest(BaseModel):
 
     user_id: str
     date: Optional[str] = Field(default=None, description="Specific date (YYYY-MM-DD), or None for full rebuild")
+
+
+class AISplitRequest(BaseModel):
+    """Request body for POST /timeline/{date}/ai-split."""
+
+    force: bool = Field(default=False, description="Force regenerate even if cached result exists")
+    tz: Optional[str] = Field(default=None, description="Client timezone identifier (e.g. Asia/Shanghai)")

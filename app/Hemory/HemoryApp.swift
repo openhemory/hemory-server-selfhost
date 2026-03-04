@@ -194,6 +194,10 @@ class AppDelegate: NSObject, UIApplicationDelegate {
     func applicationDidEnterBackground(_ application: UIApplication) {
         BackgroundTaskManager.shared.handleAppDidEnterBackground()
     }
+
+    func applicationDidBecomeActive(_ application: UIApplication) {
+        iPhoneVaultUploader.shared.resumePendingUploadsIfNeeded(trigger: "applicationDidBecomeActive")
+    }
     
     func application(
         _ application: UIApplication,
@@ -227,6 +231,7 @@ class AppState: ObservableObject {
     private var isNetworkAvailable = true
     private var authInvalidationObserver: Any?
     private var networkRecoveryObserver: Any?
+    private var watchSignOutObserver: Any?
     
     init() {
         // Don't check auth status immediately in init
@@ -260,9 +265,19 @@ class AppState: ObservableObject {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            // 网络恢复后，显示提示让用户选择是否登录
-            // 不强制退出离线模式，避免中断用户流程
             self?.showNetworkRecoveryPrompt = true
+        }
+        
+        // 监听 Watch 发来的退出登录通知
+        watchSignOutObserver = NotificationCenter.default.addObserver(
+            forName: .watchRequestedSignOut,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            guard let self = self, self.isAuthenticated else { return }
+            Task { @MainActor in
+                await self.signOutFromWatch()
+            }
         }
     }
     
@@ -271,6 +286,9 @@ class AppState: ObservableObject {
             NotificationCenter.default.removeObserver(observer)
         }
         if let observer = networkRecoveryObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        if let observer = watchSignOutObserver {
             NotificationCenter.default.removeObserver(observer)
         }
     }
@@ -291,6 +309,20 @@ class AppState: ObservableObject {
     
     func signOut() async {
         // 先关停后台队列，防止旧账号任务继续执行（只停止，不恢复）
+        await TaskQueueService.shared.shutdown()
+        await SyncQueueService.shared.shutdown()
+        
+        // 通知 Watch 退出
+        WatchConnectivityService.shared.syncSignOutToWatch()
+        
+        await AuthManager.shared.signOut()
+        isAuthenticated = false
+        isOfflineMode = false
+        currentUser = nil
+    }
+    
+    /// Watch 发起的退出（不再反向通知 Watch，避免循环）
+    private func signOutFromWatch() async {
         await TaskQueueService.shared.shutdown()
         await SyncQueueService.shared.shutdown()
         

@@ -13,11 +13,16 @@ final class EnvironmentConfig {
     private init() {}
     
     var apiEndpoint: String {
-        #if DEBUG
-        return ProcessInfo.processInfo.environment["API_ENDPOINT"] ?? "https://hemory.net"
-        #else
-        return "https://hemory.net"
-        #endif
+        switch ConnectionMode.current {
+        case .cloud:
+            #if DEBUG
+            return ProcessInfo.processInfo.environment["API_ENDPOINT"] ?? "https://hemory.net"
+            #else
+            return "https://hemory.net"
+            #endif
+        case .selfhost:
+            return KeychainService.shared.getSelfHostVaultURL() ?? "http://localhost:8034"
+        }
     }
     
     var environment: String {

@@ -94,6 +94,55 @@ Worker 任务管理 SHALL 遵循：
 - **WHEN** 任务处理失败
 - **THEN** MUST 自动重试，最多 3 次，使用指数退避
 
+### Requirement: Worker 身份持久化
+Worker SHALL 持久化 worker_id，确保重启后复用同一身份。
+
+#### Scenario: 首次启动
+- **WHEN** Worker 首次启动且未配置 WORKER_ID 环境变量
+- **THEN** MUST 生成随机 worker_id（格式 `worker-{8位hex}`）
+- **THEN** MUST 将 worker_id 写入 `~/.hemory/worker_id` 文件
+
+#### Scenario: 后续启动
+- **WHEN** Worker 启动且 `~/.hemory/worker_id` 文件存在
+- **THEN** MUST 从文件读取并复用已有的 worker_id
+
+#### Scenario: 环境变量覆盖
+- **WHEN** 配置了 WORKER_ID 环境变量
+- **THEN** MUST 使用环境变量值，不读写文件
+
+### Requirement: Worker 启动自清理
+Worker SHALL 在启动时清理自己上次遗留的 processing 任务。
+
+#### Scenario: 启动清理流程
+- **WHEN** Worker 启动，队列和轮询启动之前
+- **THEN** MUST 查询 Vault `GET /ingest/tasks?status=processing` 获取所有 processing 任务
+- **THEN** MUST 筛选 `processing.worker_id == 自己的 worker_id` 的任务
+- **THEN** MUST 逐个调用 release 端点将这些任务重置为 pending
+- **THEN** 清理失败 MUST NOT 阻止 Worker 正常启动
+
+### Requirement: Worker 优雅关闭
+Worker SHALL 在关闭时尽力释放持有的任务。
+
+#### Scenario: 关闭流程
+- **WHEN** Worker 收到关闭信号（SIGTERM/SIGINT）
+- **THEN** MUST 立即停止轮询（不再 claim 新任务）
+- **THEN** MUST 等待活跃任务完成（最多 5 秒）
+- **THEN** MUST 尝试将未完成的活跃任务和队列中的任务 release 回 pending
+- **THEN** 最后关闭 HTTP client
+
+#### Scenario: 关闭释放失败
+- **WHEN** 关闭时 release 请求失败（Vault 不可达、超时等）
+- **THEN** Worker 仍然正常退出
+- **THEN** 遗留任务将由下次启动时的自清理机制或 Vault 的 30 分钟超时自动清理
+
+### Requirement: Worker 轮询时自报身份
+Worker SHALL 在轮询任务列表时携带自己的 worker_id。
+
+#### Scenario: 轮询携带 worker_id
+- **WHEN** Worker 调用 `GET /ingest/tasks?status=pending`
+- **THEN** 请求参数 MUST 包含 `worker_id={自己的 worker_id}`
+- **THEN** Vault 将利用此参数更新该 Worker 的心跳记录
+
 ### Requirement: 输出格式约束
 Worker SRT 输出 SHALL 遵循以下格式：
 ```srt

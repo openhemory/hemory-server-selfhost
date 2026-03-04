@@ -12,14 +12,26 @@ struct HealthLayerToggleView: View {
     @Binding var showStepCount: Bool
     @Binding var showSleep: Bool
     var showCalendar: Binding<Bool>? = nil
+    var showSpeechDensity: Binding<Bool>? = nil
+    var showSegments: Binding<Bool>? = nil
+    var showAISplit: Binding<Bool>? = nil
     
     var body: some View {
         HStack(spacing: 12) {
+            if let showSegments {
+                toggleButton(icon: "waveform", label: "录音", color: .hemoryYellow, isOn: showSegments)
+            }
             toggleButton(icon: "heart.fill", label: "心率", color: .hemoryRed, isOn: $showHeartRate)
             toggleButton(icon: "figure.walk", label: "步数", color: .green, isOn: $showStepCount)
             toggleButton(icon: "moon.fill", label: "睡眠", color: .purple, isOn: $showSleep)
             if let showCalendar {
                 toggleButton(icon: "calendar", label: "日程", color: .hemoryBlue, isOn: showCalendar)
+            }
+            if let showSpeechDensity {
+                toggleButton(icon: "text.bubble.fill", label: "语密", color: .orange, isOn: showSpeechDensity)
+            }
+            if let showAISplit {
+                toggleButton(icon: "scissors", label: "AI分段", color: .green, isOn: showAISplit)
             }
         }
         .padding(.horizontal, 16)

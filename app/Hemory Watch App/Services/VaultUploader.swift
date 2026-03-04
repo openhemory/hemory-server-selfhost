@@ -416,7 +416,11 @@ class VaultUploader: ObservableObject {
             Set(self.pendingUploads.map { $0.fileName })
         }
         
-        let localRecordings = RecordingManager.shared.recordings
+        let allLocalRecordings = RecordingManager.shared.recordings
+        
+        // 只处理当前用户的录音
+        let currentUserId = await WatchAuthManager.shared.getCurrentUser()?.appleUserId
+        let localRecordings = allLocalRecordings.filter { $0.userId == currentUserId }
         
         // 收集需要重新入队的录音
         struct RequeueItem {

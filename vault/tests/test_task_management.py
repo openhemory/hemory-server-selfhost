@@ -41,6 +41,19 @@ def test_app(test_vault_dir):
         cfg.worker_heartbeat_timeout_s = 60
         cfg.task_assignment_timeout_s = 1200
         cfg.resource_profiles_order = ["cpu-only", "gpu-medium", "gpu-large"]
+        cfg.jobs_db_path = test_vault_dir / ".jobs.db"
+        cfg.max_concurrent_jobs_global = 100
+        cfg.max_jobs_per_user = 10
+        cfg.step_lease_timeout_s = 1200
+        cfg.azure_asr_max_concurrent = 5
+        cfg.azure_asr_circuit_breaker_threshold = 5
+        cfg.azure_asr_circuit_breaker_cooldown_s = 60
+        cfg.asr_service_max_concurrent = 5
+        cfg.asr_service_circuit_breaker_threshold = 5
+        cfg.asr_service_circuit_breaker_cooldown_s = 60
+        cfg.llm_max_concurrent = 10
+        cfg.llm_circuit_breaker_threshold = 5
+        cfg.llm_circuit_breaker_cooldown_s = 30
         cfg.host = "0.0.0.0"
         cfg.port = 8034
 
@@ -222,7 +235,7 @@ def test_complete_task_success(test_app, sample_audio_metadata):
     )
     assert response.status_code == 200
     data = response.json()
-    assert data["status"] == "completed"
+    assert data["status"] == "preprocessed"
 
 
 def test_complete_task_idempotent(test_app, sample_audio_metadata):
@@ -759,7 +772,7 @@ def test_p0_finalize_rejects_completed_task(test_app, test_vault_dir):
             }
         ],
         "processing": {
-            "status": "completed",
+            "status": "preprocessed",
             "worker_id": "worker-001",
             "claimed_at": "2026-02-20T20:01:00Z",
             "last_heartbeat": "2026-02-20T20:02:00Z",

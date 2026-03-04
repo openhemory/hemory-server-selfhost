@@ -14,7 +14,7 @@ Worker MUST 扫描 `{user_id}/audio/{YYYY}/{MMDD}/` 下的元数据 JSON，仅�
 
 #### Scenario: 跳过非 pending 状态
 - **WHEN** Worker 扫描到一个录音会话的元数据 JSON
-- **AND** `processing.status` 不为 `pending`（如 uploading / processing / completed / failed）
+- **AND** `processing.status` 不为 `pending`（如 uploading / processing / preprocessed / completed / failed）
 - **THEN** MUST 跳过该会话，不做任何处理
 
 ### Requirement: Worker SHALL 将输入音频转换为标准格式
@@ -123,9 +123,10 @@ Worker MUST 将预处理 ASR 转写结果按时间区间生成标准 SRT 格式�
 - **THEN** MUST 生成 `{baseName}_{NN}.srt`
 
 #### Scenario: 主录音合并 SRT
-- **WHEN** 一个会话的所有子录音 SRT 均已生成
-- **THEN** MUST 按 segment_index 顺序合并所有子 SRT，生成 `{baseName}.srt`
+- **WHEN** Worker 处理完一个子录音的预处理
+- **THEN** MUST 立即按 segment_index 顺序合并所有已有子 SRT，重写 `{baseName}.srt`
 - **AND** 合并时 MUST 累加前序 segment 的 duration 作为时间偏移，使时间戳连续递增
+- **AND** 缺失的子 SRT 文件 MUST 跳过，不影响其他 segment 的合并
 
 #### Scenario: SRT 输出位置
 - **WHEN** SRT 文件生成完成
@@ -138,15 +139,32 @@ Worker MUST 将预处理 ASR 转写结果按时间区间生成标准 SRT 格式�
   ```
 
 ### Requirement: Worker SHALL 管理子录音的处理状态
-Worker MUST 在处理过程中更新每个子录音的状态，支持断点续处理。
+Worker MUST 在处理过程中更新每个子录音的状态，支持增量处理和断点续处理。
 
 #### Scenario: 开始处理
 - **WHEN** Worker 开始处理某个子录音
-- **THEN** MUST 将该子录音状态更新为 `preprocessing`
+- **THEN** MUST 将该子录音的 `preprocessStatus` 更新为 `preprocessing`
 
 #### Scenario: 处理完成
 - **WHEN** Worker 完成某个子录音的 SRT 生成
-- **THEN** MUST 将该子录音状态更新为 `preprocessed`
+- **THEN** MUST 将该子录音的 `preprocessStatus` 更新为 `preprocessed`
+- **THEN** MUST 通过 Vault API `POST /ingest/audio/{user_id}/{base_name}/segment-status` 回写状态
+
+#### Scenario: 增量处理 — 跳过已完成子录音
+- **WHEN** Worker 处理一个录音会话
+- **AND** 某个子录音的 `preprocessStatus` 已为 `preprocessed`
+- **THEN** MUST 跳过该子录音的音频下载和 ASR 转写
+- **AND** MUST 从 Vault 下载该子录音已有的 SRT 文件用于合并
+
+#### Scenario: 增量处理 — 即时合并 SRT
+- **WHEN** Worker 完成一个新子录音的预处理
+- **THEN** MUST 立即重写合并主 SRT（包含所有已有 SRT + 新生成 SRT）
+- **AND** 不必等待所有子录音处理完成，已处理部分的字幕即时可用
+
+#### Scenario: 会话级状态
+- **WHEN** Worker 完成一个录音会话中所有待处理子录音的预处理
+- **THEN** MUST 将 `processing.status` 设为 `preprocessed`（而非 `completed`）
+- **AND** MUST 在 `processing` 中记录 `processed_segment_count`（已处理的 segment 数量）
 
 #### Scenario: 并发控制
 - **WHEN** Worker 处理多个主录音

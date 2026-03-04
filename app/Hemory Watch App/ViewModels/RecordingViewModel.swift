@@ -137,6 +137,12 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
             name: .scheduledRecordingStop,
             object: nil
         )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleStopBeforeMigration),
+            name: .stopRecordingBeforeMigration,
+            object: nil
+        )
     }
     
     @objc private func handleScheduledStart() {
@@ -148,6 +154,14 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
     @objc private func handleScheduledStop() {
         DispatchQueue.main.async { [weak self] in
             self?.requestScheduledStop()
+        }
+    }
+    
+    @objc private func handleStopBeforeMigration() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self, self.isRecording else { return }
+            LogManager.shared.info(.recording, "RecordingViewModel: stopping recording before migration")
+            self.stopRecording()
         }
     }
     
@@ -713,7 +727,8 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
                 codec: "aac-lc",
                 channels: capturedChannels,
                 fileSize: fileSize,
-                crc32: nil
+                crc32: nil,
+                userId: (try? WatchKeychainService.shared.getUserData()?.appleUserId) ?? "unassigned"
             )
             
             await MainActor.run {
@@ -798,7 +813,8 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
             codec: "aac-lc",
             channels: channels,
             fileSize: fileSize,
-            crc32: nil
+            crc32: nil,
+            userId: (try? WatchKeychainService.shared.getUserData()?.appleUserId) ?? "unassigned"
         )
         recordingManager.add(recording)
         
@@ -1395,9 +1411,17 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
     @Published private(set) var recordingGroups: [RecordingGroup] = []
     
     /// 重新计算录音分组（仅在 recordings 变化时调用）
+    /// 显示当前用户的录音 + 野录音（未分配用户的）
     private func rebuildRecordingGroups() {
+        let currentUserId = try? WatchKeychainService.shared.getUserData()?.appleUserId
+        
         var groupedByBase: [String: [Recording]] = [:]
         for recording in recordings {
+            // 显示当前用户的录音 + 野录音（userId == "unassigned"）
+            let isCurrentUser = recording.userId == currentUserId
+            let isUnassigned = recording.userId == "unassigned"
+            guard isCurrentUser || isUnassigned else { continue }
+            
             let base = recording.baseName
             groupedByBase[base, default: []].append(recording)
         }
@@ -1659,7 +1683,8 @@ class RecordingViewModel: NSObject, ObservableObject, AVAudioRecorderDelegate {
                 channels: self.channels,
                 fileSize: fileSize,
                 crc32: nil,
-                uploadStatus: .pending
+                uploadStatus: .pending,
+                userId: (try? WatchKeychainService.shared.getUserData()?.appleUserId) ?? "unassigned"
             )
             
             DispatchQueue.main.async {

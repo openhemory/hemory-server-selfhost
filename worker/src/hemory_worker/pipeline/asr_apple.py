@@ -120,9 +120,9 @@ def _run_recognition(
     abs_path = os.path.abspath(str(wav_path))
     url = NSURL.fileURLWithPath_(abs_path)
 
-    # On-device with one retry (Apple on-device failures can be transient)
+    # On-device with retries and exponential backoff
     if recognizer.supportsOnDeviceRecognition():
-        for attempt in range(2):
+        for attempt in range(3):
             recog_result, err = _do_recognize(
                 recognizer, SFSpeechURLRecognitionRequest,
                 url, NSRunLoop, NSDate, require_on_device=True,
@@ -131,20 +131,25 @@ def _run_recognition(
                 segments = _extract_segments(recog_result)
                 if segments:
                     return segments
-            if attempt == 0:
-                logger.debug(f"On-device attempt 1 empty ({err}), retrying...")
-                import time
-                time.sleep(0.5)
+            backoff = [1.0, 2.0, 4.0][attempt]
+            logger.debug(f"On-device attempt {attempt+1} empty ({err}), retrying in {backoff}s...")
+            import time
+            time.sleep(backoff)
 
-    # Fallback to server only if on-device exhausted
-    recog_result, err = _do_recognize(
-        recognizer, SFSpeechURLRecognitionRequest,
-        url, NSRunLoop, NSDate, require_on_device=False,
-    )
-    if recog_result is not None:
-        segments = _extract_segments(recog_result)
-        if segments:
-            return segments
+    # Fallback to server with retry
+    for attempt in range(2):
+        recog_result, err = _do_recognize(
+            recognizer, SFSpeechURLRecognitionRequest,
+            url, NSRunLoop, NSDate, require_on_device=False,
+        )
+        if recog_result is not None:
+            segments = _extract_segments(recog_result)
+            if segments:
+                return segments
+        if attempt == 0:
+            import time
+            logger.debug(f"Server attempt 1 empty ({err}), retrying in 2s...")
+            time.sleep(2.0)
 
     if err:
         logger.warning(f"Apple ASR error: {err}")
@@ -173,14 +178,14 @@ def _do_recognize(
     state = {"done": False, "result": None, "partial": None, "error": None}
 
     def handler(result, error):
-        if error is not None:
-            state["error"] = str(error)
-            state["done"] = True
-            return
         if result is not None:
             state["partial"] = result
             if result.isFinal():
                 state["result"] = result
+                state["done"] = True
+        if error is not None:
+            state["error"] = str(error)
+            if not state["done"]:
                 state["done"] = True
 
     recognizer.recognitionTaskWithRequest_resultHandler_(request, handler)

@@ -566,6 +566,32 @@ def audio_file_path(user_id: str, base_name: str, segment_index: int) -> str:
         return f"{dir_path}/{base_name}_{segment_index:02d}.aac"
 
 
+def resolve_audio_file_path(
+    backend: "StorageBackend",
+    user_id: str,
+    base_name: str,
+    segment_index: int,
+) -> str:
+    """Get the actual path for an audio segment file, checking .aac and .m4a.
+
+    Prefers .aac; falls back to .m4a if .aac does not exist on disk.
+
+    Returns:
+        Relative path to the existing audio file.
+
+    Raises:
+        ValueError: If base_name format is invalid.
+        FileNotFoundError: If neither .aac nor .m4a exists.
+    """
+    aac_path = audio_file_path(user_id, base_name, segment_index)
+    if backend.exists(aac_path):
+        return aac_path
+    m4a_path = aac_path.rsplit(".aac", 1)[0] + ".m4a"
+    if backend.exists(m4a_path):
+        return m4a_path
+    raise FileNotFoundError(f"Audio file not found: {aac_path} (also tried .m4a)")
+
+
 def audio_metadata_path(user_id: str, base_name: str) -> str:
     """Get the path for an audio session metadata JSON file.
 

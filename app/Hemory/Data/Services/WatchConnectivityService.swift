@@ -153,6 +153,34 @@ class WatchConnectivityService: NSObject, ObservableObject {
         }
     }
     
+    // MARK: - Sign Out Sync
+    
+    /// 通知 Watch App 退出登录
+    func syncSignOutToWatch() {
+        guard let session = session,
+              session.activationState == .activated,
+              session.isPaired, session.isWatchAppInstalled else {
+            print("[WatchSync] Watch not available for signOut sync")
+            return
+        }
+        
+        let message: [String: Any] = [
+            "action": "signOut",
+            "timestamp": Date().timeIntervalSince1970
+        ]
+        
+        if session.isReachable {
+            session.sendMessage(message, replyHandler: nil) { error in
+                print("[WatchSync] signOut via message failed: \(error.localizedDescription)")
+                session.transferUserInfo(message)
+            }
+            print("[WatchSync] signOut sent via sendMessage")
+        } else {
+            session.transferUserInfo(message)
+            print("[WatchSync] signOut queued via transferUserInfo")
+        }
+    }
+    
     // MARK: - Recording Schedule Sync
     
     /// 将录音调度规则同步到 Watch
@@ -411,6 +439,11 @@ extension WatchConnectivityService: WCSessionDelegate {
             NotificationCenter.default.post(name: .watchUploadCompleted, object: nil)
             return ["status": "ok"]
             
+        case "signOut":
+            logger.info("Watch requested sign out")
+            NotificationCenter.default.post(name: .watchRequestedSignOut, object: nil)
+            return ["status": "ok"]
+            
         default:
             return ["status": "unknown action"]
         }
@@ -423,5 +456,6 @@ extension Notification.Name {
     static let watchRecordingStarted = Notification.Name("watchRecordingStarted")
     static let watchRecordingStopped = Notification.Name("watchRecordingStopped")
     static let watchUploadCompleted = Notification.Name("watchUploadCompleted")
+    static let watchRequestedSignOut = Notification.Name("watchRequestedSignOut")
     static let watchLogReceived = Notification.Name("watchLogReceived")
 }

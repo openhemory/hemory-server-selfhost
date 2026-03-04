@@ -37,6 +37,25 @@ class TimelineViewModel: ObservableObject {
         didSet { UserDefaults.standard.set(showCalendar, forKey: "calendarOverlay.enabled") }
     }
     
+    // MARK: - Speech Density
+    @Published var speechDensityBuckets: [SpeechDensityBucket] = []
+    @Published var showSpeechDensity: Bool = UserDefaults.standard.object(forKey: "speechDensityOverlay.enabled") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(showSpeechDensity, forKey: "speechDensityOverlay.enabled") }
+    }
+    
+    // MARK: - Segments Visibility
+    @Published var showSegments: Bool = UserDefaults.standard.object(forKey: "segmentsOverlay.enabled") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(showSegments, forKey: "segmentsOverlay.enabled") }
+    }
+    
+    // MARK: - AI Split
+    @Published var aiSplitSegments: [AISplitSegment] = []
+    @Published var showAISplit: Bool = UserDefaults.standard.object(forKey: "aiSplitOverlay.enabled") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(showAISplit, forKey: "aiSplitOverlay.enabled") }
+    }
+    @Published var isLoadingAISplit = false
+    @Published var aiSplitError: String?
+    
     private var isLoadingInProgress = false
     private var loadGeneration: UInt64 = 0
     private var wakeHourObserver: Any?
@@ -229,6 +248,12 @@ class TimelineViewModel: ObservableObject {
             isLoading = true
         }
         
+        // AI Split 缓存恢复
+        if let cachedSplit = TimelineService.shared.getCachedAISplit(for: dateString) {
+            aiSplitSegments = cachedSplit.segments
+            showAISplit = true
+        }
+        
         // Check Calendar availability
         isCalendarAuthorized = await CalendarService.shared.isAuthorized
         
@@ -238,6 +263,17 @@ class TimelineViewModel: ObservableObject {
         async let calendarTask: Void = loadCalendarEvents()
         
         _ = await (timelineTask, healthTask, calendarTask)
+        
+        // Phase 3: 异步加载说话密度（不阻塞主时间线）
+        await loadSpeechDensity()
+    }
+    
+    private func loadSpeechDensity() async {
+        let gen = loadGeneration
+        let targetDate = dateString
+        let response = await TimelineService.shared.fetchSpeechDensity(for: targetDate)
+        guard gen == loadGeneration else { return }
+        speechDensityBuckets = response?.buckets ?? []
     }
     
     private func loadTimelineFromServer(generation: UInt64) async {
@@ -319,6 +355,36 @@ class TimelineViewModel: ObservableObject {
         _ = await (healthRefresh, calendarRefresh)
     }
     
+    // MARK: - AI Split
+    
+    func loadAISplit(force: Bool = false) async {
+        aiSplitError = nil
+        let targetDate = dateString
+        
+        // 有缓存且非强制刷新时不显示 loading（fetchAISplit 会直接返回缓存）
+        let hasCachedData = !force && TimelineService.shared.getCachedAISplit(for: targetDate) != nil
+        if !hasCachedData {
+            isLoadingAISplit = true
+        }
+        
+        let response = await TimelineService.shared.fetchAISplit(for: targetDate, force: force)
+        
+        guard dateString == targetDate else {
+            isLoadingAISplit = false
+            return
+        }
+        
+        isLoadingAISplit = false
+        if let response, !response.segments.isEmpty {
+            aiSplitSegments = response.segments
+            showAISplit = true
+        } else if !hasCachedData {
+            aiSplitError = "AI 分段失败，请确认当天有 SRT 数据"
+        }
+    }
+    
+    // MARK: - Navigation
+    
     func goToPreviousDay() {
         guard let newDate = Calendar.current.date(byAdding: .day, value: -1, to: currentDate) else { return }
         currentDate = newDate
@@ -332,6 +398,8 @@ class TimelineViewModel: ObservableObject {
     
     func goToDate(_ date: Date) {
         currentDate = date
+        speechDensityBuckets = []
+        aiSplitSegments = []
     }
     
     // MARK: - Range Data (for calendar markers)

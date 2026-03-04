@@ -5,7 +5,7 @@ from __future__ import annotations
 from enum import Enum
 from typing import Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class TaskStatus(str, Enum):
@@ -14,6 +14,7 @@ class TaskStatus(str, Enum):
     UPLOADING = "uploading"
     PENDING = "pending"
     PROCESSING = "processing"
+    PREPROCESSED = "preprocessed"
     COMPLETED = "completed"
     FAILED = "failed"
 
@@ -40,6 +41,12 @@ class AudioSegment(BaseModel):
     duration: float = 0
     file_size: int = Field(default=0, alias="fileSize")
     status: str = "completed"
+    preprocess_status: Optional[str] = Field(default=None, alias="preprocessStatus")
+
+    @field_validator("duration", mode="before")
+    @classmethod
+    def _coerce_duration(cls, v: object) -> float:
+        return float(v) if v is not None else 0.0
 
 
 class Task(BaseModel):

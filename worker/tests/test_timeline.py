@@ -85,6 +85,8 @@ class TestSubmitTimelineEnhancement:
             )
             assert result is True
             mock_client.post.assert_called_once()
+            assert mock_cls.call_args is not None
+            assert mock_cls.call_args.kwargs["trust_env"] is False
 
     @pytest.mark.asyncio
     async def test_404_not_found(self) -> None:

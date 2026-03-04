@@ -44,6 +44,7 @@ class StepResponse(BaseModel):
     progress: float = 0.0
     shard_index: int | None = None
     shard_total: int | None = None
+    trigger_mode: str = "auto"
 
 
 class JobResponse(BaseModel):
@@ -190,6 +191,32 @@ def create_orchestrator_router(
 
         job = await scheduler.get_job(job_id)
         return _job_to_response(job, scheduler)
+
+    @router.post("/api/jobs/{job_id}/trigger-step")
+    async def trigger_step(
+        job_id: str,
+        step: str = "",
+        auth: AuthInfo = Depends(verify_jwt_token),
+    ) -> dict:
+        """Trigger a queued_conditional step to begin execution."""
+        if not step:
+            raise HTTPException(status_code=422, detail="step query parameter required")
+
+        job = await scheduler.get_job(job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail="Job not found")
+        if job.user_id != auth.user_id:
+            raise HTTPException(status_code=403, detail="Access denied")
+
+        try:
+            triggered = engine.trigger_step(job_id, step)
+        except ValueError as e:
+            raise HTTPException(status_code=409, detail=str(e))
+
+        if triggered is None:
+            raise HTTPException(status_code=404, detail=f"Step '{step}' not found in job")
+
+        return {"ok": True, "step_id": triggered.step_id, "status": triggered.status.value}
 
     # =============================================
     # Internal Worker API — shared-secret auth
@@ -404,6 +431,7 @@ def _job_to_response(
                 progress=s.progress,
                 shard_index=s.shard_index,
                 shard_total=s.shard_total,
+                trigger_mode=s.trigger_mode,
             ))
             if s.status in (StepStatus.LEASED, StepStatus.RUNNING) and current is None:
                 current = s.name

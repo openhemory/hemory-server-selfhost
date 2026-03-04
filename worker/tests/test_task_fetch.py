@@ -28,6 +28,14 @@ def task_fetcher(worker_config):
     return TaskFetcher(worker_config)
 
 
+def test_task_fetcher_client_disables_env_proxy(worker_config):
+    """Vault client should not inherit system proxy env by default."""
+    with patch("hemory_worker.task_fetch.fetcher.httpx.AsyncClient") as mock_async_client:
+        TaskFetcher(worker_config)
+        assert mock_async_client.call_args is not None
+        assert mock_async_client.call_args.kwargs["trust_env"] is False
+
+
 @pytest.fixture
 def sample_task_data():
     """Sample task data from Vault API."""
@@ -100,7 +108,7 @@ async def test_list_tasks_success(task_fetcher, sample_task_data):
         mock_get.assert_called_once()
         call_args = mock_get.call_args
         assert call_args[0][0] == "http://test-vault:8034/ingest/tasks"
-        assert call_args[1]["params"] == {"status": "pending", "limit": 10}
+        assert call_args[1]["params"] == {"status": "pending", "limit": 10, "worker_id": "test-worker-001"}
 
 
 @pytest.mark.asyncio

@@ -115,7 +115,10 @@ async def submit_timeline_enhancement(
             **data,
         }
 
-        async with httpx.AsyncClient(timeout=httpx.Timeout(15.0)) as client:
+        async with httpx.AsyncClient(
+            timeout=httpx.Timeout(15.0),
+            trust_env=False,
+        ) as client:
             resp = await client.post(
                 f"{vault_url}/internal/timeline/enhance",
                 json=payload,

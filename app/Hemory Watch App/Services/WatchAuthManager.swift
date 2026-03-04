@@ -26,12 +26,26 @@ actor WatchAuthManager {
     
     // MARK: - API Endpoint
     
+    /// selfhost 模式下使用同步过来的 vaultEndpoint，否则使用默认云端地址
     private var apiEndpoint: String {
+        if let endpoint = try? keychain.getVaultEndpoint(), !endpoint.isEmpty,
+           !endpoint.contains("hemory.net") && !endpoint.contains("hemory.app") {
+            return endpoint
+        }
         #if DEBUG
         return "https://hemory.net"
         #else
         return "https://api.hemory.app"
         #endif
+    }
+    
+    /// 是否为 selfhost 模式（vaultEndpoint 不指向 hemory 官方服务）
+    private var isSelfHostMode: Bool {
+        if let endpoint = try? keychain.getVaultEndpoint(), !endpoint.isEmpty,
+           !endpoint.contains("hemory.net") && !endpoint.contains("hemory.app") {
+            return true
+        }
+        return false
     }
     
     // MARK: - Auth State Queries
@@ -194,20 +208,25 @@ actor WatchAuthManager {
             LogManager.shared.debug(.network, "WatchAuthManager: signOut - cancelled in-flight refresh task")
         }
         
-        // 调用后端登出 API（best effort）
-        if let token = cachedAccessToken ?? (try? keychain.getAccessToken()) {
-            LogManager.shared.debug(.network, "WatchAuthManager: signOut - calling backend logout")
-            try? await logoutFromBackend(accessToken: token)
+        // cloud 模式才调用后端登出 API
+        if !isSelfHostMode {
+            if let token = cachedAccessToken ?? (try? keychain.getAccessToken()) {
+                LogManager.shared.debug(.network, "WatchAuthManager: signOut - calling backend logout")
+                try? await logoutFromBackend(accessToken: token)
+            }
         }
         
         try? keychain.clearAllAuthData()
-        try? keychain.deleteVaultEndpoint()
+        // selfhost: 保留 vaultEndpoint 便于重新登录
+        if !isSelfHostMode {
+            try? keychain.deleteVaultEndpoint()
+        }
         cachedAccessToken = nil
         cachedUser = nil
         isBound = nil
         try? keychain.deleteBoundState()
         
-        LogManager.shared.info(.network, "WatchAuthManager: signOut completed - all auth data cleared")
+        LogManager.shared.info(.network, "WatchAuthManager: signOut completed")
     }
     
     // MARK: - Vault Endpoint
@@ -265,6 +284,14 @@ actor WatchAuthManager {
     var isResolvedLAN: Bool { resolvedIsLAN }
 
     func resolveVaultURL(forceRefresh: Bool = false) async -> String? {
+        // Selfhost 模式直接返回保存的 vaultEndpoint
+        if isSelfHostMode {
+            let url = try? keychain.getVaultEndpoint()
+            resolvedVaultURL = url
+            resolvedIsLAN = false
+            return url
+        }
+        
         if !forceRefresh,
            let resolved = resolvedVaultURL,
            let expiry = resolvedURLExpiry, Date() < expiry {
@@ -631,7 +658,8 @@ actor WatchAuthManager {
     }
     
     private func refreshFromBackend(refreshToken: String) async throws -> WatchTokenResponse {
-        let urlString = "\(apiEndpoint)/api/v1/auth/refresh"
+        let refreshPath = isSelfHostMode ? "/auth/refresh" : "/api/v1/auth/refresh"
+        let urlString = "\(apiEndpoint)\(refreshPath)"
         let url = URL(string: urlString)!
         var request = URLRequest(url: url)
         request.httpMethod = "POST"

@@ -41,6 +41,81 @@ vault SHALL 在音频上传 finalize 成功后触发基础时间线生成。
 - **WHEN** finalize 接口检测到 processing.status 已为 pending（幂等调用）
 - **THEN** MUST NOT 重复生成时间线 segment
 
+### Requirement: Finalize SHALL 支持增量预处理重触发
+Vault SHALL 在已处理完成的任务有新子录音上传时，允许 finalize 重新触发预处理。
+
+#### Scenario: 已完成任务有新 segment 时重置为 pending
+- **WHEN** `POST /ingest/audio/{user_id}/{base_name}/finalize` 被调用
+- **AND** `processing.status` 为 `preprocessed`、`completed` 或 `failed`
+- **AND** 当前 `status == "completed"` 的 segment 数量 > `processing.processed_segment_count`
+- **THEN** MUST 将 `processing.status` 重置为 `pending`，清空 worker_id / claimed_at / last_heartbeat / completed_at / error
+- **AND** Worker 重新 claim 后 MUST 增量处理（仅处理 `preprocessStatus` 非 `preprocessed` 的新 segment）
+
+#### Scenario: 已完成任务无新 segment 时拒绝
+- **WHEN** `POST /ingest/audio/{user_id}/{base_name}/finalize` 被调用
+- **AND** `processing.status` 为 `preprocessed`、`completed` 或 `failed`
+- **AND** 当前 segment 数量 <= `processing.processed_segment_count`
+- **THEN** MUST 返回 409，detail 包含 "already finalized"
+
+### Requirement: Vault SHALL 提供子录音预处理状态更新接口
+Vault SHALL 提供 API 让 Worker 回写子录音的预处理状态。
+
+#### Scenario: 更新子录音 preprocessStatus
+- **WHEN** `POST /ingest/audio/{user_id}/{base_name}/segment-status` 被调用
+- **AND** 请求包含 `segment_index` 和 `preprocess_status`（`preprocessed` / `preprocessing` / `failed`）
+- **THEN** MUST 更新元数据 JSON 中对应 segment 的 `preprocessStatus` 字段
+- **AND** segment 不存在时 MUST 返回 404
+
+### Requirement: Vault SHALL 提供 SRT 文件下载接口
+Vault SHALL 提供 API 让 Worker 下载已有的 per-segment SRT 文件，用于增量处理时合并。
+
+#### Scenario: 下载 SRT 文件
+- **WHEN** `GET /ingest/audio/{user_id}/{base_name}/srt/{filename}` 被调用
+- **AND** filename 以 `.srt` 结尾
+- **THEN** MUST 返回对应 SRT 文件的内容
+- **AND** 文件不存在时 MUST 返回 404
+
+### Requirement: Complete task SHALL 设置状态为 preprocessed
+Vault 的 complete_task 接口 SHALL 将 `processing.status` 设置为 `preprocessed` 而非 `completed`，表示预处理阶段完成。
+
+#### Scenario: 任务完成状态
+- **WHEN** Worker 调用 complete_task 标记任务完成
+- **THEN** MUST 将 `processing.status` 设为 `preprocessed`
+- **AND** MUST 记录 `processing.processed_segment_count` 为当前 segment 总数
+- **AND** 响应中 `status` 字段 MUST 为 `preprocessed`
+
+### Requirement: 任务心跳超时与自动清理
+Vault SHALL 自动检测并清理心跳超时的 processing 任务。
+
+#### Scenario: 心跳超时判定
+- **WHEN** 某任务 processing.status 为 processing
+- **AND** 该任务 last_heartbeat 距今超过 30 分钟（或 last_heartbeat 为空）
+- **THEN** 该任务 MUST 被视为超时
+
+#### Scenario: 定时清理
+- **WHEN** Vault 启动
+- **THEN** MUST 立即执行一次超时任务扫描清理
+- **THEN** MUST 启动后台定时任务，每 5 分钟扫描一次
+- **THEN** 超时任务 MUST 被重置为 pending（清空 worker_id、claimed_at、last_heartbeat、error）
+
+#### Scenario: 手动清理 API
+- **WHEN** 请求 `POST /internal/reset-stale-tasks`
+- **THEN** MUST 扫描所有 processing 任务，重置超时任务为 pending
+- **THEN** 返回 `{"reset_count": N, "reset_tasks": [task_id, ...]}`
+
+### Requirement: Worker 心跳内存追踪
+Vault SHALL 在内存中追踪所有 Worker 的最后活跃时间。
+
+#### Scenario: 心跳记录
+- **WHEN** Worker 通过 claim、heartbeat、complete、fail、list_tasks 端点交互
+- **AND** 请求中携带 worker_id
+- **THEN** Vault MUST 在内存字典 `_worker_heartbeats` 中记录 `worker_id → 当前 ISO 时间戳`
+
+#### Scenario: list_tasks 携带 worker_id
+- **WHEN** Worker 轮询 `GET /ingest/tasks`
+- **THEN** 请求 MUST 携带 `worker_id` 查询参数
+- **THEN** Vault MUST 更新该 worker 的心跳时间
+
 ### Requirement: 时间线增强步骤
 vault 后处理链 SHALL 包含时间线增强步骤，在声纹匹配完成后更新时间线数据。
 

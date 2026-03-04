@@ -27,7 +27,7 @@ from hemory_vault import __version__
 from hemory_vault.ingest.auth import create_auth_dependency, create_dual_auth_dependency
 from hemory_vault.ingest.chain import ProcessingChain
 from hemory_vault.shared.auth_middleware import verify_jwt_token, AuthInfo
-from hemory_vault.shared.jwt_verifier import init_jwt_verifier
+from hemory_vault.shared.jwt_verifier import init_jwt_verifier, init_jwt_verifier_local
 from hemory_vault.shared.registration import VaultRegistrar, collect_endpoints
 from hemory_vault.shared.session_validator import validate_session, SessionStatus
 from hemory_vault.shared.vault_identity import get_or_create_vault_id
@@ -176,10 +176,28 @@ def create_app() -> FastAPI:
     step_scheduler = StepScheduler(jobs_conn, orch_engine, orch_pool, breakers, config)
 
     # Auth dependency: dual (JWT + shared-secret) or legacy shared secret only
-    if config.jwt_auth_enabled:
+    if config.auth_mode == "selfhost":
+        # Selfhost: Vault 自签 JWT，从本地密钥初始化 verifier
+        from hemory_vault.auth.keypair import ensure_keypair
+        from hemory_vault.auth.admin_store import AdminStore
+        from hemory_vault.auth.token_service import TokenService
+        from hemory_vault.auth.api import create_selfhost_auth_router, create_setup_guard_middleware
+
+        keys_dir = config.vault_data_path / ".keys"
+        private_key, public_key, kid = ensure_keypair(keys_dir)
+        init_jwt_verifier_local(public_key, kid)
+
+        admin_store = AdminStore(config.vault_data_path)
+        token_service = TokenService(private_key, kid, config.vault_data_path)
+        selfhost_auth_router = create_selfhost_auth_router(admin_store, token_service, public_key, kid)
+
+        auth = create_dual_auth_dependency(config.ingest_secret)
+    elif config.jwt_auth_enabled:
+        admin_store = None
         init_jwt_verifier(config.router_jwks_url)
         auth = create_dual_auth_dependency(config.ingest_secret)
     else:
+        admin_store = None
         auth = create_auth_dependency(config.ingest_secret, allow_anonymous=True)
 
     @asynccontextmanager
@@ -317,6 +335,11 @@ def create_app() -> FastAPI:
     # --- Mount scheduler router ---
     scheduler_router = create_scheduler_router(task_scheduler, worker_pool, config)
     app.include_router(scheduler_router)
+
+    # --- Mount selfhost auth router ---
+    if config.auth_mode == "selfhost":
+        app.include_router(selfhost_auth_router)
+        app.middleware("http")(create_setup_guard_middleware(admin_store))
 
     # --- Mount orchestrator router ---
     orch_router = create_orchestrator_router(step_scheduler, orch_engine, orch_pool, config)
@@ -1190,7 +1213,24 @@ def create_app() -> FastAPI:
                 elif current_status == "pending":
                     # Already finalized, idempotent
                     return existing_meta
-                elif current_status in ("completed", "failed"):
+                elif current_status in ("preprocessed", "completed", "failed"):
+                    # Check if new segments arrived after last processing
+                    segments = existing_meta.get("segments", [])
+                    prev_count = existing_meta["processing"].get(
+                        "processed_segment_count", len(segments)
+                    )
+                    completed_segments = [
+                        s for s in segments if s.get("status") == "completed"
+                    ]
+                    if len(completed_segments) > prev_count:
+                        # New segments arrived, re-trigger processing
+                        existing_meta["processing"]["status"] = "pending"
+                        existing_meta["processing"]["worker_id"] = None
+                        existing_meta["processing"]["claimed_at"] = None
+                        existing_meta["processing"]["last_heartbeat"] = None
+                        existing_meta["processing"]["completed_at"] = None
+                        existing_meta["processing"]["error"] = None
+                        return existing_meta
                     raise HTTPException(
                         status_code=409,
                         detail=f"Task already finalized with status: {current_status}",
@@ -1612,6 +1652,90 @@ def create_app() -> FastAPI:
 
         return {"path": f"{audio_dir}/{filename}", "status": "uploaded"}
 
+    # --- GET /ingest/audio/{user_id}/{base_name}/srt/{filename} ---
+
+    @app.get("/ingest/audio/{user_id}/{base_name}/srt/{filename}")
+    async def download_srt(
+        user_id: str,
+        base_name: str,
+        filename: str,
+        auth_user_id: Optional[str] | AuthInfo = Depends(auth),
+    ) -> Response:
+        """Download a per-segment or merged SRT file."""
+        user_id = _enforce_user_id(auth_user_id, user_id)
+
+        if not filename.endswith(".srt"):
+            raise HTTPException(status_code=422, detail="Must be .srt file")
+
+        from hemory_vault.shared.storage.local import LocalStorageBackend
+        if not isinstance(backend, LocalStorageBackend):
+            raise HTTPException(status_code=501, detail="Local storage required")
+
+        # Resolve audio dir for this session
+        audio_dir_rel = audio_dir_path(user_id, base_name)
+        safe_name = Path(filename).name
+        local_path = backend.resolve_path(f"{audio_dir_rel}/{safe_name}")
+
+        if not local_path.exists():
+            raise HTTPException(status_code=404, detail=f"SRT not found: {safe_name}")
+
+        return Response(
+            content=local_path.read_bytes(),
+            media_type="text/plain; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{safe_name}"'},
+        )
+
+    # --- POST /ingest/audio/{user_id}/{base_name}/segment-status ---
+
+    @app.post(
+        "/ingest/audio/{user_id}/{base_name}/segment-status",
+        status_code=200,
+    )
+    async def update_segment_preprocess_status(
+        user_id: str,
+        base_name: str,
+        segment_index: int = Form(...),
+        preprocess_status: str = Form(...),
+        auth_user_id: Optional[str] | AuthInfo = Depends(auth),
+    ) -> dict[str, str]:
+        """Update a segment's preprocessStatus field.
+
+        Called by Worker after preprocessing a segment to mark it as preprocessed.
+        """
+        user_id = _enforce_user_id(auth_user_id, user_id)
+
+        if preprocess_status not in ("preprocessed", "preprocessing", "failed"):
+            raise HTTPException(
+                status_code=422,
+                detail=f"Invalid preprocess_status: {preprocess_status}",
+            )
+
+        from hemory_vault.core_data.filesystem import update_audio_metadata_locked_async
+
+        def _status_updater(existing_meta: dict | None) -> dict:
+            if existing_meta is None:
+                raise HTTPException(status_code=404, detail="Metadata not found")
+            segments = existing_meta.get("segments", [])
+            found = False
+            for seg in segments:
+                if seg.get("segmentIndex") == segment_index:
+                    seg["preprocessStatus"] = preprocess_status
+                    found = True
+                    break
+            if not found:
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"Segment {segment_index} not found",
+                )
+            return existing_meta
+
+        await update_audio_metadata_locked_async(backend, user_id, base_name, _status_updater)
+        logger.info(
+            f"Segment {segment_index} preprocessStatus -> {preprocess_status} "
+            f"for {user_id}/{base_name}"
+        )
+        return {"status": "updated", "segment_index": str(segment_index)}
+
     # --- POST /ingest/tasks/{task_id}/claim --- (DEPRECATED: use GET /internal/tasks/next)
 
     @app.post(
@@ -1927,8 +2051,8 @@ def create_app() -> FastAPI:
             current_status = processing.get("status")
             current_worker = processing.get("worker_id")
             
-            # Idempotent: allow if already completed
-            if current_status == "completed":
+            # Idempotent: allow if already preprocessed/completed
+            if current_status in ("preprocessed", "completed"):
                 return existing_meta
             
             # Only allow completing tasks in "processing" state
@@ -1944,8 +2068,11 @@ def create_app() -> FastAPI:
                     detail=f"Worker ID mismatch: task owned by {current_worker}",
                 )
             
-            processing["status"] = "completed"
+            processing["status"] = "preprocessed"
             processing["completed_at"] = now_iso
+            # Record how many segments were processed for incremental detection
+            segments = existing_meta.get("segments", [])
+            processing["processed_segment_count"] = len(segments)
             existing_meta["processing"] = processing
             return existing_meta
 
@@ -1959,8 +2086,8 @@ def create_app() -> FastAPI:
 
         return CompleteTaskResponse(
             task_id=task_id,
-            status="completed",
-            message="Task marked as completed",
+            status="preprocessed",
+            message="Task marked as preprocessed",
         )
 
     # --- POST /ingest/tasks/{task_id}/fail --- (DEPRECATED: use POST /internal/tasks/{id}/fail)
@@ -2281,6 +2408,8 @@ def create_app() -> FastAPI:
         try:
             if not config.jwt_auth_enabled:
                 checks["jwt_verifier"] = {"status": "healthy", "details": {"note": "disabled"}}
+            elif config.auth_mode == "selfhost":
+                checks["jwt_verifier"] = {"status": "healthy", "details": {"note": "selfhost (local key)"}}
             else:
                 import httpx
                 start = _time.monotonic()
@@ -2383,7 +2512,7 @@ def create_app() -> FastAPI:
                             found[wid] = {"active": 0, "completed": 0, "failed": 0}
                         if task_status == "processing":
                             found[wid]["active"] += 1
-                        elif task_status == "completed":
+                        elif task_status in ("preprocessed", "completed"):
                             found[wid]["completed"] += 1
                         elif task_status == "failed":
                             found[wid]["failed"] += 1
@@ -2497,16 +2626,14 @@ def create_app() -> FastAPI:
     app.mount("/mcp", mcp_app)
 
     # --- Admin / Claim API ---
-    if config.admin_password:
-        from hemory_vault.admin.api import router as claim_router
-        from hemory_vault.admin.admin_page import router as admin_page_router
-        app.include_router(claim_router)
-        app.include_router(admin_page_router)
+    from hemory_vault.admin.api import router as claim_router
+    from hemory_vault.admin.admin_page import router as admin_page_router
+    app.include_router(claim_router)
+    app.include_router(admin_page_router)
+    if config.admin_password or config.auth_mode == "selfhost":
         logger.info("Admin page and claim API enabled")
     else:
-        # Still register claim/verify for Router callback even without admin page
-        from hemory_vault.admin.api import router as claim_router
-        app.include_router(claim_router)
+        logger.info("Admin page enabled (setup wizard mode)")
 
     return app
 

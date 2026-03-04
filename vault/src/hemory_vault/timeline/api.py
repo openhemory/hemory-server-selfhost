@@ -10,7 +10,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Optional
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException, Request, Response
 from fastapi.responses import PlainTextResponse
 
 from hemory_vault.core_data.filesystem import (
@@ -19,6 +19,7 @@ from hemory_vault.core_data.filesystem import (
 )
 from hemory_vault.core_data.srt_parser import ms_to_timestamp, timestamp_to_ms, _TIMECODE_LINE_RE
 from hemory_vault.timeline.models import (
+    AISplitRequest,
     DailyTimeline,
     DailyTimelineSummary,
     TimelineEnhanceRequest,
@@ -40,13 +41,14 @@ def _validate_date(date_str: str) -> str:
     return date_str
 
 
-def create_timeline_router(backend: StorageBackend, auth, extract_auth_user_id) -> APIRouter:
+def create_timeline_router(backend: StorageBackend, auth, extract_auth_user_id, config=None) -> APIRouter:
     """Create timeline API router.
 
     Args:
         backend: Storage backend instance.
         auth: Auth dependency.
         extract_auth_user_id: Function to extract user_id from auth result.
+        config: VaultConfig instance (needed for LLM endpoints).
 
     Returns:
         FastAPI APIRouter with timeline endpoints.
@@ -470,6 +472,77 @@ def create_timeline_router(backend: StorageBackend, auth, extract_auth_user_id) 
             raise HTTPException(status_code=404, detail=f"No SRT data for {date}")
 
         return result
+
+    @router.get("/{date}/ai-split")
+    async def get_ai_split(
+        date: str,
+        auth_user_id=Depends(auth),
+        request: Request = None,
+    ):
+        """Get cached AI split result for a specific date."""
+        date = _validate_date(date)
+
+        user_id = extract_auth_user_id(auth_user_id)
+        if user_id is None:
+            user_id = request.query_params.get("user_id") if request else None
+            if not user_id:
+                raise HTTPException(status_code=400, detail="user_id required")
+
+        from hemory_vault.timeline.ai_split import load_cached_ai_split
+
+        cached = load_cached_ai_split(backend, user_id, date)
+        if cached is None:
+            raise HTTPException(status_code=404, detail=f"No AI split data for {date}")
+        return cached
+
+    @router.post("/{date}/ai-split")
+    async def generate_ai_split_endpoint(
+        date: str,
+        req: Optional[AISplitRequest] = Body(default=None),
+        auth_user_id=Depends(auth),
+        request: Request = None,
+    ):
+        """Generate AI conversation split from daily SRT."""
+        date = _validate_date(date)
+
+        user_id = extract_auth_user_id(auth_user_id)
+        if user_id is None:
+            user_id = request.query_params.get("user_id") if request else None
+            if not user_id:
+                raise HTTPException(status_code=400, detail="user_id required")
+
+        if config is None:
+            raise HTTPException(status_code=500, detail="VaultConfig not available")
+
+        # Ensure SRT is fresh
+        effective_tz = (req.tz if req and req.tz else None) or "UTC"
+        timeline = read_timeline(backend, user_id, date)
+        srt_gen = (timeline or {}).get("srt_generated_at")
+        srt_tz = (timeline or {}).get("srt_tz")
+        data_updated = (timeline or {}).get("updated_at")
+        need_rebuild = (
+            (data_updated and (not srt_gen or srt_gen < data_updated))
+            or srt_tz != effective_tz
+        )
+        if need_rebuild:
+            try:
+                await get_day_srt(date, req.tz if req and req.tz else None, auth_user_id, request)
+            except HTTPException:
+                pass
+
+        force = req.force if req else False
+
+        from hemory_vault.timeline.ai_split import generate_ai_split
+
+        try:
+            result = await generate_ai_split(backend, user_id, date, config, force=force)
+            return result
+        except FileNotFoundError as e:
+            raise HTTPException(status_code=404, detail=str(e))
+        except ValueError as e:
+            raise HTTPException(status_code=422, detail=str(e))
+        except RuntimeError as e:
+            raise HTTPException(status_code=503, detail=str(e))
 
     return router
 

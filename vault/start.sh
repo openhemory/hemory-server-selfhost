@@ -7,6 +7,15 @@ set -e  # 遇到错误立即退出
 cd "$(dirname "$0")"
 
 # ============================================
+# 加载 .env（如果存在）
+# ============================================
+if [ -f .env ]; then
+    set -a
+    source .env
+    set +a
+fi
+
+# ============================================
 # 配置区域（可通过环境变量覆盖）
 # ============================================
 
@@ -133,11 +142,16 @@ start_vault() {
         echo "  ⚠️  Dev mode enabled (auto-reload)"
     fi
     
-    # 启动 Vault
+    # 日志文件路径
+    local log_file="$(pwd)/vault.log"
+    echo "  📝 Logs: $log_file"
+    echo ""
+    
+    # 启动 Vault，日志同时输出到终端和文件
     hemory-vault serve \
         --host "$VAULT_HOST" \
         --port "$VAULT_PORT" \
-        $reload_flag
+        $reload_flag 2>&1 | tee "$log_file"
 }
 
 cleanup() {

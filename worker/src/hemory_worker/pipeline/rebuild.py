@@ -48,7 +48,10 @@ def create_rebuild_router(vault_url: str, vault_secret: str) -> APIRouter:
             raise HTTPException(status_code=422, detail=f"Invalid date format: {date}. Expected YYYY-MM-DD")
 
         try:
-            async with httpx.AsyncClient(timeout=httpx.Timeout(30.0)) as client:
+            async with httpx.AsyncClient(
+                timeout=httpx.Timeout(30.0),
+                trust_env=False,
+            ) as client:
                 resp = await client.post(
                     f"{vault_url}/timeline/rebuild",
                     json={"user_id": user_id, "date": date},
@@ -73,7 +76,10 @@ def create_rebuild_router(vault_url: str, vault_secret: str) -> APIRouter:
             user_id: User identifier.
         """
         try:
-            async with httpx.AsyncClient(timeout=httpx.Timeout(30.0)) as client:
+            async with httpx.AsyncClient(
+                timeout=httpx.Timeout(30.0),
+                trust_env=False,
+            ) as client:
                 resp = await client.post(
                     f"{vault_url}/timeline/rebuild",
                     json={"user_id": user_id},

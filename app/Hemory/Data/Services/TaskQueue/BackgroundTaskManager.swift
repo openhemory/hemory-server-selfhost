@@ -162,10 +162,10 @@ final class BackgroundTaskManager: Sendable {
             
             // 同步上传状态 + 触发队列
             await iPhoneVaultUploader.shared.syncUploadStatus()
-            await MainActor.run { iPhoneVaultUploader.shared.forceRetryAll() }
+            await MainActor.run { iPhoneVaultUploader.shared.resumePendingUploadsIfNeeded(trigger: "BGProcessingTask") }
             
             // 持续等待直到队列清空或 task 过期（expirationHandler 会触发）
-            while await MainActor.run(body: { iPhoneVaultUploader.shared.pendingCount > 0 && iPhoneVaultUploader.shared.isUploading }) {
+            while await MainActor.run(body: { iPhoneVaultUploader.shared.pendingCount > 0 && iPhoneVaultUploader.shared.isQueueProcessing }) {
                 try? await Task.sleep(nanoseconds: 5_000_000_000) // 每 5 秒检查一次
             }
             
@@ -188,8 +188,7 @@ final class BackgroundTaskManager: Sendable {
                 UIApplication.shared.endBackgroundTask(bgTaskId)
             }
             
-            iPhoneVaultUploader.shared.forceRetryAll()
-            scheduleAudioUploadTask()
+            iPhoneVaultUploader.shared.resumePendingUploadsIfNeeded(trigger: "applicationDidEnterBackground")
             
             // 延迟结束 background task，让上传尽可能多跑一会
             DispatchQueue.main.asyncAfter(deadline: .now() + 25) {

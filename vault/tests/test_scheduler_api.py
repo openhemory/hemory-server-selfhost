@@ -273,6 +273,19 @@ class TestLegacyDeprecation:
             cfg.worker_heartbeat_timeout_s = 60
             cfg.task_assignment_timeout_s = 1200
             cfg.resource_profiles_order = ["cpu-only", "gpu-medium", "gpu-large"]
+            cfg.jobs_db_path = tmp_path / ".jobs.db"
+            cfg.max_concurrent_jobs_global = 100
+            cfg.max_jobs_per_user = 10
+            cfg.step_lease_timeout_s = 1200
+            cfg.azure_asr_max_concurrent = 5
+            cfg.azure_asr_circuit_breaker_threshold = 5
+            cfg.azure_asr_circuit_breaker_cooldown_s = 60
+            cfg.asr_service_max_concurrent = 5
+            cfg.asr_service_circuit_breaker_threshold = 5
+            cfg.asr_service_circuit_breaker_cooldown_s = 60
+            cfg.llm_max_concurrent = 10
+            cfg.llm_circuit_breaker_threshold = 5
+            cfg.llm_circuit_breaker_cooldown_s = 30
             cfg.host = "0.0.0.0"
             cfg.port = 8034
 

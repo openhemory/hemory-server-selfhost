@@ -37,6 +37,9 @@ struct Recording: Identifiable, Codable {
     // MARK: - 上传状态
     var uploadStatus: UploadStatus  // 上传状态（独立追踪，不依赖队列）
     
+    // MARK: - 用户绑定
+    var userId: String?             // 录音所属用户（nil = 旧版迁移前的录音）
+    
     // MARK: - Schema
     let schemaVersion: Int          // 元数据版本
     
@@ -136,7 +139,8 @@ struct Recording: Identifiable, Codable {
         channels: Int = 1,
         fileSize: Int64,
         crc32: UInt32?,
-        uploadStatus: UploadStatus = .pending
+        uploadStatus: UploadStatus = .pending,
+        userId: String? = nil
     ) {
         self.id = id
         self.fileName = fileName
@@ -149,6 +153,7 @@ struct Recording: Identifiable, Codable {
         self.fileSize = fileSize
         self.crc32 = crc32
         self.uploadStatus = uploadStatus
+        self.userId = userId
         self.schemaVersion = RecordingMetadataSchemaVersion
     }
     
@@ -156,7 +161,7 @@ struct Recording: Identifiable, Codable {
     
     enum CodingKeys: String, CodingKey {
         case id, fileName, createdAt, duration, sampleRate, bitRate, codec, channels
-        case fileSize, crc32, uploadStatus, schemaVersion
+        case fileSize, crc32, uploadStatus, userId, schemaVersion
     }
     
     init(from decoder: Decoder) throws {
@@ -175,6 +180,8 @@ struct Recording: Identifiable, Codable {
         
         // 向后兼容：旧版 recordings.json 没有 uploadStatus 字段，缺省为 pending
         uploadStatus = try container.decodeIfPresent(UploadStatus.self, forKey: .uploadStatus) ?? .pending
+        // 向后兼容：旧版没有 userId 字段
+        userId = try container.decodeIfPresent(String.self, forKey: .userId)
     }
     
     // MARK: - 静态方法
@@ -382,6 +389,25 @@ class RecordingManager: ObservableObject {
     /// 获取录音
     func get(recordingID: UUID) -> Recording? {
         recordings.first { $0.id == recordingID }
+    }
+    
+    /// 将野录音（unassigned）迁移到指定用户
+    /// 返回迁移的录音数量
+    func migrateUnassignedRecordings(to userId: String) -> Int {
+        var migratedCount = 0
+        DispatchQueue.main.async {
+            for i in 0..<self.recordings.count {
+                if self.recordings[i].userId == "unassigned" {
+                    self.recordings[i].userId = userId
+                    migratedCount += 1
+                }
+            }
+            if migratedCount > 0 {
+                self.saveRecordings()
+                LogManager.shared.info(.storage, "RecordingManager: migrated \(migratedCount) unassigned recordings to user \(userId.prefix(10))…")
+            }
+        }
+        return migratedCount
     }
 }
 

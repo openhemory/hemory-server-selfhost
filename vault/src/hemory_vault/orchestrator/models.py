@@ -21,6 +21,7 @@ class JobStatus(str, enum.Enum):
 
 class StepStatus(str, enum.Enum):
     QUEUED = "queued"
+    QUEUED_CONDITIONAL = "queued_conditional"
     LEASED = "leased"
     RUNNING = "running"
     SUCCEEDED = "succeeded"
@@ -74,6 +75,7 @@ class JobStep(BaseModel):
     max_retries: int = 3
     shard_index: int | None = None
     shard_total: int | None = None
+    trigger_mode: str = "auto"  # "auto" or "manual"
 
 
 class Artifact(BaseModel):

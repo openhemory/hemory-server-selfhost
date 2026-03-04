@@ -6,6 +6,7 @@ FFmpeg transcode -> VAD segmentation -> Preprocess ASR -> SRT generation.
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import logging
 import shutil
@@ -46,6 +47,14 @@ class AudioPreprocessor:
     # Public API
     # ------------------------------------------------------------------
 
+    @staticmethod
+    async def _call_status(on_status_change, seg_index: int, status: str) -> None:
+        if on_status_change is None:
+            return
+        result = on_status_change(seg_index, status)
+        if inspect.isawaitable(result):
+            await result
+
     async def process_session(
         self,
         segments_meta: list[dict],
@@ -54,11 +63,15 @@ class AudioPreprocessor:
         temp_dir: Path,
         on_status_change: Optional[callable] = None,
     ) -> Path:
-        """Process all segments of a recording session.
+        """Process all segments of a recording session (incremental).
+
+        Segments with preprocessStatus == "preprocessed" are skipped.
+        After each newly processed segment, the merged SRT is rewritten
+        so partial results are available immediately.
 
         Args:
             segments_meta: List of segment dicts from session JSON
-                           (segmentIndex, fileName, duration, status).
+                           (segmentIndex, fileName, duration, status, preprocessStatus).
             audio_dir: Directory containing audio files.
             base_name: Session base name (e.g. '20260228_185037').
             temp_dir: Temporary working directory.
@@ -69,23 +82,42 @@ class AudioPreprocessor:
         """
         temp_dir.mkdir(parents=True, exist_ok=True)
 
+        sorted_segments = sorted(segments_meta, key=lambda s: s.get("segmentIndex", 0))
+
+        # Collect SRT paths and durations for all segments (including already-done ones)
         srt_paths: list[Path] = []
         durations: list[float] = []
 
-        for seg_meta in sorted(segments_meta, key=lambda s: s.get("segmentIndex", 0)):
+        for seg_meta in sorted_segments:
             seg_index = seg_meta.get("segmentIndex", 0)
             file_name = seg_meta.get("fileName", "")
             duration = float(seg_meta.get("duration", 0))
+            preprocess_status = seg_meta.get("preprocessStatus")
             audio_path = audio_dir / file_name
+
+            srt_name = per_file_srt_name(base_name, seg_index)
+            srt_path = audio_dir / srt_name
+
+            # Already preprocessed — reuse existing SRT if it exists
+            if preprocess_status == "preprocessed":
+                if srt_path.exists():
+                    logger.info(f"Segment {seg_index} already preprocessed, skipping")
+                    srt_paths.append(srt_path)
+                    durations.append(duration)
+                    continue
+                else:
+                    logger.warning(
+                        f"Segment {seg_index} marked preprocessed but SRT missing, "
+                        f"forcing reprocess"
+                    )
 
             if not audio_path.exists():
                 logger.warning(f"Audio file missing, skipping: {audio_path}")
+                srt_paths.append(srt_path)
                 durations.append(duration)
-                srt_paths.append(audio_dir / per_file_srt_name(base_name, seg_index))
                 continue
 
-            if on_status_change:
-                on_status_change(seg_index, "preprocessing")
+            await self._call_status(on_status_change, seg_index, "preprocessing")
 
             try:
                 srt_path = await self._process_segment(
@@ -97,19 +129,24 @@ class AudioPreprocessor:
                 )
             except Exception as e:
                 logger.error(f"Failed to process segment {seg_index}: {e}")
-                if on_status_change:
-                    on_status_change(seg_index, "failed")
+                await self._call_status(on_status_change, seg_index, "failed")
                 raise PreprocessingError(
                     f"Segment {seg_index} failed: {e}"
                 )
             else:
-                if on_status_change:
-                    on_status_change(seg_index, "preprocessed")
+                await self._call_status(on_status_change, seg_index, "preprocessed")
 
             srt_paths.append(srt_path)
             durations.append(duration)
 
-        # Merge all per-segment SRTs into main SRT
+            # Rewrite merged SRT after each newly processed segment
+            merged_path = audio_dir / f"{base_name}.srt"
+            existing_srts = [p for p in srt_paths if p.exists()]
+            if existing_srts:
+                merge_srts(srt_paths, durations, merged_path)
+                logger.info(f"Merged SRT updated ({len(existing_srts)} segment(s)): {merged_path}")
+
+        # Final merge (covers the case where only skipped segments exist)
         merged_path = audio_dir / f"{base_name}.srt"
         existing_srts = [p for p in srt_paths if p.exists()]
         if existing_srts:
@@ -180,10 +217,16 @@ class AudioPreprocessor:
                     for r in asr_result:
                         logger.debug(f"  ASR: [{r.start_ms}-{r.end_ms}ms] len={len(r.text)}")
 
+                    if not asr_result:
+                        self._preserve_err_chunk(chunk_path, base_name, seg_index, i, vad_seg)
+
                     shifted = offset_asr_segments(asr_result, vad_seg.start_ms)
                     all_asr_segments.extend(shifted)
 
                     chunk_path.unlink(missing_ok=True)
+
+                    if i < len(vad_segments) - 1:
+                        await asyncio.sleep(0.5)
 
             # Step 4: Write per-segment SRT only if there are results
             srt_name = per_file_srt_name(base_name, seg_index)
@@ -199,6 +242,26 @@ class AudioPreprocessor:
 
         finally:
             shutil.rmtree(seg_temp, ignore_errors=True)
+
+    @staticmethod
+    def _preserve_err_chunk(
+        chunk_path: Path,
+        base_name: str,
+        seg_index: int,
+        chunk_index: int,
+        vad_seg: VADSegment,
+    ) -> None:
+        """ASR 返回空结果时，将原音频 chunk 保留到 tmp err 目录供排查。"""
+        import tempfile
+        err_dir = Path(tempfile.gettempdir()) / "hemory_worker" / "err"
+        err_dir.mkdir(parents=True, exist_ok=True)
+        dest = err_dir / f"{base_name}_seg{seg_index:02d}_chunk{chunk_index:04d}_{vad_seg.start_ms}-{vad_seg.end_ms}ms.wav"
+        shutil.copy2(chunk_path, dest)
+        logger.warning(
+            f"ASR returned empty for chunk {chunk_index} "
+            f"(seg {seg_index}, {vad_seg.start_ms}-{vad_seg.end_ms}ms), "
+            f"audio preserved: {dest}"
+        )
 
     async def _transcribe_with_retry(
         self, audio_path: Path, language: str = "auto"
